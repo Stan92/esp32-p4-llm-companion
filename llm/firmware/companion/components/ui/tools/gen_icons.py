@@ -1,0 +1,198 @@
+# =============================================================================
+# gen_icons.py — Dessine les icônes de l'interface et les écrit dans Icons.h
+# =============================================================================
+# La carte n'a pas de quoi lire un fichier SVG ou PNG à peu de frais. On dessine
+# donc les icônes ICI, sur le PC, et on les range dans le firmware sous leur
+# forme la plus simple : un tableau d'octets, un par point, qui donne l'opacité
+# du trait (0 = transparent, 255 = plein). C'est le format « A8 » de LVGL.
+# La COULEUR n'est pas dans l'image : c'est l'écran qui la choisit au moment de
+# dessiner, ce qui permet de teinter la même icône en bleu, en vert ou en gris.
+#
+# Chaque icône est dessinée 8 fois trop grande puis réduite : la réduction fait
+# la moyenne des points et donne des bords lisses (« anticrénelage »).
+#
+# Usage, depuis components\ui :   python tools\gen_icons.py
+# (nécessite la bibliothèque Pillow : pip install pillow)
+# =============================================================================
+import os
+from PIL import Image, ImageDraw
+
+SCALE = 8       # facteur de suréchantillonnage
+GRID = 24       # les icônes sont décrites sur une grille de 24 x 24, comme les icônes du web
+STROKE = 2.0    # épaisseur du trait, en unités de grille
+
+
+class Canvas:
+    """Une feuille de dessin en niveaux de gris, avec des traits à bouts ronds."""
+
+    def __init__(self, size):
+        self.size = size                      # taille finale, en points d'écran
+        self.k = size * SCALE / GRID          # facteur grille -> points de la grande image
+        self.image = Image.new('L', (size * SCALE, size * SCALE), 0)
+        self.draw = ImageDraw.Draw(self.image)
+        self.w = STROKE * self.k
+
+    def dot(self, x, y, r=None, fill=255):
+        r = self.w / 2 if r is None else r * self.k
+        self.draw.ellipse([x * self.k - r, y * self.k - r, x * self.k + r, y * self.k + r], fill=fill)
+
+    def line(self, *points):
+        """Ligne brisée passant par les points (x0, y0, x1, y1, ...), bouts et coudes ronds."""
+        xy = [(points[i] * self.k, points[i + 1] * self.k) for i in range(0, len(points), 2)]
+        self.draw.line(xy, fill=255, width=round(self.w), joint='curve')
+        for i in range(0, len(points), 2):
+            self.dot(points[i], points[i + 1])
+
+    def arc(self, cx, cy, r, start, end):
+        """Arc de cercle. Angles en degrés, 0 = à droite, sens horaire (comme LVGL)."""
+        import math
+        o = self.w / 2
+        box = [cx * self.k - r * self.k - o, cy * self.k - r * self.k - o,
+               cx * self.k + r * self.k + o, cy * self.k + r * self.k + o]
+        self.draw.arc(box, start, end, fill=255, width=round(self.w))
+        for a in (start, end):   # bouts ronds
+            self.dot(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+
+    def circle(self, cx, cy, r):
+        self.arc(cx, cy, r, 0, 360)
+
+    def result(self):
+        """L'image réduite à sa taille finale."""
+        return self.image.resize((self.size, self.size), Image.LANCZOS)
+
+
+def wifi(c):
+    # Trois arcs en éventail et un point : le symbole habituel du Wi-Fi.
+    c.arc(12, 19, 14, 225, 315)
+    c.arc(12, 19, 9, 225, 315)
+    c.arc(12, 19, 4.5, 225, 315)
+    c.dot(12, 19, r=1.6)
+
+
+def air(c):
+    # Trois souffles de vent, dont deux s'enroulent au bout.
+    c.line(3, 8, 13, 8)
+    c.arc(13, 5.5, 2.5, 270, 90)
+    c.line(3, 12, 18, 12)
+    c.arc(18, 15, 3, 270, 90)
+    c.line(3, 16, 10, 16)
+
+
+def cloud(c):
+    # Un nuage = le contour de trois disques et d'un socle réunis. On dessine la forme
+    # pleine, puis la même forme un peu plus petite en noir : il reste le contour.
+    def shape(grow, fill):
+        for (x, y, r) in ((8, 14.5, 4), (12.5, 11, 5.5), (17, 14.5, 3.5)):
+            c.dot(x, y, r=r + grow, fill=fill)
+        k = c.k
+        c.draw.rectangle([8 * k, (14.5 - grow) * k, 17 * k, (18.5 + grow) * k], fill=fill)
+    shape(STROKE / 2, 255)
+    shape(-STROKE / 2, 0)
+
+
+def timer(c):
+    # Un chronomètre : le cadran, deux aiguilles, le bouton du dessus.
+    c.circle(12, 13.5, 7.5)
+    c.line(12, 9.5, 12, 13.5, 14.8, 15.3)
+    c.line(9.5, 2.5, 14.5, 2.5)
+
+
+def pomodoro(c):
+    # Une tomate (« pomodoro » en italien) : un rond et deux feuilles.
+    c.circle(12, 14, 7.5)
+    c.line(12, 6.5, 12, 3)
+    c.line(8.5, 4.5, 12, 6.5, 15.5, 4.5)
+
+
+def note(c):
+    # Une feuille avec trois lignes d'écriture.
+    c.line(5.5, 3.5, 18.5, 3.5, 18.5, 20.5, 5.5, 20.5, 5.5, 3.5)
+    c.line(9, 8.5, 15, 8.5)
+    c.line(9, 12, 15, 12)
+    c.line(9, 15.5, 12.5, 15.5)
+
+
+def bars(c):
+    # Trois barres de hauteurs différentes : un bilan.
+    c.line(5.5, 20, 5.5, 11)
+    c.line(12, 20, 12, 4)
+    c.line(18.5, 20, 18.5, 14)
+
+
+def chart(c):
+    # Deux axes et une courbe en dents de scie qui monte : un graphique.
+    c.line(4, 3.5, 4, 20, 20.5, 20)
+    c.line(7.5, 15.5, 11, 10.5, 14.5, 13.5, 19.5, 6.5)
+
+
+def sun(c):
+    # Un soleil : un rond et huit rayons. Sert à la tuile des prévisions.
+    import math
+    c.circle(12, 12, 4)
+    for step in range(8):
+        a = math.radians(step * 45)
+        c.line(12 + 7.2 * math.cos(a), 12 + 7.2 * math.sin(a), 12 + 9.5 * math.cos(a), 12 + 9.5 * math.sin(a))
+
+
+def sliders(c):
+    # Trois curseurs : une ligne et un bouton chacun, à des positions différentes. Les réglages.
+    for (y, knob) in ((6, 15.5), (12, 8.5), (18, 13.5)):
+        c.line(3.5, y, 20.5, y)
+        c.dot(knob, y, r=2.9)
+
+
+# nom dans le code C++, fonction de dessin, taille en points d'écran
+ICONS = [
+    ('Wifi', wifi, 18),
+    ('Air', air, 24),
+    ('Cloud', cloud, 24),
+    ('Timer', timer, 24),
+    ('Pomodoro', pomodoro, 24),
+    ('Note', note, 24),
+    ('Bars', bars, 24),
+    ('Chart', chart, 24),
+    ('Sun', sun, 24),
+    ('Sliders', sliders, 24),
+]
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    lines = [
+        '// ============================================================================',
+        '// Icons.h — FICHIER GÉNÉRÉ par tools\\gen_icons.py : ne pas le modifier à la main.',
+        '// ============================================================================',
+        '// Chaque icône est un tableau d\'octets, un par point, ligne par ligne : l\'opacité',
+        '// du trait (0 = transparent, 255 = plein). La couleur est choisie à l\'affichage.',
+        '#pragma once',
+        '',
+        '#include <cstdint>',
+        '',
+        'namespace companion::ui::icons {',
+        '',
+    ]
+    preview = Image.new('L', (len(ICONS) * 28, 28), 0)
+    for index, (name, function, size) in enumerate(ICONS):
+        canvas = Canvas(size)
+        function(canvas)
+        image = canvas.result()
+        preview.paste(image, (index * 28 + 2, 2))
+        data = image.tobytes()
+        lines.append(f'    inline constexpr int k{name}Size = {size};')
+        lines.append(f'    inline constexpr uint8_t k{name}[{size} * {size}] = {{')
+        for row in range(size):
+            chunk = data[row * size:(row + 1) * size]
+            lines.append('        ' + ','.join(str(b) for b in chunk) + ',')
+        lines.append('    };')
+        lines.append('')
+    lines.append('} // namespace companion::ui::icons')
+    lines.append('')
+    with open(os.path.join(here, '..', 'Icons.h'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(lines))
+    # Une planche de contrôle, agrandie, pour vérifier les dessins à l'œil.
+    preview.resize((preview.width * 6, preview.height * 6), Image.NEAREST).save(os.path.join(here, 'icons_apercu.png'))
+    print(f'{len(ICONS)} icones ecrites dans Icons.h ; apercu dans tools\\icons_apercu.png')
+
+
+if __name__ == '__main__':
+    main()

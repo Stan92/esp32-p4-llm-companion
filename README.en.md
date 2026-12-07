@@ -1,0 +1,212 @@
+🇫🇷 [Français](README.md) · 🇬🇧 **English**
+
+# Desk companion: a micro-LLM and its agent on an ESP32-P4
+
+A small language model (1.25 million parameters), trained from scratch, running **entirely on an ESP32-P4 board**, with no cloud. It answers in French from real measurements (air sensor, weather, forecast) and calls the tools it needs by itself.
+
+The project covers the whole chain: tokenizer, transformer, training, int8 quantization, C++ inference engine, tool-calling agent, touch interface.
+
+> The model speaks French, and the source code is commented in French.
+
+<p align="center"><img src="images/carte.jpg" width="380" alt="The board running, with the BME680 sensor"></p>
+
+## In numbers
+
+| | |
+|---|---|
+| Model size | 1.25 million parameters, 1.4 MB in int8 |
+| Right tool chosen | 100% on 4,000 requests absent from the training corpus (same intents, other values) |
+| Correct sentences | 100% on the same requests |
+| Response time on the board | 0.6 to 0.75 s per request, tool call included |
+| Boot | screen usable 3 s after power-on |
+| Board vs PC | same tools, same arguments and same sentences on the 27 check requests |
+| Tests | 445 automated tests on the C# side |
+
+A "correct sentence" is one the dataset could have produced for those values: the evaluation bench checks every answer, it does not just measure similarity.
+
+## What the model is for
+
+The model is the companion's "voice", and it decides what to look up. For each request it does two things:
+
+1. **Choose the tool**: starting from an intent (`<intent=sortie>`, "going out"), it writes the call to the tool it needs (`<call>get_weather()`), or to two tools in a row when required (weather, then the sensor, to decide whether to air the room).
+2. **Write the answer**: once the tool result is in, it writes a French sentence that fits the values, never quite the same from one time to the next.
+
+Everything else is ordinary code: reading the sensor, querying the weather, counting down the Pomodoro, drawing the screen. The code also keeps the model in check: a grammar prevents it from writing a malformed tool call, numbers are inserted by the code in place of markers (`<TEMP>` becomes "22 degrés"), and a doubtful sentence is replaced by a fallback sentence.
+
+It is not a general-purpose assistant: it only knows the ten intents it was trained on, and you do not talk to it in free text. That narrow scope is what lets such a small model be reliable.
+
+## What the board does
+
+| Tile | What happens |
+|---|---|
+| Air | The model calls `read_environment` (BME680 sensor) and describes the air in the room, or advises airing it |
+| Weather | The model calls `get_weather` and reports the weather, or gives advice before going out |
+| Forecast | The code draws 24 hours and 3 days; the model comments on them (`get_forecast`, `get_rain`) |
+| Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
+| Charts | Temperature, humidity and gas over the last 24 hours |
+| Settings | Volume, brightness, idle-clock delay |
+
+On top of that: an idle clock (digital or analog), a spontaneous alert when the air gets worse, short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
+
+A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get_weather()`, the code runs the tool and appends `<result>meteo=pluie;temp_ext=9>`, then the model writes the sentence: "Il pleut et il fait 9 degrés : prends un parapluie !" (it is raining and 9 degrees: take an umbrella). About 0.6 second on the board.
+
+## Screens
+
+Screenshots taken on the board itself (320 × 480 pixels), with real measurements and the model's own sentences:
+
+<table>
+<tr>
+<td align="center"><img src="images/air.png" width="200" alt="Air: the model describes the room"><br>Air: the model describes the room</td>
+<td align="center"><img src="images/meteo.png" width="200" alt="Weather"><br>Weather</td>
+<td align="center"><img src="images/pomodoro.png" width="200" alt="Pomodoro running"><br>Pomodoro running</td>
+<td align="center"><img src="images/previsions.png" width="200" alt="Forecast, with the model's comment"><br>Forecast, with the model's comment</td>
+</tr>
+<tr>
+<td align="center"><img src="images/courbes.png" width="200" alt="Sensor charts"><br>Sensor charts</td>
+<td align="center"><img src="images/reglages.png" width="200" alt="Settings"><br>Settings</td>
+<td align="center"><img src="images/horloge.png" width="200" alt="Idle clock"><br>Idle clock</td>
+<td align="center"><img src="images/horloge-analogique.png" width="200" alt="Analog clock"><br>Analog clock</td>
+</tr>
+</table>
+
+These images are produced by the firmware: with `kEssaiCaptures = true` in `main.cpp`, the board cycles through its screens and sends them over the serial port, and `tools/captures_ecran.py` turns them into PNG files.
+
+## Hardware
+
+- **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** board ([Amazon](https://www.amazon.fr/dp/B0HQ48VD8B)): dual-core ESP32-P4, 32 MB of PSRAM, 16 MB of flash, 320 × 480 touch screen, camera, speaker, Wi-Fi through an ESP32-C6.
+- **BME680** sensor on I2C, address 0x76 ([Amazon](https://www.amazon.fr/dp/B0DPQDJVF1)).
+
+The sensor plugs into the board's I2C bus (the touch controller's bus, GPIO 7 and 8) with four wires:
+
+| Sensor pin | Board pin |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SCL | SCL |
+| SDA | SDA |
+
+The module's other pins stay unconnected. Without the sensor the board still works: the Air tile says so.
+
+The model never leaves the board. Only the weather goes through the Internet: the board asks an IP geolocation service for its approximate position (ipwho.is, falling back to geojs.io), then asks Open-Meteo for the forecast.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `llm/pc` | .NET 10 solution `LlmLab.slnx`: the transformer and the tokenizer written in C# (the reference), the dataset generator, the agent, the evaluation bench, the tests. Training scripts in `training/`. See `llm/pc/README.md` (in French). |
+| `llm/firmware/companion` | The ESP-IDF firmware in C++: inference engine (`components/llm`), agent (`components/agents`), tools, sensors, Wi-Fi, camera, sound, interface (`components/ui`). |
+
+The C# code is the reference: each building block of the engine is written and tested there first, then translated to C++. A check then compares the board with the PC, answer by answer.
+
+## The model
+
+The model files and the datasets are not in the repository. To rebuild them, from `llm/pc`:
+
+```
+dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v2-agent
+```
+
+then, on a machine with PyTorch and [llama2.c](https://github.com/karpathy/llama2.c) (each script in `training/` documents its usage in its header):
+
+```
+COMPANION_NAME=companion-v2-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v2-agent FOREGROUND=1 bash train_companion.sh companion-v2-agent-mask 512 128 6 8 8 6000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v2-agent-mask
+```
+
+The architecture is that of llama2.c (dimension 128, 6 layers, 8 heads, 512-token vocabulary), quantized to int8: 1.4 MB.
+
+The model was trained on a **MacBook Pro M4 Max**, using the Apple chip's GPU (PyTorch, `mps` device). The scripts also work with an NVIDIA card.
+
+## How it fits on a microcontroller
+
+A full request costs about fifty passes through the model (reading the request, writing the tool call, reading the result, writing the sentence). The engine does about 70 per second. While it was being tuned, the time for a simple answer went from 1,690 ms down to 310 ms, with strictly identical answers at every step:
+
+- **Weights in PSRAM** instead of read from flash: five times faster.
+- **int8 quantization**: the model shrinks from 5 MB to 1.4 MB and the maths runs on integers.
+- **ESP32-P4 vector instructions** (PIE) for the matrix-vector product, written in assembly and checked bit for bit against the reference version.
+- **Second core**: a worker task shares each matrix product.
+- **Compute only what is needed**: no output probabilities while the model is reading its input, position angles computed once, the start of the input reused from the cache when it has not changed.
+
+The remaining bottleneck is PSRAM throughput.
+
+## Getting started
+
+1. Wire the sensor (see "Hardware").
+2. Install ESP-IDF 6.1. The external components (board support, LVGL, camera, Wi-Fi) are downloaded automatically on the first build.
+3. Build the model (section "The model"): you get `tok512.bin` and the int8 model.
+4. Build and flash (next section).
+5. On first boot, tap "Wi-Fi" at the top of the screen and show the camera the Wi-Fi sharing QR code from a phone. The network is remembered; time and weather then arrive on their own.
+
+### Showing the Wi-Fi QR code on a phone
+
+The phone must be connected to the network you want to share (2.4 GHz).
+
+- **iPhone** (iOS 18 or later): **Passwords** app → **Wi-Fi** → pick the network → **Show Network QR Code**.
+- **Android** (10 or later): **Settings** → **Network & internet** → **Wi-Fi** → tap the connected network → **Share**. On a Samsung: **Settings** → **Connections** → **Wi-Fi** → the network's gear icon → **QR code**.
+
+Menu names vary slightly by brand and version. Hold the code squarely in front of the camera.
+
+## Building and flashing the firmware
+
+With ESP-IDF 6.1, from `llm/firmware/companion`:
+
+```
+idf.py build
+python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <model-q8.bin>
+```
+
+The tokenizer and the model each have their own partition (`partitions.csv`): they only need reflashing when they change.
+
+## Known ESP32-P4 issue and workaround
+
+With ESP-IDF 6.1, the ESP32-P4 can crash intermittently with a "Load access fault" or "Store access fault" at a memory address that is actually valid. The issue is described in [esp-idf#19369](https://github.com/espressif/esp-idf/issues/19369): the preload setting the system applies to the level-1 data cache can stall that cache. How often it crashes depends on how the code is laid out in memory, which makes it misleading: an unrelated change can make the crashes appear or disappear.
+
+The firmware ships a workaround, `main/cache_workaround.c`: a function that runs before `app_main` puts that cache back on a safe setting. Measured on this board: no crash in 72 boots with the workaround, against 2 in 8 for the same firmware without it. The cost is about 11% of inference speed.
+
+The file should be removed once ESP-IDF is fixed: check the issue at each version upgrade.
+
+## Tests
+
+```
+cd llm/pc
+dotnet test LlmLab.slnx
+```
+
+The transformer tests compare the C# results with those of `run.c` (llama2.c); they need `stories260K.bin` and `tok512.bin` in `llm/pc/models` (see `llm/pc/README.md`).
+
+## Limitations
+
+- The model only speaks French, and only about the ten topics it was trained on.
+- Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
+- The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.
+- The chart history lives in RAM: it starts from zero at each reboot.
+- Wi-Fi is 2.4 GHz only, and without Wi-Fi the board has neither time nor weather.
+- The workaround for the ESP32-P4 issue (see above) costs about 11% of speed.
+
+## Roadmap
+
+- Tune the air-quality thresholds over several days of measurements.
+- Detect presence with the camera, to suggest a break after a long time at the desk.
+- Explore the ESP32-C6's Bluetooth.
+- Later, voice.
+
+## License
+
+The code in this repository is under the MIT license (`LICENSE` file). The Inter fonts embedded in the firmware keep their own license, the SIL Open Font License 1.1.
+
+## Credits
+
+- [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy: the architecture, the file format and the reference code.
+- [Inter](https://rsms.me/inter/) typeface by Rasmus Andersson (SIL Open Font License 1.1).
+- Weather data: [Open-Meteo](https://open-meteo.com/).
+
+## 🍹 Buy me a Caipi
+
+This project is free and open, but Caipirinhas are not!
+
+If you like my work or find this project useful, feel free to buy me a Caipi to support its development.
+
+[![Buy me a Caipi](https://img.shields.io/badge/🍹_Buy_me_a_Caipi-A3E635?style=for-the-badge)](https://ko-fi.com/stan92200)
+
+Thank you for your support, and cheers! 💚

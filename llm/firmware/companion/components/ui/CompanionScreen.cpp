@@ -1,0 +1,1946 @@
+// ============================================================================
+// CompanionScreen.cpp — L'écran du compagnon
+// ============================================================================
+// Trois zones, de haut en bas : la barre d'état, la carte (visage, phrase,
+// légende) et les tuiles. Les réglages de taille et de couleur sont regroupés
+// en tête de fichier : c'est là qu'on retouche l'apparence.
+// ============================================================================
+
+#include "CompanionScreen.h"
+
+#include <algorithm>   // std::clamp
+#include <cmath>       // sinf, cosf : placer les aiguilles de l'horloge
+#include <atomic>      // std::atomic : une variable lisible et modifiable par plusieurs tâches sans verrou
+
+#include "bsp/esp-bsp.h"       // le pilote de la carte : rétroéclairage
+#include "display_start.h"
+#include "esp_heap_caps.h"     // heap_caps_calloc : mémoire en PSRAM pour l'image de la caméra
+#include "esp_log.h"
+#include "esp_lv_adapter.h"    // le verrou de LVGL
+#include "freertos/FreeRTOS.h"  // vTaskDelay : la pause pendant l'envoi d'une copie d'écran
+#include "freertos/task.h"
+#include "Icons.h"             // les icônes, générées par tools\gen_icons.py
+#include "lvgl.h"
+
+// Les fichiers de police intégrés au firmware (voir EMBED_FILES dans CMakeLists.txt) :
+// la police Inter en trois « graisses » (épaisseurs de trait). Pour chaque fichier,
+// l'éditeur de liens crée deux symboles : son début et sa fin.
+extern const uint8_t kRegularStart[] asm("_binary_Inter_400_ttf_start");
+extern const uint8_t kRegularEnd[] asm("_binary_Inter_400_ttf_end");
+extern const uint8_t kMediumStart[] asm("_binary_Inter_500_ttf_start");
+extern const uint8_t kMediumEnd[] asm("_binary_Inter_500_ttf_end");
+extern const uint8_t kSemiBoldStart[] asm("_binary_Inter_600_ttf_start");
+extern const uint8_t kSemiBoldEnd[] asm("_binary_Inter_600_ttf_end");
+
+namespace companion::ui {
+
+    static const char* TAG = "ui.screen";
+
+    namespace {
+
+        // Petit verrou de portée (RAII) : pris à la création, rendu à l'accolade fermante.
+        // On ne peut pas oublier de le rendre, même avec un "return" au milieu.
+        //
+        // Piège : la documentation de bsp_display_lock dit que 0 attend indéfiniment, mais
+        // le code fait le contraire (0 = ne pas attendre du tout, et l'appel échoue si la
+        // tâche de LVGL est occupée). On appelle donc directement l'adaptateur, où -1
+        // signifie « attendre le temps qu'il faut ».
+        class DisplayLock
+        {
+        public:
+            DisplayLock() { esp_lv_adapter_lock(-1); }
+            ~DisplayLock() { esp_lv_adapter_unlock(); }
+            DisplayLock(const DisplayLock&) = delete;
+            DisplayLock& operator=(const DisplayLock&) = delete;
+        };
+
+        // ---- Les couleurs (rouge, vert, bleu sur deux chiffres hexadécimaux chacun) ----
+        constexpr uint32_t kColorBackground = 0x0E141B;    // le fond de l'écran
+        constexpr uint32_t kColorCard = 0x16202A;          // la carte
+        constexpr uint32_t kColorTile = 0x1D2B38;          // une tuile au repos
+        constexpr uint32_t kColorTilePressed = 0x2C4358;   // une tuile sous le doigt
+        constexpr uint32_t kColorTileBusy = 0x151E27;      // une tuile grisée
+        constexpr uint32_t kColorTileActive = 0x7A2F26;    // une tuile « en cours » (Pomodoro)
+        constexpr uint32_t kColorBarBack = 0x4A1D18;       // le fond de la barre de progression
+        constexpr uint32_t kColorBarFill = 0xFFB4A8;       // sa partie remplie
+        constexpr uint32_t kColorText = 0xEEF2F5;          // le texte principal
+        constexpr uint32_t kColorMuted = 0x9FB0BD;         // le texte secondaire
+        constexpr uint32_t kColorDisabled = 0x5F717C;      // le texte d'une tuile grisée
+        constexpr uint32_t kColorAccent = 0x7CC4F0;        // les icônes
+        constexpr uint32_t kColorSelected = 0xFFC857;      // l'icône de la tuile active (ambre)
+        constexpr uint32_t kColorOk = 0x5BD08A;            // Wi-Fi connecté
+        constexpr uint32_t kColorDanger = 0x6B2C24;        // le bouton « Oublier »
+        constexpr uint32_t kColorGrid = 0x24323F;          // le quadrillage des courbes
+
+        // ---- La disposition ----
+        constexpr int kScreenWidth = 320;
+        constexpr int kScreenHeight = 480;
+        constexpr int kMargin = 12;                          // marge à gauche et à droite
+        constexpr int kContentWidth = kScreenWidth - 2 * kMargin;   // 296
+
+        constexpr int kBarHeight = 40;                       // la barre d'état, tout en haut
+
+        constexpr int kTileColumns = 3;
+        constexpr int kTileGap = 8;
+        constexpr int kTileWidth = (kContentWidth - 2 * kTileGap) / kTileColumns;   // 93
+        constexpr int kTileHeight = 76;
+        constexpr int kTilesTop = kScreenHeight - kMargin - 2 * kTileHeight - kTileGap;   // 308
+
+        constexpr int kCardTop = kBarHeight + 2;                         // 42
+        constexpr int kCardHeight = kTilesTop - 10 - kCardTop;           // 256
+
+        // ---- Le visage, dans le haut de la carte (positions comptées depuis le coin de la carte) ----
+        constexpr int kFaceCenterX = kContentWidth / 2;
+        constexpr int kEyeCenterY = 40;        // hauteur du centre des yeux
+        constexpr int kEyeOffsetX = 36;        // distance entre le milieu et chaque œil
+        constexpr int kMouthLineY = 80;        // hauteur de la bouche quand c'est un trait
+        constexpr int kMouthArcSize = 58;      // diamètre du cercle dont la bouche courbe est un morceau
+        constexpr int kFaceBottom = 102;       // la phrase commence sous cette hauteur
+
+        // ---- L'écran de visée ----
+        constexpr int kViewSize = 320;        // côté de l'image affichée : toute la largeur de l'écran
+        constexpr int kViewTop = 44;          // l'image commence sous le titre
+
+        // ---- Les courbes ----
+        constexpr int kCurveTop = 44;         // la première courbe commence sous le titre
+        constexpr int kCurveBlock = 132;      // hauteur d'un bloc : titre de la courbe + graphique
+        constexpr int kCurveHeight = 100;     // hauteur du graphique seul
+        // Une couleur par courbe : température (ambre), humidité (bleu), air (vert).
+        constexpr uint32_t kCurveColors[3] = {kColorSelected, kColorAccent, kColorOk};
+
+        constexpr const char* kThinkingText = "Je réfléchis...";
+
+        // Les polices, chargées dans Start(). Le nom dit la graisse et la taille.
+        const lv_font_t* fontPhrase = nullptr;    // Medium 20 : la phrase
+        const lv_font_t* fontSmall = nullptr;     // Regular 13 : légende, mots des tuiles
+        const lv_font_t* fontSmallBold = nullptr; // SemiBold 13 : l'heure
+        const lv_font_t* fontTitle = nullptr;     // SemiBold 18 : temps restant, boutons de la visée
+        const lv_font_t* fontClock = nullptr;     // SemiBold 88 : l'heure de l'horloge de veille
+
+        // La description de chaque icône pour LVGL (taille, format, adresse des points).
+        // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
+        lv_image_dsc_t iconWifi = {};
+        lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
+
+        // L'image de la caméra (écran de visée).
+        lv_image_dsc_t viewDescription = {};
+
+        // Remplit la description d'une icône carrée au format A8 (un octet d'opacité par point).
+        void DescribeIcon(lv_image_dsc_t& description, const uint8_t* data, int size)
+        {
+            description.header.magic = LV_IMAGE_HEADER_MAGIC;
+            description.header.cf = LV_COLOR_FORMAT_A8;
+            description.header.w = size;
+            description.header.h = size;
+            description.header.stride = size;        // octets par ligne
+            description.data_size = size * size;
+            description.data = data;
+        }
+
+        // Crée une image LVGL à partir d'une icône, teintée de la couleur donnée.
+        // Une image A8 n'a pas de couleur à elle : LVGL la peint avec la « recoloration ».
+        lv_obj_t* CreateIcon(lv_obj_t* parent, const lv_image_dsc_t& description, uint32_t color)
+        {
+            lv_obj_t* image = lv_image_create(parent);
+            lv_image_set_src(image, &description);
+            lv_obj_set_style_image_recolor(image, lv_color_hex(color), 0);
+            lv_obj_set_style_image_recolor_opa(image, LV_OPA_COVER, 0);
+            return image;
+        }
+
+        // Charge une police à la taille demandée (en points d'écran) depuis un fichier intégré.
+        // FreeType dessine les caractères à la demande : toutes les lettres accentuées sont
+        // disponibles, à n'importe quelle taille.
+        //
+        // Avec LVGL 9, FreeType veut un CHEMIN de fichier, pas une adresse en mémoire.
+        // LVGL fournit pour cela un faux disque en mémoire (« memfs », lettre M) :
+        // lv_fs_make_path_from_buffer fabrique un chemin qui désigne nos octets, et
+        // FreeType croit lire un fichier. Comparaison C# : un MemoryStream passé à du
+        // code qui attend un FileStream.
+        //   path : la variable qui gardera le chemin. Elle doit rester valide tant que la
+        //          police sert : l'appelant passe une variable "static".
+        const lv_font_t* LoadFont(lv_fs_path_ex_t& path, const uint8_t* start, const uint8_t* end, uint32_t size)
+        {
+            lv_fs_make_path_from_buffer(&path, 'M', start, static_cast<uint32_t>(end - start), "ttf");
+            const lv_font_t* font = lv_freetype_font_create(
+                reinterpret_cast<const char*>(&path),
+                LV_FREETYPE_FONT_RENDER_MODE_BITMAP, size, LV_FREETYPE_FONT_STYLE_NORMAL);
+            if (font == nullptr)
+            {
+                ESP_LOGE(TAG, "Police de taille %u impossible a charger", static_cast<unsigned>(size));
+            }
+
+            return font;
+        }
+
+        // Crée un libellé avec sa police et sa couleur.
+        lv_obj_t* CreateLabel(lv_obj_t* parent, const lv_font_t* font, uint32_t color, const char* text)
+        {
+            lv_obj_t* label = lv_label_create(parent);
+            lv_obj_set_style_text_font(label, font, 0);
+            lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+            lv_label_set_text(label, text);
+            return label;
+        }
+
+        // Crée un rectangle nu : sans bordure, sans marge, qui ne défile pas et ne capte pas le doigt.
+        lv_obj_t* CreateBox(lv_obj_t* parent, uint32_t color, int radius)
+        {
+            lv_obj_t* box = lv_obj_create(parent);
+            lv_obj_remove_style_all(box);     // enlève l'apparence par défaut (bordure, marges, défilement)
+            lv_obj_set_style_bg_color(box, lv_color_hex(color), 0);
+            lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(box, radius, 0);
+            lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+            return box;
+        }
+
+        // Nombre d'appels à AnimateEyeX. La tâche de LVGL l'incrémente, la tâche du LLM le lit :
+        // std::atomic garantit que la lecture ne tombe jamais au milieu d'une écriture
+        // (≈ Interlocked.Increment / Volatile.Read en C#).
+        std::atomic<uint32_t> animationCalls{0};
+
+        // Place un œil : un rectangle aux coins arrondis de largeur w et de hauteur h, centré
+        // en (centerX, centerY). Avec w == h et des coins « ronds au maximum », c'est un disque ;
+        // avec une petite hauteur, c'est un œil plissé ou fermé.
+        void PlaceEye(lv_obj_t* eye, int centerX, int centerY, int w, int h)
+        {
+            lv_obj_set_size(eye, w, h);
+            // LVGL positionne un objet par son coin haut gauche : on recule d'une demi-taille.
+            lv_obj_set_pos(eye, centerX - w / 2, centerY - h / 2);
+        }
+
+        // Fonction appelée par LVGL à chaque image d'une animation : elle reçoit l'objet animé
+        // et la valeur courante, ici un décalage horizontal en points.
+        void AnimateEyeX(void* eye, int32_t offset)
+        {
+            lv_obj_set_style_translate_x(static_cast<lv_obj_t*>(eye), offset, 0);
+            animationCalls++;   // compteur pour la mesure de fluidité (voir AnimationFrames)
+        }
+
+        // Lance le va-et-vient d'un œil : de -6 à +6 points en 500 ms, retour en 500 ms, sans fin.
+        // LVGL s'occupe de tout : à chaque rafraîchissement, elle calcule la valeur du moment
+        // et appelle AnimateEyeX. Comparaison C# : un Storyboard WPF avec AutoReverse et
+        // RepeatBehavior.Forever.
+        void StartEyeAnimation(lv_obj_t* eye)
+        {
+            lv_anim_t animation;
+            lv_anim_init(&animation);
+            lv_anim_set_var(&animation, eye);
+            lv_anim_set_exec_cb(&animation, AnimateEyeX);
+            lv_anim_set_values(&animation, -6, 6);
+            lv_anim_set_duration(&animation, 500);
+            lv_anim_set_reverse_duration(&animation, 500);
+            lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
+            lv_anim_start(&animation);   // LVGL recopie la structure : elle peut disparaître ensuite
+        }
+
+        // Arrête le va-et-vient et remet l'œil à sa place.
+        void StopEyeAnimation(lv_obj_t* eye)
+        {
+            lv_anim_delete(eye, AnimateEyeX);
+            lv_obj_set_style_translate_x(eye, 0, 0);
+        }
+
+        // Le fondu de la phrase : LVGL fait varier l'opacité du TEXTE de transparent à plein.
+        void AnimateTextOpacity(void* label, int32_t opacity)
+        {
+            lv_obj_set_style_text_opa(static_cast<lv_obj_t*>(label), static_cast<lv_opa_t>(opacity), 0);
+        }
+
+        void FadeIn(lv_obj_t* label)
+        {
+            lv_anim_t animation;
+            lv_anim_init(&animation);
+            lv_anim_set_var(&animation, label);
+            lv_anim_set_exec_cb(&animation, AnimateTextOpacity);
+            lv_anim_set_values(&animation, LV_OPA_TRANSP, LV_OPA_COVER);
+            lv_anim_set_duration(&animation, 300);
+            lv_anim_start(&animation);
+        }
+
+    } // namespace
+
+    // -----------------------------------------------------------------------
+    // Démarrage
+    // -----------------------------------------------------------------------
+    bool CompanionScreen::Start()
+    {
+        if (companion_display_start() == nullptr)
+        {
+            ESP_LOGE(TAG, "L'ecran n'a pas demarre");
+            return false;
+        }
+
+        // Le pilote n'allume pas le rétroéclairage tout seul.
+        bsp_display_brightness_set(80);
+
+        DisplayLock lock;
+
+        // Les polices. Un chemin par fichier, gardé pour toute la vie du programme ("static").
+        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock;
+        fontPhrase = LoadFont(pathPhrase, kMediumStart, kMediumEnd, 20);
+        fontSmall = LoadFont(pathSmall, kRegularStart, kRegularEnd, 13);
+        fontSmallBold = LoadFont(pathSmallBold, kSemiBoldStart, kSemiBoldEnd, 13);
+        fontTitle = LoadFont(pathTitle, kSemiBoldStart, kSemiBoldEnd, 18);
+        fontClock = LoadFont(pathClock, kSemiBoldStart, kSemiBoldEnd, 88);
+        if (fontPhrase == nullptr || fontSmall == nullptr || fontSmallBold == nullptr || fontTitle == nullptr ||
+            fontClock == nullptr)
+        {
+            return false;
+        }
+
+        // Les icônes : une description par dessin, dans l'ordre de l'énumération Icon.
+        DescribeIcon(iconWifi, icons::kWifi, icons::kWifiSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Air)], icons::kAir, icons::kAirSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Cloud)], icons::kCloud, icons::kCloudSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Timer)], icons::kTimer, icons::kTimerSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Pomodoro)], icons::kPomodoro, icons::kPomodoroSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Note)], icons::kNote, icons::kNoteSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Bars)], icons::kBars, icons::kBarsSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Chart)], icons::kChart, icons::kChartSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Sun)], icons::kSun, icons::kSunSize);
+        DescribeIcon(iconTiles[static_cast<int>(Icon::Sliders)], icons::kSliders, icons::kSlidersSize);
+
+        // L'écran actif est le « parent » de tout ce qu'on y pose (≈ la fenêtre).
+        lv_obj_t* screen = lv_screen_active();
+        lv_obj_set_style_bg_color(screen, lv_color_hex(kColorBackground), 0);
+        lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+
+        CreateStatusBar(screen);
+        CreateCard(screen);
+
+        started_ = true;
+        ESP_LOGI(TAG, "Ecran demarre");
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // La barre d'état
+    // -----------------------------------------------------------------------
+    void CompanionScreen::CreateStatusBar(lv_obj_t* screen)
+    {
+        // La date et l'heure, à gauche, centrées en hauteur dans la barre.
+        clockLabel_ = CreateLabel(screen, fontSmallBold, kColorText, "");
+        lv_obj_align(clockLabel_, LV_ALIGN_TOP_LEFT, kMargin + 2, (kBarHeight - 16) / 2);
+    }
+
+    void CompanionScreen::ShowClock(const std::string& text)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_label_set_text(clockLabel_, text.c_str());
+    }
+
+    void CompanionScreen::ShowWifiButton(TileHandler handler, int index)
+    {
+        if (!started_ || wifiButton_ != nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        wifiHandler_ = handler;
+        wifiIndex_ = index;
+
+        // Un bouton sans fond, à droite de la barre : l'icône puis le mot « Wi-Fi ».
+        // Il n'a un fond que sous le doigt, pour montrer que l'appui est pris.
+        wifiButton_ = lv_button_create(lv_screen_active());
+        lv_obj_remove_style_all(wifiButton_);
+        lv_obj_set_size(wifiButton_, 84, 32);
+        lv_obj_align(wifiButton_, LV_ALIGN_TOP_RIGHT, -kMargin + 4, (kBarHeight - 32) / 2);
+        lv_obj_set_style_radius(wifiButton_, 10, 0);
+        lv_obj_set_style_bg_color(wifiButton_, lv_color_hex(kColorTile), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(wifiButton_, LV_OPA_COVER, LV_STATE_PRESSED);
+        // La zone sensible dépasse le bouton de 8 points de chaque côté : plus facile à viser.
+        lv_obj_set_ext_click_area(wifiButton_, 8);
+
+        wifiIcon_ = CreateIcon(wifiButton_, iconWifi, kColorMuted);
+        lv_obj_align(wifiIcon_, LV_ALIGN_LEFT_MID, 10, 0);
+
+        lv_obj_t* text = CreateLabel(wifiButton_, fontSmall, kColorMuted, "Wi-Fi");
+        lv_obj_align(text, LV_ALIGN_LEFT_MID, 10 + icons::kWifiSize + 6, 0);
+
+        // "this" nous sera rendu dans OnWifiClicked.
+        lv_obj_add_event_cb(wifiButton_, OnWifiClicked, LV_EVENT_CLICKED, this);
+    }
+
+    void CompanionScreen::SetWifiConnected(bool connected)
+    {
+        if (!started_ || wifiIcon_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_style_image_recolor(wifiIcon_, lv_color_hex(connected ? kColorOk : kColorMuted), 0);
+    }
+
+    void CompanionScreen::OnWifiClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris : seulement prévenir, ne rien calculer.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->wifiHandler_ != nullptr)
+        {
+            screen->wifiHandler_(screen->wifiIndex_);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // La carte : le visage, la phrase, la légende
+    // -----------------------------------------------------------------------
+    void CompanionScreen::CreateCard(lv_obj_t* screen)
+    {
+        // Un rectangle aux coins arrondis, un peu plus clair que le fond. Tout ce qui est
+        // créé « dedans » se positionne par rapport à son coin haut gauche.
+        lv_obj_t* card = CreateBox(screen, kColorCard, 16);
+        lv_obj_set_size(card, kContentWidth, kCardHeight);
+        lv_obj_set_pos(card, kMargin, kCardTop);
+
+        CreateFace(card);
+
+        // La légende, en bas de la carte.
+        captionLabel_ = CreateLabel(card, fontSmall, kColorMuted, "");
+        lv_label_set_long_mode(captionLabel_, LV_LABEL_LONG_MODE_DOTS);   // trop long : « … »
+        lv_obj_set_width(captionLabel_, kContentWidth - 24);
+        lv_obj_set_style_text_align(captionLabel_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(captionLabel_, LV_ALIGN_BOTTOM_MID, 0, -12);
+
+        // La phrase : elle passe à la ligne toute seule et reste centrée dans la zone
+        // comprise entre le visage et la légende.
+        phraseLabel_ = CreateLabel(card, fontPhrase, kColorText, "Bonjour !");
+        lv_label_set_long_mode(phraseLabel_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_width(phraseLabel_, kContentWidth - 28);
+        lv_obj_set_style_text_align(phraseLabel_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_line_space(phraseLabel_, 4, 0);
+        // LV_ALIGN_CENTER place le centre du libellé au centre de la carte, puis on le
+        // décale vers le milieu de la zone libre (de kFaceBottom à 34 points du bas).
+        const int zoneMiddle = (kFaceBottom + (kCardHeight - 34)) / 2;
+        lv_obj_align(phraseLabel_, LV_ALIGN_CENTER, 0, zoneMiddle - kCardHeight / 2);
+    }
+
+    void CompanionScreen::CreateFace(lv_obj_t* parent)
+    {
+        // Les yeux : deux rectangles blancs aux coins arrondis au maximum.
+        // LV_RADIUS_CIRCLE = « aussi rond que possible ».
+        for (lv_obj_t** eye : {&eyeLeft_, &eyeRight_})   // boucle sur les deux membres
+        {
+            *eye = CreateBox(parent, kColorText, LV_RADIUS_CIRCLE);
+        }
+
+        // La bouche courbe : un « arc » LVGL. Ce composant est prévu pour servir de jauge
+        // (un fond, une partie remplie, un bouton à faire glisser) ; on ne garde que le fond.
+        mouthArc_ = lv_arc_create(parent);
+        lv_obj_set_size(mouthArc_, kMouthArcSize, kMouthArcSize);
+        lv_obj_remove_style(mouthArc_, nullptr, LV_PART_KNOB);        // pas de bouton
+        lv_obj_remove_style(mouthArc_, nullptr, LV_PART_INDICATOR);   // pas de partie remplie
+        lv_obj_set_clickable(mouthArc_, false);                       // ne réagit pas au doigt
+        lv_obj_set_style_arc_color(mouthArc_, lv_color_hex(kColorText), LV_PART_MAIN);
+        lv_obj_set_style_arc_rounded(mouthArc_, true, LV_PART_MAIN);  // extrémités arrondies
+
+        // La bouche droite : un rectangle fin aux bouts arrondis.
+        mouthLine_ = CreateBox(parent, kColorText, LV_RADIUS_CIRCLE);
+
+        ApplyFace(face_);
+    }
+
+    void CompanionScreen::ApplyFace(Face face)
+    {
+        // Toute expression commence par arrêter l'animation des yeux, au cas où la
+        // précédente était « réflexion ».
+        StopEyeAnimation(eyeLeft_);
+        StopEyeAnimation(eyeRight_);
+
+        // Chaque expression se résume à cinq réglages : la taille des yeux, leur hauteur,
+        // et la bouche (un trait d'une certaine largeur, ou une courbe entre deux angles).
+        int eyeWidth = 26;
+        int eyeHeight = 26;
+        int eyeY = kEyeCenterY;
+        int lineWidth = 0;        // 0 : pas de trait, la bouche est une courbe
+        int arcStart = 0;         // angles de la courbe, en degrés (voir plus bas)
+        int arcEnd = 0;
+        int arcWidth = 5;         // épaisseur du trait de la courbe
+
+        // Les angles d'un arc LVGL : 0° pointe à droite, et on tourne dans le sens des
+        // aiguilles d'une montre. 90° est donc EN BAS. Un sourire est le bas d'un cercle
+        // (de 40° à 140°) ; une moue est le haut d'un cercle (de 220° à 320°).
+        switch (face)
+        {
+        case Face::Serene:
+            arcStart = 40; arcEnd = 140;
+            break;
+        case Face::Focused:
+            eyeHeight = 11;                 // yeux plissés
+            lineWidth = 32;
+            break;
+        case Face::Worried:
+            eyeWidth = 24; eyeHeight = 30;  // yeux un peu écarquillés
+            arcStart = 220; arcEnd = 320;
+            break;
+        case Face::Sleepy:
+            eyeHeight = 5;                  // yeux fermés : deux traits
+            eyeY = kEyeCenterY + 6;
+            lineWidth = 16;
+            break;
+        case Face::Joyful:
+            arcStart = 15; arcEnd = 165;    // grand sourire
+            arcWidth = 6;
+            break;
+        case Face::Thinking:
+            eyeWidth = 22; eyeHeight = 22;
+            eyeY = kEyeCenterY - 6;         // regard vers le haut
+            lineWidth = 18;
+            break;
+        }
+
+        PlaceEye(eyeLeft_, kFaceCenterX - kEyeOffsetX, eyeY, eyeWidth, eyeHeight);
+        PlaceEye(eyeRight_, kFaceCenterX + kEyeOffsetX, eyeY, eyeWidth, eyeHeight);
+
+        if (lineWidth > 0)
+        {
+            // Bouche droite : on montre le trait et on cache la courbe.
+            lv_obj_set_size(mouthLine_, lineWidth, 5);
+            lv_obj_set_pos(mouthLine_, kFaceCenterX - lineWidth / 2, kMouthLineY - 2);
+            lv_obj_set_hidden(mouthLine_, false);
+            lv_obj_set_hidden(mouthArc_, true);
+        }
+        else
+        {
+            // Bouche courbe. Le sourire est le BAS d'un cercle : on remonte le cercle pour
+            // que son bas tombe à la hauteur de la bouche. La moue est le HAUT d'un cercle :
+            // on le descend. Dans les deux cas la bouche reste à peu près au même endroit.
+            const bool smile = arcStart < 180;
+            const int top = smile ? kMouthLineY + 7 - kMouthArcSize : kMouthLineY - 7;
+            lv_obj_set_pos(mouthArc_, kFaceCenterX - kMouthArcSize / 2, top);
+            lv_arc_set_bg_angles(mouthArc_, arcStart, arcEnd);
+            lv_obj_set_style_arc_width(mouthArc_, arcWidth, LV_PART_MAIN);
+            lv_obj_set_hidden(mouthArc_, false);
+            lv_obj_set_hidden(mouthLine_, true);
+        }
+
+        if (face == Face::Thinking)
+        {
+            StartEyeAnimation(eyeLeft_);
+            StartEyeAnimation(eyeRight_);
+        }
+    }
+
+    void CompanionScreen::SetFace(Face face)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        face_ = face;          // retenue dans tous les cas
+        if (!busy_)
+        {
+            ApplyFace(face);   // dessinée tout de suite, sauf pendant un calcul
+        }
+    }
+
+    void CompanionScreen::ShowPhrase(const std::string& text)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        // lv_label_set_text recopie le texte : la std::string peut disparaître ensuite.
+        lv_label_set_text(phraseLabel_, text.c_str());
+        FadeIn(phraseLabel_);
+    }
+
+    void CompanionScreen::ShowCaption(const std::string& text)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        caption_ = text;
+        if (!busy_)
+        {
+            lv_label_set_text(captionLabel_, text.c_str());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Les tuiles
+    // -----------------------------------------------------------------------
+    void CompanionScreen::ShowTiles(std::span<const TileSpec> tiles, TileHandler handler)
+    {
+        if (!started_ || tileCount_ > 0)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        tileHandler_ = handler;
+        lv_obj_t* screen = lv_screen_active();
+
+        for (size_t i = 0; i < tiles.size() && tileCount_ < kMaxTiles; i++)
+        {
+            TileSlot& slot = tiles_[tileCount_];   // "&" : une référence, pas une copie
+            slot.screen = this;
+            slot.index = tileCount_;
+
+            // Un bouton LVGL, débarrassé de son apparence par défaut : on règle tout nous-mêmes.
+            slot.button = lv_button_create(screen);
+            lv_obj_remove_style_all(slot.button);
+            lv_obj_set_size(slot.button, kTileWidth, kTileHeight);
+            lv_obj_set_style_radius(slot.button, 14, 0);
+            lv_obj_set_style_bg_opa(slot.button, LV_OPA_COVER, 0);
+            // Le dernier paramètre dit pour quel ÉTAT du bouton le style vaut :
+            // 0 = état normal, LV_STATE_PRESSED = doigt posé.
+            lv_obj_set_style_bg_color(slot.button, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+
+            // Position : "%" est le reste de la division (la colonne), "/" le quotient (la rangée).
+            const int column = tileCount_ % kTileColumns;
+            const int row = tileCount_ / kTileColumns;
+            lv_obj_set_pos(slot.button,
+                           kMargin + column * (kTileWidth + kTileGap),
+                           kTilesTop + row * (kTileHeight + kTileGap));
+
+            // Mode normal : l'icône en haut, le mot en bas.
+            slot.icon = CreateIcon(slot.button, iconTiles[static_cast<int>(tiles[i].icon)], kColorAccent);
+            lv_obj_align(slot.icon, LV_ALIGN_TOP_MID, 0, 14);
+
+            slot.label = CreateLabel(slot.button, fontSmall, kColorText, tiles[i].label);
+            lv_obj_align(slot.label, LV_ALIGN_TOP_MID, 0, 47);
+
+            // Mode « en cours » : un texte en gros et une barre de progression, cachés au départ.
+            slot.bigText = CreateLabel(slot.button, fontTitle, kColorText, "");
+            lv_obj_align(slot.bigText, LV_ALIGN_TOP_MID, 0, 9);
+
+            slot.barBack = CreateBox(slot.button, kColorBarBack, 2);
+            lv_obj_set_size(slot.barBack, kTileWidth - 24, 4);
+            lv_obj_align(slot.barBack, LV_ALIGN_TOP_LEFT, 12, 60);
+
+            slot.barFill = CreateBox(slot.button, kColorBarFill, 2);
+            lv_obj_set_size(slot.barFill, 4, 4);
+            lv_obj_align(slot.barFill, LV_ALIGN_TOP_LEFT, 12, 60);
+
+            StyleTile(slot);
+
+            // Abonnement à l'événement « appui terminé » (≈ button.Click += OnTileClicked).
+            // Le dernier paramètre nous sera rendu tel quel dans OnTileClicked : c'est
+            // l'adresse du TileSlot, qui dit de quelle tuile il s'agit.
+            lv_obj_add_event_cb(slot.button, OnTileClicked, LV_EVENT_CLICKED, &slot);
+
+            tileCount_++;
+        }
+
+        ESP_LOGI(TAG, "%d tuile(s) affichee(s)", tileCount_);
+    }
+
+    // Règle les couleurs d'une tuile et montre les bons objets, selon qu'elle est « en
+    // cours » ou non et que le compagnon est occupé ou non. Verrou déjà pris.
+    void CompanionScreen::StyleTile(TileSlot& slot)
+    {
+        const uint32_t background = busy_ ? kColorTileBusy : (slot.inProgress ? kColorTileActive : kColorTile);
+        const uint32_t text = busy_ ? kColorDisabled : kColorText;
+
+        lv_obj_set_style_bg_color(slot.button, lv_color_hex(background), 0);
+        lv_obj_set_style_text_color(slot.label, lv_color_hex(text), 0);
+        lv_obj_set_style_text_color(slot.bigText, lv_color_hex(text), 0);
+        // L'icône : grise pendant un calcul, ambre pour la tuile active, bleue sinon.
+        const uint32_t icon = busy_ ? kColorDisabled : (slot.index == selectedTile_ ? kColorSelected : kColorAccent);
+        lv_obj_set_style_image_recolor(slot.icon, lv_color_hex(icon), 0);
+
+        lv_obj_set_hidden(slot.icon, slot.inProgress);
+        lv_obj_set_hidden(slot.bigText, !slot.inProgress);
+        lv_obj_set_hidden(slot.barBack, !slot.inProgress);
+        lv_obj_set_hidden(slot.barFill, !slot.inProgress);
+        // Le mot remonte un peu en mode « en cours », pour laisser la place à la barre.
+        lv_obj_align(slot.label, LV_ALIGN_TOP_MID, 0, slot.inProgress ? 36 : 47);
+
+        if (busy_)
+        {
+            lv_obj_add_state(slot.button, LV_STATE_DISABLED);   // ne répond plus au doigt
+        }
+        else
+        {
+            lv_obj_remove_state(slot.button, LV_STATE_DISABLED);
+        }
+    }
+
+    void CompanionScreen::SetTileLabel(int tileIndex, const std::string& text)
+    {
+        if (!started_ || tileIndex < 0 || tileIndex >= tileCount_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_label_set_text(tiles_[tileIndex].label, text.c_str());
+    }
+
+    void CompanionScreen::SetTileProgress(int tileIndex, const std::string& text, int percent)
+    {
+        if (!started_ || tileIndex < 0 || tileIndex >= tileCount_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        TileSlot& slot = tiles_[tileIndex];
+        lv_label_set_text(slot.bigText, text.c_str());
+
+        // La partie remplie : une largeur proportionnelle, au moins 4 points pour rester visible.
+        const int full = kTileWidth - 24;
+        const int width = std::clamp(full * percent / 100, 4, full);
+        lv_obj_set_width(slot.barFill, width);
+
+        if (!slot.inProgress)
+        {
+            slot.inProgress = true;
+            StyleTile(slot);
+        }
+    }
+
+    void CompanionScreen::ClearTileProgress(int tileIndex)
+    {
+        if (!started_ || tileIndex < 0 || tileIndex >= tileCount_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        TileSlot& slot = tiles_[tileIndex];
+        if (slot.inProgress)
+        {
+            slot.inProgress = false;
+            StyleTile(slot);
+        }
+    }
+
+    void CompanionScreen::SetSelectedTile(int tileIndex)
+    {
+        if (!started_ || tileIndex == selectedTile_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        const int previous = selectedTile_;
+        selectedTile_ = tileIndex;
+
+        // Deux tuiles changent d'aspect : l'ancienne active et la nouvelle.
+        for (const int index : {previous, tileIndex})
+        {
+            if (index >= 0 && index < tileCount_)
+            {
+                StyleTile(tiles_[index]);
+            }
+        }
+    }
+
+    void CompanionScreen::OnTileClicked(lv_event_t* event)
+    {
+        // On est ici dans la tâche de LVGL, verrou DÉJÀ pris : on peut toucher aux objets
+        // LVGL directement, mais il ne faut surtout pas reprendre le verrou ni calculer.
+        auto* slot = static_cast<TileSlot*>(lv_event_get_user_data(event));
+        CompanionScreen* screen = slot->screen;
+        if (screen->tileHandler_ == nullptr)
+        {
+            return;
+        }
+
+        // Les tuiles se grisent tout de suite : le doigt voit que l'appui est pris en compte,
+        // et un second appui pendant le calcul est impossible.
+        screen->ApplyBusy(true);
+
+        // La demande n'a pas pu être déposée : on réactive les tuiles, sinon elles
+        // resteraient grisées pour toujours (personne n'appellerait SetBusy(false)).
+        if (!screen->tileHandler_(slot->index))
+        {
+            screen->ApplyBusy(false);
+        }
+    }
+
+    void CompanionScreen::ApplyBusy(bool busy)
+    {
+        // On ne redessine que si l'état change vraiment (SetBusy(true) peut arriver deux fois
+        // de suite : à l'appui sur la tuile, puis au début du traitement).
+        if (busy == busy_)
+        {
+            return;
+        }
+
+        busy_ = busy;
+        for (int i = 0; i < tileCount_; i++)
+        {
+            StyleTile(tiles_[i]);
+        }
+
+        // La légende : « Je réfléchis... » pendant le calcul, puis celle demandée par ShowCaption.
+        lv_label_set_text(captionLabel_, busy ? kThinkingText : caption_.c_str());
+
+        // Le visage : « réflexion » pendant le calcul, puis l'expression demandée par SetFace.
+        ApplyFace(busy ? Face::Thinking : face_);
+    }
+
+    uint32_t CompanionScreen::AnimationFrames()
+    {
+        // Les deux yeux sont animés : deux appels par image.
+        return animationCalls.load() / 2;
+    }
+
+    void CompanionScreen::SetBusy(bool busy)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        ApplyBusy(busy);
+    }
+
+    // -----------------------------------------------------------------------
+    // L'écran de visée
+    // -----------------------------------------------------------------------
+    void CompanionScreen::CreateViewfinder()
+    {
+        // Les points de l'image : 320 x 320 x 2 octets = 200 Ko, en PSRAM.
+        // Format « RGB565 », celui de l'écran : LVGL n'a aucune conversion à faire.
+        viewfinderPixels_ = static_cast<uint16_t*>(
+            heap_caps_calloc(kViewSize * kViewSize, sizeof(uint16_t), MALLOC_CAP_SPIRAM));
+        if (viewfinderPixels_ == nullptr)
+        {
+            ESP_LOGE(TAG, "Plus de memoire pour l'ecran de visee");
+            return;
+        }
+
+        viewDescription.header.magic = LV_IMAGE_HEADER_MAGIC;
+        viewDescription.header.cf = LV_COLOR_FORMAT_RGB565;
+        viewDescription.header.w = kViewSize;
+        viewDescription.header.h = kViewSize;
+        viewDescription.header.stride = kViewSize * 2;   // octets par ligne
+        viewDescription.data_size = kViewSize * kViewSize * 2;
+        viewDescription.data = reinterpret_cast<const uint8_t*>(viewfinderPixels_);
+
+        // Le panneau : un rectangle opaque de la taille de l'écran, posé PAR-DESSUS tout le
+        // reste (il est créé en dernier). Tant qu'il est visible, les tuiles sont inaccessibles.
+        viewfinder_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(viewfinder_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(viewfinder_, 0, 0);
+        // Il capte le doigt : un appui hors des boutons ne doit pas atteindre les tuiles dessous.
+        lv_obj_add_flag(viewfinder_, LV_OBJ_FLAG_CLICKABLE);
+
+        // Le titre.
+        lv_obj_t* title = CreateLabel(viewfinder_, fontTitle, kColorText, "Montre-moi le code QR");
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 11);
+
+        // L'image.
+        viewfinderImage_ = lv_image_create(viewfinder_);
+        lv_image_set_src(viewfinderImage_, &viewDescription);
+        lv_obj_set_pos(viewfinderImage_, 0, kViewTop);
+
+        // Le texte sous l'image.
+        viewfinderLabel_ = CreateLabel(viewfinder_, fontSmall, kColorMuted, "");
+        lv_label_set_long_mode(viewfinderLabel_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_width(viewfinderLabel_, 300);
+        lv_obj_set_style_text_align(viewfinderLabel_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(viewfinderLabel_, LV_ALIGN_TOP_MID, 0, kViewTop + kViewSize + 8);
+
+        // Les deux boutons du bas : « Annuler » à gauche, « Oublier » à droite.
+        struct ButtonSpec
+        {
+            const char* text;
+            uint32_t color;
+            lv_align_t align;
+            int x;
+            lv_event_cb_t handler;
+        };
+        const ButtonSpec buttons[] = {
+            {"Annuler", kColorTile, LV_ALIGN_BOTTOM_LEFT, kMargin, OnCancelClicked},
+            {"Oublier", kColorDanger, LV_ALIGN_BOTTOM_RIGHT, -kMargin, OnForgetClicked},
+        };
+        for (const ButtonSpec& spec : buttons)
+        {
+            lv_obj_t* button = lv_button_create(viewfinder_);
+            lv_obj_remove_style_all(button);
+            lv_obj_set_size(button, 142, 44);
+            lv_obj_align(button, spec.align, spec.x, -10);
+            lv_obj_set_style_radius(button, 14, 0);
+            lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(button, lv_color_hex(spec.color), 0);
+            lv_obj_set_style_bg_color(button, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+            lv_obj_t* text = CreateLabel(button, fontTitle, kColorText, spec.text);
+            lv_obj_center(text);
+            lv_obj_add_event_cb(button, spec.handler, LV_EVENT_CLICKED, this);
+        }
+    }
+
+    void CompanionScreen::OnCancelClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->cancelHandler_ != nullptr)
+        {
+            screen->cancelHandler_(screen->cancelIndex_);
+        }
+    }
+
+    void CompanionScreen::OnForgetClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->cancelHandler_ != nullptr)
+        {
+            screen->cancelHandler_(screen->forgetIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowViewfinder(const uint8_t* gray, int width, int height, const std::string& text,
+                                         TileHandler handler, int cancelIndex, int forgetIndex)
+    {
+        if (!started_ || gray == nullptr || width < kViewSize || height < kViewSize)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        cancelHandler_ = handler;
+        cancelIndex_ = cancelIndex;
+        forgetIndex_ = forgetIndex;
+        if (viewfinder_ == nullptr)
+        {
+            CreateViewfinder();
+            if (viewfinder_ == nullptr)
+            {
+                return;
+            }
+        }
+
+        // Recopie du carré central, en convertissant chaque gris (8 bits) en RGB565 :
+        // le même niveau sur les trois couleurs, réduit à 5, 6 et 5 bits.
+        const int left = (width - kViewSize) / 2;
+        const int top = (height - kViewSize) / 2;
+        for (int y = 0; y < kViewSize; y++)
+        {
+            const uint8_t* source = gray + static_cast<size_t>(top + y) * width + left;
+            uint16_t* destination = viewfinderPixels_ + static_cast<size_t>(y) * kViewSize;
+            for (int x = 0; x < kViewSize; x++)
+            {
+                const uint16_t g = source[x];
+                destination[x] = static_cast<uint16_t>(((g >> 3) << 11) | ((g >> 2) << 5) | (g >> 3));
+            }
+        }
+
+        lv_label_set_text(viewfinderLabel_, text.c_str());
+        lv_obj_set_hidden(viewfinder_, false);
+        // Les points ont changé sans que LVGL le sache : lui dire de redessiner l'image.
+        lv_obj_invalidate(viewfinderImage_);
+    }
+
+    void CompanionScreen::SetViewfinderText(const std::string& text)
+    {
+        if (!started_ || viewfinder_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_label_set_text(viewfinderLabel_, text.c_str());
+    }
+
+    void CompanionScreen::HideViewfinder()
+    {
+        if (!started_ || viewfinder_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(viewfinder_, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // L'horloge de veille
+    // -----------------------------------------------------------------------
+    namespace {
+        // --- Le cadran de l'horloge analogique ---
+        constexpr int kDialCenterX = kScreenWidth / 2;   // 160
+        constexpr int kDialCenterY = 180;
+        constexpr int kDialRadius = 132;                 // le disque fait 264 points de large
+        constexpr int kMarkOuter = 122;                  // les repères vont de ce rayon...
+        constexpr int kMarkInnerLong = 102;              // ... à celui-ci pour 12, 3, 6 et 9 heures
+        constexpr int kMarkInnerShort = 111;             // ... et à celui-ci pour les autres heures
+
+        // Les aiguilles, dans l'ordre heures, minutes, secondes.
+        constexpr int kHandLength[3] = {66, 100, 112};   // du centre à la pointe
+        constexpr int kHandTail[3] = {0, 0, 22};         // ce qui dépasse derrière le centre (la trotteuse)
+        constexpr int kHandWidth[3] = {7, 5, 2};
+        constexpr uint32_t kHandColor[3] = {kColorText, kColorText, kColorSelected};   // trotteuse ambre
+
+        // Délai accordé au second appui. Plus court, le double appui devient difficile ;
+        // plus long, l'horloge tarde à se refermer après un appui simple.
+        constexpr uint32_t kDoubleTapMs = 350;
+
+        // Les aiguilles sont recalculées quatre fois par seconde, mais redessinées seulement
+        // quand la seconde change : la trotteuse ne saute ainsi jamais un cran.
+        constexpr uint32_t kHandsPeriodMs = 250;
+
+        constexpr float kPi = 3.14159265f;
+
+        // Les points des lignes. LVGL ne les copie pas : il garde l'adresse du tableau, qui
+        // doit donc vivre aussi longtemps que la ligne (d'où ces tableaux hors des fonctions).
+        lv_point_precise_t markPoints[12][2];
+        lv_point_precise_t handPoints[3][2];
+
+        // Le point situé à « radius » du centre du cadran, dans la direction « degrees ».
+        // 0 degré = midi, et l'angle tourne comme les aiguilles : 90 = 3 heures.
+        // (sin pour x et -cos pour y, parce que l'axe y de l'écran descend.)
+        lv_point_precise_t DialPoint(float degrees, float radius)
+        {
+            const float radians = degrees * kPi / 180.0f;
+            lv_point_precise_t point;
+            point.x = static_cast<lv_value_precise_t>(kDialCenterX + radius * sinf(radians));
+            point.y = static_cast<lv_value_precise_t>(kDialCenterY - radius * cosf(radians));
+            return point;
+        }
+
+        // Crée une ligne à bouts ronds. Elle est posée en (0, 0) du panneau : ses points
+        // s'expriment donc directement en coordonnées de l'écran.
+        lv_obj_t* CreateLine(lv_obj_t* parent, uint32_t color, int width)
+        {
+            lv_obj_t* line = lv_line_create(parent);
+            lv_obj_set_pos(line, 0, 0);
+            lv_obj_set_style_line_color(line, lv_color_hex(color), 0);
+            lv_obj_set_style_line_width(line, width, 0);
+            lv_obj_set_style_line_rounded(line, true, 0);
+            return line;
+        }
+    }
+
+    void CompanionScreen::CreateIdleClock()
+    {
+        // Même principe que l'écran de visée : un panneau opaque de la taille de l'écran,
+        // posé par-dessus tout le reste. Il capte le doigt, où qu'il se pose : le cadran et
+        // les aiguilles ne sont pas « cliquables », l'appui traverse jusqu'au panneau.
+        idleClock_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(idleClock_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(idleClock_, 0, 0);
+        lv_obj_add_flag(idleClock_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(idleClock_, OnIdleClockClicked, LV_EVENT_CLICKED, this);
+
+        // --- Aspect numérique : l'heure, en très gros ---
+        idleTime_ = CreateLabel(idleClock_, fontClock, kColorText, "");
+
+        // --- Aspect analogique : le cadran, un disque de la couleur de la carte ---
+        idleDial_ = CreateBox(idleClock_, kColorCard, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(idleDial_, 2 * kDialRadius, 2 * kDialRadius);
+        lv_obj_set_pos(idleDial_, kDialCenterX - kDialRadius, kDialCenterY - kDialRadius);
+
+        // Les douze repères des heures : un trait tous les 30 degrés, plus long et plus
+        // clair pour 12, 3, 6 et 9 heures.
+        for (int hour = 0; hour < 12; hour++)
+        {
+            const bool major = hour % 3 == 0;
+            markPoints[hour][0] = DialPoint(hour * 30.0f, major ? kMarkInnerLong : kMarkInnerShort);
+            markPoints[hour][1] = DialPoint(hour * 30.0f, kMarkOuter);
+            idleMarks_[hour] = CreateLine(idleClock_, major ? kColorMuted : kColorDisabled, major ? 4 : 2);
+            lv_line_set_points(idleMarks_[hour], markPoints[hour], 2);
+        }
+
+        // Les aiguilles, de la plus basse à la plus haute : heures, minutes, puis la
+        // trotteuse par-dessus. Leurs points sont calculés par MoveHands().
+        for (int hand = 0; hand < 3; hand++)
+        {
+            idleHands_[hand] = CreateLine(idleClock_, kHandColor[hand], kHandWidth[hand]);
+        }
+
+        // Le moyeu : un petit disque ambre qui cache la jonction des aiguilles.
+        idleHub_ = CreateBox(idleClock_, kColorSelected, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(idleHub_, 12, 12);
+        lv_obj_set_pos(idleHub_, kDialCenterX - 6, kDialCenterY - 6);
+
+        // --- Communs aux deux aspects : la date, puis l'ambiance de la pièce ---
+        idleDate_ = CreateLabel(idleClock_, fontPhrase, kColorMuted, "");
+        idleDetail_ = CreateLabel(idleClock_, fontSmall, kColorDisabled, "");
+
+        // La minuterie des aiguilles (≈ un System.Threading.Timer, mais exécuté par la tâche
+        // de LVGL, donc sans souci de verrou). Elle est créée à l'arrêt.
+        idleHandsTimer_ = lv_timer_create(OnIdleHandsTimer, kHandsPeriodMs, this);
+        lv_timer_pause(idleHandsTimer_);
+    }
+
+    void CompanionScreen::ApplyIdleMode()
+    {
+        const bool analog = idleAnalog_;
+
+        // On montre les objets d'un aspect et on cache ceux de l'autre.
+        lv_obj_set_hidden(idleTime_, analog);
+        lv_obj_set_hidden(idleDial_, !analog);
+        lv_obj_set_hidden(idleHub_, !analog);
+        for (lv_obj_t* mark : idleMarks_)
+        {
+            lv_obj_set_hidden(mark, !analog);
+        }
+        for (lv_obj_t* hand : idleHands_)
+        {
+            lv_obj_set_hidden(hand, !analog);
+        }
+
+        // La date et le détail se placent sous l'heure (numérique) ou sous le cadran (analogique).
+        if (analog)
+        {
+            lv_obj_align(idleDate_, LV_ALIGN_TOP_MID, 0, kDialCenterY + kDialRadius + 26);
+            lv_obj_align(idleDetail_, LV_ALIGN_TOP_MID, 0, kDialCenterY + kDialRadius + 64);
+        }
+        else
+        {
+            lv_obj_align(idleTime_, LV_ALIGN_CENTER, 0, -50);
+            lv_obj_align(idleDate_, LV_ALIGN_CENTER, 0, 24);
+            lv_obj_align(idleDetail_, LV_ALIGN_CENTER, 0, 62);
+        }
+
+        // Les aiguilles n'avancent que si on les voit.
+        if (analog)
+        {
+            idleShownSecond_ = -1;   // force le prochain dessin
+            MoveHands();
+            lv_timer_resume(idleHandsTimer_);
+        }
+        else
+        {
+            lv_timer_pause(idleHandsTimer_);
+        }
+    }
+
+    void CompanionScreen::MoveHands()
+    {
+        // L'heure qu'il est : celle qu'on nous a donnée, plus le temps passé depuis
+        // (lv_tick_elaps rend des millisecondes). 86 400 = le nombre de secondes d'un jour.
+        const int now = (idleBaseSeconds_ + static_cast<int>(lv_tick_elaps(idleBaseTick_) / 1000)) % 86400;
+        if (now == idleShownSecond_)
+        {
+            return;   // la seconde n'a pas changé : rien à redessiner
+        }
+
+        idleShownSecond_ = now;
+        const int seconds = now % 60;
+        const int minutes = (now / 60) % 60;
+        const int hours = (now / 3600) % 12;
+
+        // Un tour = 360 degrés. La trotteuse fait 6 degrés par seconde ; l'aiguille des
+        // minutes 6 degrés par minute, plus un petit peu à chaque seconde ; celle des heures
+        // 30 degrés par heure, plus un demi-degré par minute. Sans ces « petits plus », les
+        // aiguilles sauteraient d'un cran au lieu de glisser.
+        const float angles[3] = {
+            hours * 30.0f + minutes * 0.5f,
+            minutes * 6.0f + seconds * 0.1f,
+            seconds * 6.0f,
+        };
+
+        for (int hand = 0; hand < 3; hand++)
+        {
+            // Du bout arrière (à l'opposé de la pointe : angle + 180) à la pointe.
+            handPoints[hand][0] = DialPoint(angles[hand] + 180.0f, kHandTail[hand]);
+            handPoints[hand][1] = DialPoint(angles[hand], kHandLength[hand]);
+            lv_line_set_points(idleHands_[hand], handPoints[hand], 2);
+        }
+    }
+
+    void CompanionScreen::OnIdleHandsTimer(lv_timer_t* timer)
+    {
+        // Tâche LVGL, verrou déjà pris.
+        static_cast<CompanionScreen*>(lv_timer_get_user_data(timer))->MoveHands();
+    }
+
+    void CompanionScreen::OnIdleClockClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris. Un appui ne dit pas encore s'il est simple ou
+        // double : on arme une minuterie d'un tiers de seconde.
+        //   - un second appui arrive avant qu'elle sonne : c'est un double appui, on change d'aspect ;
+        //   - elle sonne : c'était un appui simple, OnIdleTapTimeout referme l'horloge.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->idleTapTimer_ != nullptr)
+        {
+            lv_timer_delete(screen->idleTapTimer_);
+            screen->idleTapTimer_ = nullptr;
+            screen->idleAnalog_ = !screen->idleAnalog_;
+            screen->ApplyIdleMode();
+            return;
+        }
+
+        screen->idleTapTimer_ = lv_timer_create(OnIdleTapTimeout, kDoubleTapMs, screen);
+        lv_timer_set_repeat_count(screen->idleTapTimer_, 1);   // une seule sonnerie, puis LVGL la supprime
+    }
+
+    void CompanionScreen::OnIdleTapTimeout(lv_timer_t* timer)
+    {
+        // Pas de second appui : on referme l'horloge ici même, pour que l'écran réagisse
+        // sans attendre la tâche du LLM, puis on la prévient.
+        auto* screen = static_cast<CompanionScreen*>(lv_timer_get_user_data(timer));
+        screen->idleTapTimer_ = nullptr;   // LVGL supprime la minuterie après cette sonnerie
+        lv_timer_pause(screen->idleHandsTimer_);
+        lv_obj_set_hidden(screen->idleClock_, true);
+        if (screen->idleHandler_ != nullptr)
+        {
+            screen->idleHandler_(screen->idleIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowIdleClock(const std::string& time, const std::string& date, const std::string& detail,
+                                        int secondsOfDay, TileHandler handler, int index)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        idleHandler_ = handler;
+        idleIndex_ = index;
+        if (idleClock_ == nullptr)
+        {
+            CreateIdleClock();
+        }
+
+        lv_label_set_text(idleTime_, time.c_str());
+        lv_label_set_text(idleDate_, date.c_str());
+        lv_label_set_text(idleDetail_, detail.c_str());
+
+        // On remet les aiguilles à l'heure : entre deux appels, l'écran compte seul.
+        idleBaseSeconds_ = secondsOfDay < 0 ? 0 : secondsOfDay;
+        idleBaseTick_ = lv_tick_get();
+        ApplyIdleMode();
+
+        // L'horloge passe devant les courbes si elles étaient ouvertes.
+        lv_obj_move_foreground(idleClock_);
+        lv_obj_set_hidden(idleClock_, false);
+    }
+
+    void CompanionScreen::SetIdleClockAnalog(bool analog)
+    {
+        idleAnalog_ = analog;
+        if (!started_ || idleClock_ == nullptr)
+        {
+            return;   // l'horloge n'existe pas encore : l'aspect sera appliqué à sa création
+        }
+
+        DisplayLock lock;
+        ApplyIdleMode();
+        if (lv_obj_has_flag(idleClock_, LV_OBJ_FLAG_HIDDEN))
+        {
+            lv_timer_pause(idleHandsTimer_);   // horloge fermée : les aiguilles restent à l'arrêt
+        }
+    }
+
+    void CompanionScreen::HideIdleClock()
+    {
+        if (!started_ || idleClock_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+
+        // Un appui était peut-être en attente de son éventuel jumeau : on l'oublie.
+        if (idleTapTimer_ != nullptr)
+        {
+            lv_timer_delete(idleTapTimer_);
+            idleTapTimer_ = nullptr;
+        }
+
+        lv_timer_pause(idleHandsTimer_);
+        lv_obj_set_hidden(idleClock_, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // Les courbes
+    // -----------------------------------------------------------------------
+    void CompanionScreen::CreateCurves()
+    {
+        curves_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(curves_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(curves_, 0, 0);
+        lv_obj_add_flag(curves_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(curves_, OnCurvesClicked, LV_EVENT_CLICKED, this);
+
+        curvesTitle_ = CreateLabel(curves_, fontTitle, kColorText, "");
+        lv_obj_align(curvesTitle_, LV_ALIGN_TOP_MID, 0, 12);
+
+        for (int i = 0; i < kCurves; i++)
+        {
+            const int top = kCurveTop + i * kCurveBlock;
+
+            // Le titre de la courbe, dans sa couleur.
+            curveCaptions_[i] = CreateLabel(curves_, fontSmall, kCurveColors[i], "");
+            lv_obj_set_pos(curveCaptions_[i], kMargin, top);
+
+            // Le graphique : un « lv_chart » de LVGL, en lignes. On lui retire son apparence
+            // par défaut pour régler nous-mêmes le fond, le quadrillage et le trait.
+            lv_obj_t* chart = lv_chart_create(curves_);
+            lv_obj_remove_style_all(chart);
+            lv_obj_set_size(chart, kContentWidth, kCurveHeight);
+            lv_obj_set_pos(chart, kMargin, top + 22);
+            lv_obj_set_style_bg_color(chart, lv_color_hex(kColorCard), 0);
+            lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(chart, 10, 0);
+            lv_obj_set_style_pad_all(chart, 8, 0);                  // marge entre le bord et le tracé
+            lv_obj_remove_flag(chart, LV_OBJ_FLAG_CLICKABLE);       // l'appui traverse jusqu'au panneau
+            lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+            lv_chart_set_div_line_count(chart, 3, 0);               // trois lignes horizontales, aucune verticale
+            lv_obj_set_style_line_color(chart, lv_color_hex(kColorGrid), LV_PART_MAIN);
+            lv_obj_set_style_line_width(chart, 1, LV_PART_MAIN);
+            // LV_PART_ITEMS : le tracé lui-même. LV_PART_INDICATOR : les points posés sur
+            // chaque mesure ; taille 0 = pas de points, seulement la ligne.
+            lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);
+            lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR);
+
+            curveCharts_[i] = chart;
+            curveSeries_[i] = lv_chart_add_series(chart, lv_color_hex(kCurveColors[i]), LV_CHART_AXIS_PRIMARY_Y);
+        }
+
+        curvesFootnote_ = CreateLabel(curves_, fontSmall, kColorMuted, "");
+        lv_obj_align(curvesFootnote_, LV_ALIGN_BOTTOM_MID, 0, -14);
+    }
+
+    void CompanionScreen::OnCurvesClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->curves_, true);
+        if (screen->curvesHandler_ != nullptr)
+        {
+            screen->curvesHandler_(screen->curvesIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowCurves(const std::string& title, std::span<const Curve, kCurves> curves,
+                                     const std::string& footnote, TileHandler handler, int index)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        curvesHandler_ = handler;
+        curvesIndex_ = index;
+        if (curves_ == nullptr)
+        {
+            CreateCurves();
+        }
+
+        lv_label_set_text(curvesTitle_, title.c_str());
+        lv_label_set_text(curvesFootnote_, footnote.c_str());
+
+        for (int i = 0; i < kCurves; i++)
+        {
+            const Curve& curve = curves[i];
+            lv_label_set_text(curveCaptions_[i], curve.caption.c_str());
+
+            // L'échelle : du plus petit au plus grand des points, avec un peu d'air autour
+            // pour que la courbe ne colle pas aux bords.
+            int32_t low = INT32_MAX;
+            int32_t high = INT32_MIN;
+            for (const int32_t value : curve.values)
+            {
+                if (value != kNoValue)
+                {
+                    low = std::min(low, value);
+                    high = std::max(high, value);
+                }
+            }
+
+            auto* series = static_cast<lv_chart_series_t*>(curveSeries_[i]);
+            lv_obj_t* chart = curveCharts_[i];
+            if (low > high || curve.values.size() < 2)
+            {
+                // Rien à tracer (aucune mesure, ou une seule) : graphique vide.
+                lv_chart_set_point_count(chart, 2);
+                lv_chart_set_all_values(chart, series, LV_CHART_POINT_NONE);
+            }
+            else
+            {
+                const int32_t margin = std::max<int32_t>((high - low) / 8, 1);
+                lv_chart_set_axis_range(chart, LV_CHART_AXIS_PRIMARY_Y, low - margin, high + margin);
+                lv_chart_set_point_count(chart, static_cast<uint32_t>(curve.values.size()));
+                // LVGL recopie les valeurs dans son propre tableau. kNoValue a la même valeur
+                // que LV_CHART_POINT_NONE : un trou dans la courbe.
+                lv_chart_set_series_values(chart, series, curve.values.data(), curve.values.size());
+            }
+
+            lv_chart_refresh(chart);
+        }
+
+        lv_obj_move_foreground(curves_);
+        lv_obj_set_hidden(curves_, false);
+    }
+
+    void CompanionScreen::HideCurves()
+    {
+        if (!started_ || curves_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(curves_, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // Les prévisions
+    // -----------------------------------------------------------------------
+    namespace {
+        // La disposition du panneau, de haut en bas.
+        constexpr int kForecastChartTop[2] = {66, 182};      // le haut de chaque graphique
+        constexpr int kForecastChartHeight[2] = {84, 60};    // température, puis pluie
+        constexpr int kForecastHoursY = 246;                 // les heures, sous le second graphique
+        constexpr int kForecastRowsTop = 276;                // la première ligne du tableau des jours
+        constexpr int kForecastRowHeight = 32;
+        constexpr int kChartPadding = 8;                     // marge entre le bord d'un graphique et son tracé
+        constexpr uint32_t kForecastColors[2] = {kColorSelected, kColorAccent};   // ambre, bleu
+
+        // Crée un graphique vide, à notre goût : fond de la couleur de la carte, trois
+        // lignes de quadrillage, pas de points sur le tracé.
+        lv_obj_t* CreateChart(lv_obj_t* parent, int top, int height, lv_chart_type_t type)
+        {
+            lv_obj_t* chart = lv_chart_create(parent);
+            lv_obj_remove_style_all(chart);
+            lv_obj_set_size(chart, kContentWidth, height);
+            lv_obj_set_pos(chart, kMargin, top);
+            lv_obj_set_style_bg_color(chart, lv_color_hex(kColorCard), 0);
+            lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(chart, 10, 0);
+            lv_obj_set_style_pad_all(chart, kChartPadding, 0);
+            lv_obj_remove_flag(chart, LV_OBJ_FLAG_CLICKABLE);       // l'appui traverse jusqu'au panneau
+            lv_chart_set_type(chart, type);
+            lv_chart_set_div_line_count(chart, 3, 0);
+            lv_obj_set_style_line_color(chart, lv_color_hex(kColorGrid), LV_PART_MAIN);
+            lv_obj_set_style_line_width(chart, 1, LV_PART_MAIN);
+            lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);   // l'épaisseur d'une courbe
+            lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR);  // pas de points sur la courbe
+            lv_obj_set_style_pad_column(chart, 3, 0);               // l'écart entre deux barres
+            lv_obj_set_style_radius(chart, 2, LV_PART_ITEMS);       // des barres aux coins adoucis
+            return chart;
+        }
+    }
+
+    void CompanionScreen::CreateForecast()
+    {
+        // Un panneau plein écran, comme celui des courbes : un appui n'importe où le referme.
+        forecast_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(forecast_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(forecast_, 0, 0);
+        lv_obj_add_flag(forecast_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(forecast_, OnForecastClicked, LV_EVENT_CLICKED, this);
+
+        forecastTitle_ = CreateLabel(forecast_, fontTitle, kColorText, "");
+        lv_obj_align(forecastTitle_, LV_ALIGN_TOP_MID, 0, 12);
+
+        // Les deux graphiques : la température en courbe, la pluie en barres.
+        const lv_chart_type_t types[2] = {LV_CHART_TYPE_LINE, LV_CHART_TYPE_BAR};
+        for (int i = 0; i < 2; i++)
+        {
+            forecastCaptions_[i] = CreateLabel(forecast_, fontSmall, kForecastColors[i], "");
+            lv_obj_set_pos(forecastCaptions_[i], kMargin, kForecastChartTop[i] - 22);
+            forecastCharts_[i] = CreateChart(forecast_, kForecastChartTop[i], kForecastChartHeight[i], types[i]);
+            forecastSeries_[i] =
+                lv_chart_add_series(forecastCharts_[i], lv_color_hex(kForecastColors[i]), LV_CHART_AXIS_PRIMARY_Y);
+        }
+
+        // La pluie est une probabilité : son échelle va toujours de 0 à 100.
+        lv_chart_set_axis_range(forecastCharts_[1], LV_CHART_AXIS_PRIMARY_Y, 0, 100);
+
+        // Les heures, sous le second graphique. Leur position est réglée par ShowForecast.
+        for (lv_obj_t*& hour : forecastHours_)
+        {
+            hour = CreateLabel(forecast_, fontSmall, kColorMuted, "");
+        }
+
+        // Le tableau des jours : le jour à gauche, le temps au milieu, les valeurs à droite.
+        for (int row = 0; row < kForecastRows; row++)
+        {
+            const int y = kForecastRowsTop + row * kForecastRowHeight;
+            forecastDays_[row] = CreateLabel(forecast_, fontTitle, kColorText, "");
+            lv_obj_set_pos(forecastDays_[row], kMargin, y);
+            forecastSummaries_[row] = CreateLabel(forecast_, fontSmall, kColorMuted, "");
+            lv_obj_set_pos(forecastSummaries_[row], 132, y + 4);
+            forecastValues_[row] = CreateLabel(forecast_, fontSmallBold, kColorText, "");
+        }
+
+        // Le bas du panneau : le commentaire du modèle (« Demain, de la pluie… »). Il peut
+        // tenir sur trois lignes : largeur fixe, retour à la ligne automatique, texte centré,
+        // et le bloc reste collé au bas de l'écran quelle que soit sa hauteur.
+        forecastFootnote_ = CreateLabel(forecast_, fontPhrase, kColorText, "");
+        lv_obj_set_width(forecastFootnote_, kContentWidth);
+        lv_label_set_long_mode(forecastFootnote_, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_align(forecastFootnote_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(forecastFootnote_, LV_ALIGN_BOTTOM_MID, 0, -12);
+    }
+
+    void CompanionScreen::OnForecastClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->forecast_, true);
+        if (screen->forecastHandler_ != nullptr)
+        {
+            screen->forecastHandler_(screen->forecastIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowForecast(const std::string& title, const std::string& temperatureCaption,
+                                       std::span<const int32_t> temperatures, const std::string& rainCaption,
+                                       std::span<const int32_t> rain, std::span<const std::string, kForecastTicks> hours,
+                                       std::span<const ForecastRow, kForecastRows> rows, const std::string& footnote,
+                                       TileHandler handler, int index)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        forecastHandler_ = handler;
+        forecastIndex_ = index;
+        if (forecast_ == nullptr)
+        {
+            CreateForecast();
+        }
+
+        lv_label_set_text(forecastTitle_, title.c_str());
+        lv_label_set_text(forecastFootnote_, footnote.c_str());
+        lv_obj_align(forecastFootnote_, LV_ALIGN_BOTTOM_MID, 0, -12);   // sa hauteur a pu changer
+        lv_label_set_text(forecastCaptions_[0], temperatureCaption.c_str());
+        lv_label_set_text(forecastCaptions_[1], rainCaption.c_str());
+
+        // La température : l'échelle va du plus petit au plus grand point, avec un peu d'air.
+        if (temperatures.size() >= 2)
+        {
+            int32_t low = INT32_MAX;
+            int32_t high = INT32_MIN;
+            for (const int32_t value : temperatures)
+            {
+                low = std::min(low, value);
+                high = std::max(high, value);
+            }
+
+            const int32_t margin = std::max<int32_t>((high - low) / 8, 1);
+            lv_chart_set_axis_range(forecastCharts_[0], LV_CHART_AXIS_PRIMARY_Y, low - margin, high + margin);
+            lv_chart_set_point_count(forecastCharts_[0], static_cast<uint32_t>(temperatures.size()));
+            lv_chart_set_series_values(forecastCharts_[0], static_cast<lv_chart_series_t*>(forecastSeries_[0]),
+                                       temperatures.data(), temperatures.size());
+        }
+
+        // La pluie : des barres sur l'échelle fixe 0 à 100.
+        if (rain.size() >= 2)
+        {
+            lv_chart_set_point_count(forecastCharts_[1], static_cast<uint32_t>(rain.size()));
+            lv_chart_set_series_values(forecastCharts_[1], static_cast<lv_chart_series_t*>(forecastSeries_[1]),
+                                       rain.data(), rain.size());
+        }
+
+        lv_chart_refresh(forecastCharts_[0]);
+        lv_chart_refresh(forecastCharts_[1]);
+
+        // Les heures : réparties régulièrement sous la largeur utile des graphiques. La
+        // première est alignée à gauche ; les suivantes sont centrées sur leur position.
+        const int usable = kContentWidth - 2 * kChartPadding;
+        for (int i = 0; i < kForecastTicks; i++)
+        {
+            lv_label_set_text(forecastHours_[i], hours[i].c_str());
+            lv_obj_update_layout(forecastHours_[i]);   // pour connaître la largeur du texte
+            const int x = kMargin + kChartPadding + usable * i / kForecastTicks;
+            const int shift = i == 0 ? 0 : lv_obj_get_width(forecastHours_[i]) / 2;
+            lv_obj_set_pos(forecastHours_[i], x - shift, kForecastHoursY);
+        }
+
+        // Le tableau des jours. Les valeurs sont alignées sur le bord droit.
+        for (int row = 0; row < kForecastRows; row++)
+        {
+            lv_label_set_text(forecastDays_[row], rows[row].day.c_str());
+            lv_label_set_text(forecastSummaries_[row], rows[row].summary.c_str());
+            lv_label_set_text(forecastValues_[row], rows[row].values.c_str());
+            lv_obj_align(forecastValues_[row], LV_ALIGN_TOP_RIGHT, -kMargin,
+                         kForecastRowsTop + row * kForecastRowHeight + 4);
+        }
+
+        lv_obj_move_foreground(forecast_);
+        lv_obj_set_hidden(forecast_, false);
+    }
+
+    void CompanionScreen::HideForecast()
+    {
+        if (!started_ || forecast_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(forecast_, true);
+    }
+
+    // -----------------------------------------------------------------------
+    // Les réglages
+    // -----------------------------------------------------------------------
+    namespace {
+        // Les quatre délais proposés pour l'horloge de veille, en secondes (0 = jamais).
+        constexpr int kIdleSeconds[4] = {60, 5 * 60, 15 * 60, 0};
+        const char* const kIdleTexts[4] = {"1 min", "5 min", "15 min", "Jamais"};
+
+        constexpr int kMinBrightness = 10;   // en dessous, l'écran deviendrait illisible
+
+        constexpr int kSettingsVolumeY = 64;        // le mot « Volume » ; son curseur est 34 points plus bas
+        constexpr int kSettingsBrightnessY = 156;
+        constexpr int kSettingsIdleY = 248;
+
+        // Crée un curseur (≈ un TrackBar / Slider) à notre goût : une piste sombre, la
+        // partie remplie en bleu, un bouton rond clair.
+        lv_obj_t* CreateSlider(lv_obj_t* parent, int y, int minimum, int maximum)
+        {
+            lv_obj_t* slider = lv_slider_create(parent);
+            lv_obj_remove_style_all(slider);
+            lv_obj_set_size(slider, kContentWidth - 24, 10);
+            lv_obj_set_pos(slider, kMargin + 12, y);
+            lv_slider_set_range(slider, minimum, maximum);
+
+            // LV_PART_MAIN : la piste. LV_PART_INDICATOR : sa partie remplie. LV_PART_KNOB : le bouton.
+            lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(slider, lv_color_hex(kColorTile), LV_PART_MAIN);
+            lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
+            lv_obj_set_style_bg_color(slider, lv_color_hex(kColorAccent), LV_PART_INDICATOR);
+            lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+            lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
+            lv_obj_set_style_bg_color(slider, lv_color_hex(kColorText), LV_PART_KNOB);
+            lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+            lv_obj_set_style_pad_all(slider, 8, LV_PART_KNOB);   // le bouton dépasse la piste de 8 points
+
+            // La zone sensible déborde largement : un doigt n'est pas une souris.
+            lv_obj_set_ext_click_area(slider, 22);
+            return slider;
+        }
+    }
+
+    void CompanionScreen::CreateSettings()
+    {
+        // Le panneau capte le doigt (pour que les tuiles, dessous, ne le reçoivent pas),
+        // mais il ne se referme que par son bouton : on y fait glisser des curseurs.
+        settings_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(settings_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(settings_, 0, 0);
+        lv_obj_add_flag(settings_, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t* title = CreateLabel(settings_, fontTitle, kColorText, "R\xC3\xA9glages");
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 14);
+
+        // --- Le volume ---
+        lv_obj_t* volumeText = CreateLabel(settings_, fontPhrase, kColorText, "Volume");
+        lv_obj_set_pos(volumeText, kMargin, kSettingsVolumeY);
+        volumeValue_ = CreateLabel(settings_, fontSmall, kColorMuted, "");
+        volumeSlider_ = CreateSlider(settings_, kSettingsVolumeY + 40, 0, 100);
+        lv_obj_add_event_cb(volumeSlider_, OnVolumeChanged, LV_EVENT_VALUE_CHANGED, this);
+        lv_obj_add_event_cb(volumeSlider_, OnVolumeReleased, LV_EVENT_RELEASED, this);
+
+        // --- La luminosité ---
+        lv_obj_t* brightnessText = CreateLabel(settings_, fontPhrase, kColorText, "Luminosit\xC3\xA9");
+        lv_obj_set_pos(brightnessText, kMargin, kSettingsBrightnessY);
+        brightnessValue_ = CreateLabel(settings_, fontSmall, kColorMuted, "");
+        brightnessSlider_ = CreateSlider(settings_, kSettingsBrightnessY + 40, kMinBrightness, 100);
+        lv_obj_add_event_cb(brightnessSlider_, OnBrightnessChanged, LV_EVENT_VALUE_CHANGED, this);
+
+        // --- Le délai de l'horloge de veille : quatre cases, une seule allumée ---
+        lv_obj_t* idleText = CreateLabel(settings_, fontPhrase, kColorText, "Horloge de veille apr\xC3\xA8s");
+        lv_obj_set_pos(idleText, kMargin, kSettingsIdleY);
+        const int gap = 8;
+        const int width = (kContentWidth - (kIdleChoices - 1) * gap) / kIdleChoices;
+        for (int i = 0; i < kIdleChoices; i++)
+        {
+            lv_obj_t* button = CreateBox(settings_, kColorTile, 12);
+            lv_obj_set_size(button, width, 46);
+            lv_obj_set_pos(button, kMargin + i * (width + gap), kSettingsIdleY + 36);
+            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(button, OnIdleChoiceClicked, LV_EVENT_CLICKED, this);
+            idleButtons_[i] = button;
+            idleLabels_[i] = CreateLabel(button, fontSmallBold, kColorMuted, kIdleTexts[i]);
+            lv_obj_center(idleLabels_[i]);
+        }
+
+        // --- Le bouton « Fermer » ---
+        lv_obj_t* close = lv_button_create(settings_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, kContentWidth, 50);
+        lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -14);
+        lv_obj_set_style_radius(close, 14, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_t* closeText = CreateLabel(close, fontTitle, kColorText, "Fermer");
+        lv_obj_center(closeText);
+        lv_obj_add_event_cb(close, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
+    }
+
+    void CompanionScreen::RefreshSettings()
+    {
+        // Les valeurs écrites à droite de chaque mot : « 60 % », ou « Muet » pour un volume nul.
+        const int volume = settingVolume_;
+        if (volume == 0)
+        {
+            lv_label_set_text(volumeValue_, "Muet");
+        }
+        else
+        {
+            lv_label_set_text_fmt(volumeValue_, "%d %%", volume);
+        }
+
+        lv_label_set_text_fmt(brightnessValue_, "%d %%", settingBrightness_.load());
+        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsVolumeY + 6);
+        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsBrightnessY + 6);
+
+        // Le délai choisi : sa case en bleu, texte sombre ; les autres au repos.
+        for (int i = 0; i < kIdleChoices; i++)
+        {
+            const bool chosen = kIdleSeconds[i] == settingIdleSeconds_;
+            lv_obj_set_style_bg_color(idleButtons_[i], lv_color_hex(chosen ? kColorAccent : kColorTile), 0);
+            lv_obj_set_style_text_color(idleLabels_[i], lv_color_hex(chosen ? kColorBackground : kColorMuted), 0);
+        }
+    }
+
+    void CompanionScreen::OnVolumeChanged(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris. Le doigt glisse : on retient la valeur et on l'écrit.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingVolume_ = lv_slider_get_value(screen->volumeSlider_);
+        screen->RefreshSettings();
+    }
+
+    void CompanionScreen::OnVolumeReleased(lv_event_t* event)
+    {
+        // Le doigt lâche le curseur : c'est le moment de faire entendre le nouveau volume.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->volumeHandler_ != nullptr)
+        {
+            screen->volumeHandler_(screen->settingVolume_);
+        }
+    }
+
+    void CompanionScreen::OnBrightnessChanged(lv_event_t* event)
+    {
+        // La luminosité s'applique tout de suite : on règle à l'œil, en regardant l'écran.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingBrightness_ = lv_slider_get_value(screen->brightnessSlider_);
+        bsp_display_brightness_set(screen->settingBrightness_);
+        screen->RefreshSettings();
+    }
+
+    void CompanionScreen::OnIdleChoiceClicked(lv_event_t* event)
+    {
+        // Quelle case a-t-on touchée ? On compare l'objet de l'événement aux quatre cases.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        const lv_obj_t* touched = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
+        for (int i = 0; i < kIdleChoices; i++)
+        {
+            if (screen->idleButtons_[i] == touched)
+            {
+                screen->settingIdleSeconds_ = kIdleSeconds[i];
+            }
+        }
+
+        screen->RefreshSettings();
+    }
+
+    void CompanionScreen::OnSettingsCloseClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->settings_, true);
+        if (screen->settingsHandler_ != nullptr)
+        {
+            screen->settingsHandler_(screen->settingsIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        volumeHandler_ = onVolume;
+        settingsHandler_ = onClose;
+        settingsIndex_ = index;
+        if (settings_ == nullptr)
+        {
+            CreateSettings();
+        }
+
+        // On part des valeurs données : les curseurs se placent, les libellés suivent.
+        settingVolume_ = std::clamp(settings.volume, 0, 100);
+        settingBrightness_ = std::clamp(settings.brightness, kMinBrightness, 100);
+        settingIdleSeconds_ = settings.idleSeconds;
+        lv_slider_set_value(volumeSlider_, settingVolume_, LV_ANIM_OFF);
+        lv_slider_set_value(brightnessSlider_, settingBrightness_, LV_ANIM_OFF);
+        RefreshSettings();
+
+        lv_obj_move_foreground(settings_);
+        lv_obj_set_hidden(settings_, false);
+    }
+
+    CompanionScreen::Settings CompanionScreen::CurrentSettings() const
+    {
+        Settings settings;
+        settings.volume = settingVolume_;
+        settings.brightness = settingBrightness_;
+        settings.idleSeconds = settingIdleSeconds_;
+        return settings;
+    }
+
+    void CompanionScreen::HideSettings()
+    {
+        if (!started_ || settings_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(settings_, true);
+    }
+
+    void CompanionScreen::SetBrightness(int percent)
+    {
+        settingBrightness_ = std::clamp(percent, kMinBrightness, 100);
+        if (started_)
+        {
+            bsp_display_brightness_set(settingBrightness_);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Copie d'écran. LVGL sait redessiner un objet (ici l'écran entier, avec tout
+    // ce qu'il contient) dans un tableau de pixels en mémoire plutôt que sur la
+    // dalle : c'est lv_snapshot_take. Chaque pixel tient sur 16 bits (RGB565 :
+    // 5 bits de rouge, 6 de vert, 5 de bleu), soit 300 Ko pour 320 x 480.
+    //
+    // Envoyer 300 Ko par le port série prendrait une demi-minute. Or une interface
+    // est faite de grands aplats : on compresse en « plages » (RLE, run-length
+    // encoding). Au lieu de répéter mille fois le même pixel, on écrit « mille fois
+    // ce pixel ». Une plage = 3 octets : la longueur moins un (0 à 255), puis les
+    // deux octets du pixel.
+    //
+    // Le tout part en texte hexadécimal, par lignes « ECRAN|nom|numéro|octets » : le
+    // script du PC ne garde que ces lignes, même si d'autres logs s'intercalent, et
+    // le numéro lui permet de voir qu'une ligne s'est perdue. Une courte pause toutes
+    // les huit lignes laisse au port série le temps de vider son tampon.
+    // -----------------------------------------------------------------------
+    bool CompanionScreen::WriteScreenshot(const char* name)
+    {
+        if (!started_)
+        {
+            return false;
+        }
+
+        // 1. La photo, verrou pris : personne ne doit modifier l'écran pendant le dessin.
+        lv_draw_buf_t* image = nullptr;
+        {
+            DisplayLock lock;
+            image = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+        }
+
+        if (image == nullptr)
+        {
+            ESP_LOGW(TAG, "Copie d'ecran : memoire insuffisante");
+            return false;
+        }
+
+        // 2. L'envoi, verrou rendu : l'écran continue de vivre pendant ces secondes.
+        const int width = static_cast<int>(image->header.w);
+        const int height = static_cast<int>(image->header.h);
+        const int stride = static_cast<int>(image->header.stride);   // octets par ligne de l'image
+        printf("ECRAN_DEBUT|%s|%d|%d\n", name, width, height);
+
+        constexpr int kBytesPerLine = 96;          // octets par ligne de log (192 caractères)
+        static const char kHex[] = "0123456789abcdef";
+        char text[kBytesPerLine * 2 + 1];
+        int used = 0;                              // octets déjà écrits dans la ligne en cours
+        int total = 0;                             // octets envoyés en tout (contrôle côté PC)
+        int lines = 0;                             // lignes déjà envoyées : le numéro de la suivante
+
+        // Envoie la ligne en cours, avec son numéro.
+        const auto send = [&]() {
+            text[used * 2] = '\0';
+            printf("ECRAN|%s|%d|%s\n", name, lines, text);
+            lines++;
+            used = 0;
+            if (lines % 8 == 0)
+            {
+                fflush(stdout);
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+        };
+
+        // Ajoute un octet à la ligne en cours ; la ligne part quand elle est pleine.
+        const auto put = [&](uint8_t value) {
+            text[used * 2] = kHex[value >> 4];
+            text[used * 2 + 1] = kHex[value & 0x0F];
+            used++;
+            total++;
+            if (used == kBytesPerLine)
+            {
+                send();
+            }
+        };
+
+        uint16_t current = 0;   // le pixel de la plage en cours
+        int length = 0;         // sa longueur (0 : aucune plage commencée)
+        const auto flush = [&]() {
+            if (length > 0)
+            {
+                put(static_cast<uint8_t>(length - 1));
+                put(static_cast<uint8_t>(current & 0xFF));
+                put(static_cast<uint8_t>(current >> 8));
+                length = 0;
+            }
+        };
+
+        for (int y = 0; y < height; y++)
+        {
+            // Le début de la ligne y. (stride peut dépasser width * 2 : LVGL aligne les lignes.)
+            const uint8_t* row = image->data + static_cast<size_t>(y) * static_cast<size_t>(stride);
+            for (int x = 0; x < width; x++)
+            {
+                const uint16_t pixel = static_cast<uint16_t>(row[x * 2] | (row[x * 2 + 1] << 8));
+                if (length > 0 && pixel == current && length < 256)
+                {
+                    length++;
+                }
+                else
+                {
+                    flush();
+                    current = pixel;
+                    length = 1;
+                }
+            }
+        }
+
+        flush();
+        if (used > 0)
+        {
+            send();
+        }
+
+        printf("ECRAN_FIN|%s|%d\n", name, total);
+
+        {
+            DisplayLock lock;
+            lv_draw_buf_destroy(image);
+        }
+
+        return true;
+    }
+
+} // namespace companion::ui

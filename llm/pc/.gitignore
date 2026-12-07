@@ -1,0 +1,14 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+
+# Dépôt de référence cloné (llama2.c) : il a son propre Git
+# Le « / » initial limite la règle au dossier pc\reference : sans lui, elle
+# ignorerait aussi LlmLab.Tests\Reference (Git ne distingue pas la casse sous Windows).
+/reference/
+
+# Modèles et données (gros fichiers binaires)
+/models/
+training/data/

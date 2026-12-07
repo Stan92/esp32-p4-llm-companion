@@ -1,0 +1,2329 @@
+// ============================================================================
+// main.cpp — Point d'entrée du compagnon (modules 3 et 3 bis)
+// ============================================================================
+// Ce programme :
+//   1. affiche les informations de la puce et la mémoire libre ;
+//   2. démarre l'écran et crée la FILE DE DEMANDES ;
+//   3. lance une tâche dédiée au LLM sur le second cœur ;
+//   4. dans cette tâche, charge le modèle, fait le contrôle de démarrage (26 entrées
+//      de référence, vitesses), puis attend les demandes dans la file ;
+//   5. chaque appui sur une tuile dépose une demande ; la tâche du LLM la lit,
+//      génère la phrase, remplace les marqueurs et l'affiche.
+//
+//      doigt → tuile (tâche LVGL) → file → tâche du LLM → écran
+//
+// Les lignes « LLM|... » sont faites pour être comparées à la sortie du moteur
+// C# (même entrée, température 0 : la réponse doit être identique).
+// Les lignes « TUILE|... » donnent le temps entre le dépôt d'une demande et l'affichage.
+//
+// Les logs s'affichent avec : idf.py -p COM6 monitor   (quitter : Ctrl+])
+// ============================================================================
+
+#include <memory>   // std::unique_ptr, std::make_unique
+#include <optional> // std::optional
+#include <algorithm> // std::min, std::max, std::clamp
+#include <cmath>    // std::lround : arrondir au plus proche
+#include <cstring>  // strlcpy
+#include <string>
+#include <string_view>
+
+#include "esp_chip_info.h"     // esp_chip_info() : informations sur la puce
+#include "esp_heap_caps.h"     // heap_caps_get_free_size() : mémoire libre
+#include "esp_log.h"           // ESP_LOGI / ESP_LOGW / ESP_LOGE : les logs
+#include "esp_timer.h"         // esp_timer_get_time()
+#include "freertos/FreeRTOS.h" // FreeRTOS : le mini système d'exploitation
+#include "freertos/queue.h"    // files : xQueueCreate, xQueueSend, xQueueReceive
+#include "freertos/task.h"     // tâches et vTaskDelay()
+#include "nvs.h"               // nvs_open, nvs_get_u8, nvs_set_u8 : lire et écrire une valeur
+#include "nvs_flash.h"        // nvs_flash_init() : la mémoire permanente clé → valeur
+#include "bsp/esp-bsp.h"       // bsp_i2c_get_handle() : le bus I2C de la carte
+#include "driver/i2c_master.h" // i2c_master_transmit_receive() : parler à un appareil du bus
+
+#include "AgentRuntime.h"      // Composant "agents" : la boucle « appel d'outil → résultat »
+#include "CompanionScreen.h"   // Composant "ui" (dossier components/ui)
+#include "ITool.h"             // Composant "agents" : l'interface des outils, et les faux outils
+#include "MarkerFormatter.h"   // Composant "agents" : remplace <TEMP> par « 22 degrés »
+#include "LlmEngine.h"         // Composant "llm" (dossier components/llm)
+#include "ParallelRunner.h"
+#include "ForecastTools.h"     // Composant "tools" : get_forecast et get_rain, branchés sur les prévisions
+#include "WeatherTool.h"       // Composant "tools" : l'outil get_weather, branché sur la vraie météo
+#include "EnvironmentTool.h"   // Composant "tools" : l'outil read_environment, branché sur le capteur
+#include "SoundService.h"       // Composant "audio" : les sons du haut-parleur
+#include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
+#include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
+#include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
+#include "RealTools.h"         // Composant "tools" : les outils du Pomodoro
+#include "Profiler.h"
+#include "Camera.h"            // Composant "vision" : la caméra, en images grises
+#include "QrScanner.h"         // Composant "vision" : lecture d'un code QR dans une image
+#include "WifiService.h"       // Composant "wifi" : la connexion au réseau
+#include "ClockService.h"      // Composant "wifi" : la date et l'heure, par Internet
+#include "QuantizedOps.h"
+
+using companion::agents::AgentAnswer;
+using companion::agents::AgentRuntime;
+using companion::agents::FakeTool;
+using companion::agents::ITool;
+using companion::agents::MarkerFormatter;
+using companion::llm::BufferLocation;
+using companion::ui::Face;
+using companion::llm::GenerationStats;
+using companion::llm::LlmEngine;
+using companion::llm::WeightsLocation;
+
+// Défini dans cache_workaround.c (fichier C, d'où extern "C") : le réglage du cache de
+// données, 0 quand le contournement du défaut matériel est en place.
+extern "C" uint32_t companion_cache_dcache_strategy(void);
+
+// Préfixe affiché devant chaque ligne de log de ce fichier.
+static const char* TAG = "companion";
+
+// L'écran du compagnon. Variable globale du fichier : elle vit aussi longtemps que le
+// programme et elle est partagée par app_main et par la tâche du LLM.
+static companion::ui::CompanionScreen ecran;
+
+// true : au démarrage, faire répondre le modèle aux entrées de référence (une vingtaine de
+// secondes, les phrases défilent à l'écran). C'est le contrôle de non-régression : les lignes
+// AGENT|, MARQUEURS| et MESURE| des logs, à comparer au PC. À mettre à true pour ce contrôle.
+// false (usage normal) : les tuiles sont utilisables dès que le modèle est chargé.
+static constexpr bool kControleAuDemarrage = false;
+
+// true : après le contrôle, mesurer la fluidité (étape 8 du module 3 bis, 25 secondes de plus) :
+// vitesse du modèle selon ce que fait l'écran, et images par seconde de l'animation.
+static constexpr bool kMesureFluidite = false;
+
+// Durée d'affichage de chaque réponse à l'écran pendant le contrôle, en millisecondes.
+// 0 : les réponses défilent sans pause. (Ce temps n'entre pas dans les mesures de vitesse.)
+static constexpr int kPauseAffichageMs = 0;
+
+// ---------------------------------------------------------------------------
+// La file de demandes : le lien entre l'interface et le LLM.
+// ---------------------------------------------------------------------------
+// Une file FreeRTOS ≈ un Channel<T> ou une BlockingCollection<T> en C# : une tâche y
+// dépose des éléments, une autre les retire, et celle qui retire DORT tant que la file
+// est vide (elle ne consomme aucun temps de calcul).
+//
+// Différence importante avec le C# : la file COPIE ses éléments octet par octet. Elle ne
+// peut donc pas transporter une std::string (qui contient un pointeur vers son texte) :
+// il faut une structure de taille fixe.
+//
+// Ici une demande est très simple : le NUMÉRO de la tuile touchée. C'est la tâche du LLM qui
+// décide ensuite quoi demander au modèle (la tuile « Pomodoro » lance ou arrête selon qu'un
+// Pomodoro est en cours : cet état n'appartient qu'à la tâche du LLM, d'où ce partage).
+struct Demande
+{
+    int tuile;                  // numéro de la tuile, ou kDemandeAccueil
+    int64_t instantMicros;      // heure du dépôt (esp_timer_get_time), pour mesurer l'attente
+};
+
+// Demande déposée par app_main au démarrage : le premier mot du compagnon.
+static constexpr int kDemandeAccueil = -1;
+
+// Demande déposée par le bouton « Wi-Fi » : ouvrir l'écran de visée pour lire un code QR.
+static constexpr int kDemandeWifi = -2;
+
+// Numéro passé à la fonction du bouton « Annuler » de l'écran de visée.
+static constexpr int kBoutonAnnuler = -3;
+
+// Numéro du bouton « Oublier » du même écran : effacer le réseau enregistré.
+static constexpr int kBoutonOublier = -4;
+
+// Numéro de la demande « on a touché l'horloge de veille, ou refermé les courbes ».
+static constexpr int kDemandeReveil = -5;
+
+// Le bouton « Fermer » du panneau des réglages.
+static constexpr int kDemandeReglages = -6;
+
+// Un cas du contrôle de démarrage : la demande à donner au modèle, et ce que les FAUX outils
+// rendront s'il les appelle. (Les tuiles, elles, n'utilisent que de vrais outils.)
+struct Scenario
+{
+    const char* demande;   // « <intent=sortie> » ou « <intent=pomodoro_start;min=25> »
+    const char* meteo;     // ce que rendra get_weather
+    const char* air;       // ce que rendra read_environment
+    const char* autre;     // ce que rendront les autres faux outils
+};
+
+// ---------------------------------------------------------------------------
+// Les faux outils : ils rendent le texte qu'on leur donne.
+// ---------------------------------------------------------------------------
+// Ils ne servent plus qu'au contrôle de démarrage, qui a besoin de valeurs connues
+// d'avance pour être comparé au PC. Les tuiles utilisent les vrais (kOutilsReels).
+// L'orchestrateur ne voit pas la différence : il ne connaît que l'interface ITool.
+static FakeTool outilMeteo("get_weather", "ok");
+static FakeTool outilAir("read_environment", "ok");
+static FakeTool outilPomodoroDebut("start_pomodoro", "ok");
+static FakeTool outilPomodoroFin("stop_pomodoro", "ok");
+static FakeTool outilPrevision("get_forecast", "ok");
+static FakeTool outilPluie("get_rain", "ok");
+
+// Le tableau donné à l'orchestrateur : des pointeurs vers l'INTERFACE.
+static ITool* const kOutils[] = {
+    &outilMeteo, &outilAir, &outilPomodoroDebut, &outilPomodoroFin,
+    &outilPrevision, &outilPluie,
+};
+
+// ---------------------------------------------------------------------------
+// Les vrais outils (module 5, seconde partie).
+// ---------------------------------------------------------------------------
+// true : essai automatique du Pomodoro au démarrage, avec des « minutes » de 1 seconde.
+// À laisser à false en temps normal.
+static constexpr bool kEssaiOutils = false;
+
+// true : essai de la caméra au démarrage (quelques images, résultat dans les logs).
+static constexpr bool kEssaiCamera = false;
+
+// true : au démarrage, demande son identité au capteur BME680 (pour vérifier le branchement),
+// puis écrit CHAQUE mesure dans les logs (lignes « CAPTEUR| ») au lieu d'une par minute.
+static constexpr bool kEssaiCapteur = false;
+
+// true : joue les sons de la carte au démarrage, à trois secondes d'intervalle, pour
+// les écouter sans attendre la fin d'un Pomodoro.
+static constexpr bool kEssaiSon = false;
+
+// Les sons : fin de Pomodoro, alerte sur l'air.
+static companion::audio::SoundService sons;
+
+// La caméra de la carte. Elle n'est mise en route que lorsqu'on en a besoin.
+static companion::vision::Camera camera;
+
+// true : essai du Wi-Fi au démarrage (compte les réseaux visibles, sans se connecter).
+static constexpr bool kEssaiWifi = false;
+
+// true : ouvre l'écran de visée tout seul au démarrage, pour l'essayer sans toucher l'écran.
+static constexpr bool kEssaiVisee = false;
+
+// true : demande la météo deux fois au démarrage (il faut un réseau Wi-Fi enregistré).
+static constexpr bool kEssaiMeteo = false;
+
+// true : la carte photographie ses écrans l'un après l'autre et les envoie par le port
+// série (voir CapturerEcrans ; côté PC : tools\captures_ecran.py). Il faut un réseau Wi-Fi
+// enregistré. L'historique des courbes prend alors une mesure toutes les 10 secondes, et
+// les copies commencent quand il en a kCapturesMesures.
+static constexpr bool kEssaiCaptures = false;
+static constexpr int kCapturesMesures = 60;
+
+// Durée maximale de la visée : au-delà, la caméra s'arrête et l'écran normal revient.
+static constexpr int kViseeMaxMs = kEssaiVisee ? 10 * 1000 : 60 * 1000;
+
+// Levé par le bouton « Annuler » (tâche LVGL), lu par la boucle de visée (tâche du LLM).
+// std::atomic : une variable que deux tâches peuvent lire et écrire sans verrou.
+static std::atomic<bool> viseeAnnulee{false};
+
+// Levé par le bouton « Oublier » : en sortant de la visée, effacer le réseau enregistré.
+static std::atomic<bool> oubliDemande{false};
+
+// La connexion Wi-Fi (par l'ESP32-C6 de la carte).
+static companion::wifi::WifiService reseau;
+
+// true une fois la liaison avec la puce Wi-Fi établie. Écrit par la tâche de démarrage du
+// Wi-Fi, lu par celle du LLM : std::atomic évite toute lecture « à moitié écrite ».
+static std::atomic<bool> wifiPret{false};
+
+// true quand la tâche de démarrage du Wi-Fi a fini (connectée ou non). Tant que c'est
+// false, personne d'autre ne doit toucher au service Wi-Fi.
+static std::atomic<bool> wifiDemarre{false};
+
+// ---------------------------------------------------------------------------
+// Le Wi-Fi se met en route EN ARRIÈRE-PLAN, dans sa propre tâche : établir la liaison avec
+// la puce radio prend 3 secondes, et se reconnecter au réseau enregistré 6 à 15 de plus.
+// Pendant ce temps, la tâche du LLM charge le modèle et affiche les tuiles : la carte est
+// utilisable tout de suite, et l'icône du Wi-Fi passe au vert quand la connexion arrive.
+// (≈ un Task.Run au démarrage d'une application, pour ne pas figer l'interface.)
+// ---------------------------------------------------------------------------
+static void TacheWifi(void* /*parametre inutilise*/)
+{
+    const bool pret = reseau.Init();
+    wifiPret.store(pret);
+    if (!pret)
+    {
+        ESP_LOGW(TAG, "Wi-Fi indisponible");
+    }
+    else if (reseau.HasSaved())
+    {
+        // Un réseau est connu depuis une visée précédente : s'y reconnecter (15 s au plus).
+        const companion::wifi::WifiState etat = reseau.ConnectSaved(15000);
+        printf("WIFI|reseau enregistre|%s\n", companion::wifi::WifiService::Describe(etat));
+    }
+
+    wifiDemarre.store(true);
+    vTaskDelete(nullptr);   // une tâche FreeRTOS ne doit jamais « retourner » : elle se supprime
+}
+
+// Le lecteur de codes QR. Ses tampons sont alloués à la première visée.
+static companion::vision::QrScanner lecteurQr;
+
+// Durée d'une « minute » du Pomodoro, en secondes.
+static constexpr int kSecondesParMinute = kEssaiOutils ? 1 : 60;
+
+// Durée du Pomodoro lancé par la tuile, en minutes.
+static constexpr int kPomodoroMinutes = 25;
+
+// Le service du Pomodoro : il garde l'état et compte le temps. Seule la tâche du LLM s'en sert.
+static companion::tools::PomodoroService pomodoro(kSecondesParMinute);
+
+// Les outils : de fines enveloppes autour des services (voir RealTools.h).
+static companion::tools::StartPomodoroTool vraiPomodoroDebut(pomodoro);
+static companion::tools::StopPomodoroTool vraiPomodoroFin(pomodoro);
+
+// La météo réelle (position par l'adresse IP, puis Open-Meteo) et son outil.
+static companion::wifi::WeatherService meteo;
+static companion::tools::WeatherTool vraiMeteo(meteo);
+static companion::tools::ForecastTool vraiPrevision(meteo);   // get_forecast : demain
+static companion::tools::RainTool vraiPluie(meteo);           // get_rain : le risque de pluie
+
+// Le capteur d'ambiance BME680 (température, humidité, qualité de l'air) et son outil.
+static companion::sensors::EnvironmentService ambiance;
+static companion::tools::EnvironmentTool vraiAir(ambiance);
+
+// L'historique des mesures, pour les courbes : une mesure toutes les 5 minutes (toutes les
+// 10 secondes pendant l'essai du capteur ou des copies d'écran). Perdu à chaque redémarrage.
+static companion::sensors::EnvironmentHistory historique;
+static constexpr int kHistoriquePeriodeSecondes = (kEssaiCapteur || kEssaiCaptures) ? 10 : 5 * 60;
+
+// Le tableau donné à l'orchestrateur des tuiles : plus aucun faux outil. L'orchestrateur ne
+// voit aucune différence entre un vrai outil et un faux : les deux sont des ITool. C'est tout
+// l'intérêt de l'interface.
+static ITool* const kOutilsReels[] = {
+    &vraiMeteo, &vraiAir, &vraiPomodoroDebut, &vraiPomodoroFin,
+    &vraiPrevision, &vraiPluie,
+};
+
+// Règle ce que les faux outils rendront pour ce scénario.
+static void ReglerOutils(const Scenario& scenario)
+{
+    outilMeteo.SetResult(scenario.meteo);
+    outilAir.SetResult(scenario.air);
+    // "for (x : {a, b, c})" : boucle sur une petite liste écrite sur place.
+    for (FakeTool* outil : {&outilPomodoroDebut, &outilPomodoroFin, &outilPrevision, &outilPluie})
+    {
+        outil->SetResult(scenario.autre);
+    }
+}
+
+// La file elle-même, créée dans app_main. QueueHandle_t est une « poignée » : un
+// identifiant opaque que l'on passe aux fonctions xQueue...
+static QueueHandle_t fileDemandes = nullptr;
+
+// Nombre de demandes que la file peut garder en attente.
+static constexpr int kTailleFile = 4;
+
+// Sans aucune demande pendant ce temps, le compagnon s'endort (visage « endormi »).
+
+// ---------------------------------------------------------------------------
+// Les tuiles.
+// ---------------------------------------------------------------------------
+// Une tuile envoie une VRAIE demande d'agent, sans les valeurs : « <intent=sortie> ». C'est le
+// modèle qui décide d'appeler get_weather pour les obtenir.
+//   Pomodoro : vrai outil (la carte compte le temps).
+//   Air : vrai outil (le capteur BME680). Météo : vrai outil (Internet).
+//   Courbes : pas de modèle, le code dessine les mesures des dernières 24 heures.
+//   Prévisions : le code dessine les prévisions d'Open-Meteo, et le modèle les commente
+//   (intentions prevision et parapluie, outils get_forecast et get_rain).
+//   Réglages : volume, luminosité, délai de l'horloge de veille.
+enum Tuiles
+{
+    kTuileAir, kTuileMeteo, kTuilePrevisions, kTuilePomodoro, kTuileCourbes, kTuileReglages,
+    kNombreTuiles,   // astuce classique : le dernier nom vaut le nombre d'éléments
+};
+
+// L'icône et le mot de chaque tuile, dans l'ordre de l'énumération. Accents en octets UTF-8.
+static const companion::ui::TileSpec kTuiles[kNombreTuiles] = {
+    {companion::ui::Icon::Air, "Air"},
+    {companion::ui::Icon::Cloud, "M\xC3\xA9t\xC3\xA9o"},
+    {companion::ui::Icon::Sun, "Pr\xC3\xA9visions"},
+    {companion::ui::Icon::Pomodoro, "Pomodoro"},
+    {companion::ui::Icon::Chart, "Courbes"},
+    {companion::ui::Icon::Sliders, "R\xC3\xA9glages"},
+};
+
+// true : mesurer aussi un seul cœur et les autres emplacements mémoire (étapes 4 et 6 du module 3).
+static constexpr bool kMesureComplete = false;
+
+// true : partager le calcul avec une tâche ouvrière sur le cœur 0 (étape 6 du module 3).
+//
+// Historique (module 3 bis) : avec l'écran, la carte plantait par intermittence (« Load/Store
+// access fault »). Le second cœur a d'abord été accusé à tort. La cause est un défaut connu de
+// l'ESP32-P4 avec ESP-IDF v6.1, contourné dans cache_workaround.c : 0 plantage sur 72 démarrages.
+static constexpr bool kDeuxCoeurs = true;
+
+// false : ne pas mettre à jour l'écran pendant la démonstration (essai de stabilité).
+static constexpr bool kAfficherReponses = true;
+
+// true : chronométrer MatMul seul selon l'emplacement des poids (étape 6 du module 3).
+static constexpr bool kBancMatMul = false;
+
+// Cas de contrôle du démarrage : toutes les intentions, avec zéro, un ou deux appels d'outils
+// attendus, et quelques valeurs proches des seuils. À température 0, la carte doit faire les
+// mêmes choix d'outils que le C# (contrôle : option -c du banc LlmLab.Evaluation).
+//  demande                                                      météo                        air                        autre
+static const Scenario kCasControle[] = {
+    // Actions : l'outil est toujours appelé, avec la durée de la demande en argument.
+    {"<intent=pomodoro_start;min=25>",                           "ok",                        "ok",                      "pomodoros=0"},
+    {"<intent=pomodoro_start;min=55>",                           "ok",                        "ok",                      "pomodoros=8"},
+    {"<intent=pomodoro_stop;raison=fin>",                        "ok",                        "ok",                      "pomodoros=2;pause=5"},
+    {"<intent=pomodoro_stop;raison=abandon>",                    "ok",                        "ok",                      "pomodoros=3"},
+    // Lectures : un appel si la valeur manque, aucun si elle est dans la demande.
+    {"<intent=meteo>",                                           "meteo=pluie;temp_ext=9",    "ok",                      "ok"},
+    {"<intent=meteo;meteo=neige;temp_ext=-4>",                   "ok",                        "ok",                      "ok"},
+    {"<intent=sortie>",                                          "meteo=pluie;temp_ext=9",    "ok",                      "ok"},
+    {"<intent=sortie>",                                          "meteo=soleil;temp_ext=37",  "ok",                      "ok"},
+    {"<intent=sortie;meteo=soleil;temp_ext=2>",                  "ok",                        "ok",                      "ok"},
+    {"<intent=sortie>",                                          "meteo=nuages;temp_ext=12",  "ok",                      "ok"},
+    {"<intent=air_etat>",                                        "ok",                        "temp=22;hum=45;cov=bas",  "ok"},
+    {"<intent=air_etat;temp=26;hum=27;cov=haut>",                "ok",                        "ok",                      "ok"},
+    {"<intent=air_conseil>",                                     "ok",                        "temp=31;hum=50;cov=haut", "ok"},
+    {"<intent=air_conseil>",                                     "ok",                        "temp=22;hum=25;cov=bas",  "ok"},
+    {"<intent=confort>",                                         "ok",                        "temp=30;hum=50;cov=moyen", "ok"},
+    {"<intent=confort;temp=22;hum=50;cov=bas>",                  "ok",                        "ok",                      "ok"},
+    // aerer : deux outils, ou un seul si l'autre moitié est déjà dans la demande, ou aucun.
+    {"<intent=aerer>",                                           "meteo=pluie;temp_ext=9",    "temp=22;hum=45;cov=haut", "ok"},
+    {"<intent=aerer>",                                           "meteo=soleil;temp_ext=18",  "temp=29;hum=40;cov=bas",  "ok"},
+    {"<intent=aerer;meteo=neige;temp_ext=-3>",                   "ok",                        "temp=21;hum=40;cov=bas",  "ok"},
+    {"<intent=aerer;temp=24;hum=50;cov=haut>",                   "meteo=nuages;temp_ext=15",  "ok",                      "ok"},
+    {"<intent=aerer;meteo=soleil;temp_ext=20;temp=22;hum=50;cov=bas>", "ok",                  "ok",                      "ok"},
+    // Les prévisions : demain, puis le risque de pluie (trois réponses selon deux seuils).
+    {"<intent=prevision>",                                       "ok",                        "ok",                      "demain=pluie;temp_min=4;temp_max=11"},
+    {"<intent=prevision>",                                       "ok",                        "ok",                      "demain=soleil;temp_min=-3;temp_max=1"},
+    {"<intent=prevision;demain=neige;temp_min=-6;temp_max=0>",   "ok",                        "ok",                      "ok"},
+    {"<intent=parapluie>",                                       "ok",                        "ok",                      "risque=85"},
+    {"<intent=parapluie>",                                       "ok",                        "ok",                      "risque=40"},
+    {"<intent=parapluie;risque=5>",                              "ok",                        "ok",                      "ok"},
+};
+
+// Phrase affichée quand la réponse du modèle est refusée par MarkerFormatter (chiffre
+// inventé, marqueur inconnu...). Mieux vaut une phrase neutre qu'une phrase fausse.
+static const char* const kPhraseDeSecours = "Je n'ai pas trouv\xC3\xA9 mes mots.";
+
+// Cas d'essai du remplacement des marqueurs (module 3 bis, étape 4) : une phrase, l'entrée
+// d'où viennent les valeurs. Ils couvrent ce que les 26 réponses du modèle ne montrent pas :
+// singuliers, zéro, valeurs négatives, majuscule en début de phrase, et tous les refus.
+// La carte écrit son résultat ; le PC le refait en C# et compare (option -c du générateur).
+struct CasMarqueur { const char* phrase; const char* entree; };
+static const CasMarqueur kCasMarqueurs[] = {
+    // Accords
+    {"Il fait <TEMP> ici.",                      "<intent=confort;temp=0;hum=50>"},
+    {"Il fait <TEMP> ici.",                      "<intent=confort;temp=1;hum=50>"},
+    {"Il fait <TEMP> ici.",                      "<intent=confort;temp=2;hum=50>"},
+    {"Il fait <TEMP_EXT> dehors.",               "<intent=meteo;meteo=neige;temp_ext=-1>"},
+    {"Il fait <TEMP_EXT> dehors.",               "<intent=meteo;meteo=neige;temp_ext=-20>"},
+    {"<TEMP> et <HUM> d'humidit\xC3\xA9.",       "<intent=air_etat;temp=22;hum=1;cov=bas>"},
+    {"C'est parti pour <MIN>.",                  "<intent=pomodoro_start;min=1;pomodoros=0>"},
+    {"C'est parti pour <MIN>.",                  "<intent=pomodoro_start;min=60;pomodoros=0>"},
+    {"<MIN>, oui, <MIN>.",                       "<intent=pomodoro_start;min=25;pomodoros=0>"},
+    {"Prends <PAUSE> de pause.",                 "<intent=pomodoro_stop;raison=fin;pomodoros=1;pause=5>"},
+    {"\xC3\x87""a fait <POMODOROS> aujourd'hui.", "<intent=pomodoro_stop;raison=fin;pomodoros=1;pause=5>"},
+    {"Demain, entre <TEMP_MIN> et <TEMP_MAX>.",  "<intent=prevision;demain=neige;temp_min=-2;temp_max=1>"},
+    {"Risque de pluie : <RISQUE>.",              "<intent=parapluie;risque=80>"},
+    {"Risque de pluie : <RISQUE>.",              "<intent=parapluie;risque=0>"},
+    // Zéro, et majuscule en début de phrase
+    {"Compteur du jour : <POMODOROS>.",          "<intent=pomodoro_stop;raison=abandon;pomodoros=0>"},
+    {"<POMODOROS> au compteur.",                 "<intent=pomodoro_stop;raison=abandon;pomodoros=0>"},
+    {"Arr\xC3\xAAt\xC3\xA9 ! <POMODOROS>.",        "<intent=pomodoro_stop;raison=abandon;pomodoros=0>"},
+    {"Voil\xC3\xA0. <POMODOROS> termin\xC3\xA9.",  "<intent=pomodoro_stop;raison=abandon;pomodoros=0>"},
+    // Sans marqueur
+    {"Compris, j'arr\xC3\xAAte le Pomodoro.",     "<intent=pomodoro_stop;raison=abandon;pomodoros=0>"},
+    // Refus
+    {"Il fait 22 degr\xC3\xA9s.",                "<intent=confort;temp=22;hum=45>"},
+    {"Il fait <METEO> dehors.",                  "<intent=meteo;meteo=pluie;temp_ext=9>"},
+    {"Il fait <TEMP_EXT> dehors.",               "<intent=confort;temp=22;hum=45>"},
+    {"Il fait <temp> ici.",                      "<intent=confort;temp=22;hum=45>"},
+    {"Il fait <> ici.",                          "<intent=confort;temp=22;hum=45>"},
+    {"Il fait <TEMP ici.",                       "<intent=confort;temp=22;hum=45>"},
+    {"Il fait TEMP> ici.",                       "<intent=confort;temp=22;hum=45>"},
+    {"Il fait <TEMP>.",                          "<intent=confort;temp=chaud>"},
+    {"Il fait <TEMP>.",                          "<intent=confort;temp=12345>"},
+    {"Il fait <TEMP>.",                          "<intent=confort;temp=+5>"},
+    {"Il fait <TEMP>.",                          "<intent=confort;temp=-;hum=4>"},
+    {"Il fait <TEMP>.",                          "intent=confort;temp=22"},
+    {"Il fait <TEMP>.",                          "<intent=;temp=22>"},
+    {"Il fait <TEMP>.",                          "<intent=confort;temp=>"},
+    {"\xC3\x87""a fait <POMODOROS>.",              "<intent=pomodoro_stop;raison=abandon;pomodoros=-3>"},
+    {"Risque de pluie : <RISQUE>.",              "<intent=parapluie;risque=-5>"},
+};
+
+// ---------------------------------------------------------------------------
+// Remplace les marqueurs et écrit la ligne « MARQUEURS|entrée|phrase|phrase finale »
+// (« REFUS » à la place de la phrase finale si la phrase est refusée).
+// Retour : la phrase à afficher, c'est-à-dire la phrase finale ou la phrase de secours.
+// ---------------------------------------------------------------------------
+static std::string RemplacerMarqueurs(const char* entree, const std::string& phrase)
+{
+    std::string probleme;
+    // std::optional : contient une chaîne, ou rien. Se teste comme un booléen.
+    const std::optional<std::string> finale = MarkerFormatter::Format(phrase, entree, &probleme);
+
+    if (!finale)
+    {
+        printf("MARQUEURS|%s|%s|REFUS\n", entree, phrase.c_str());
+        ESP_LOGW(TAG, "Phrase refusee : %s", probleme.c_str());
+        return kPhraseDeSecours;
+    }
+
+    // *finale : la chaîne contenue dans l'optional (≈ .Value sur un Nullable en C#).
+    printf("MARQUEURS|%s|%s|%s\n", entree, phrase.c_str(), finale->c_str());
+    return *finale;
+}
+
+// ---------------------------------------------------------------------------
+// Affiche la mémoire libre.
+// ---------------------------------------------------------------------------
+static void LogMemoire()
+{
+    // MALLOC_CAP_INTERNAL : la RAM interne, rapide et précieuse.
+    // MALLOC_CAP_SPIRAM   : la PSRAM externe (32 Mo).
+    const size_t interne = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const size_t psram   = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+
+    ESP_LOGI(TAG, "RAM interne libre : %u Ko ; PSRAM libre : %u Ko",
+             static_cast<unsigned>(interne / 1024), static_cast<unsigned>(psram / 1024));
+}
+
+// ---------------------------------------------------------------------------
+// Charge le modèle avec les emplacements demandés, traite tous les cas de contrôle
+// avec l'agent et affiche le bilan. "afficherReponses" : n'écrire les réponses qu'une fois.
+// ---------------------------------------------------------------------------
+static void Mesurer(LlmEngine& moteur, WeightsLocation poids, BufferLocation tampons,
+                    const char* nom, bool afficherReponses)
+{
+    if (!moteur.Load("model", "tokenizer", poids, tampons))
+    {
+        ESP_LOGE(TAG, "[%s] chargement impossible", nom);
+        return;
+    }
+
+    LogMemoire();
+    companion::llm::Profiler::Reset();
+
+    // L'orchestrateur est créé APRÈS le chargement : sa grammaire lit dans le vocabulaire
+    // les numéros des balises <call> et <result>.
+    AgentRuntime agent(moteur, kOutils);
+
+    int appels = 0;            // nombre total d'appels au modèle
+    int tokensEcrits = 0;
+    int64_t microsLecture = 0;
+    int64_t microsEcriture = 0;
+    int tokensLus = 0;
+    int tokensReutilises = 0;   // tokens déjà présents dans le cache KV
+    int outilsAppeles = 0;
+
+    // "for (x : tableau)" ≈ foreach.
+    for (const Scenario& cas : kCasControle)
+    {
+        ReglerOutils(cas);
+
+        // Température 0 : toujours le token le plus probable, donc une réponse reproductible.
+        const AgentAnswer reponse = agent.Run(cas.demande, /*temperature*/ 0.0f);
+        const GenerationStats& stats = moteur.LastStats();
+
+        if (afficherReponses)
+        {
+            // printf plutôt que ESP_LOGI : la ligne reste brute (sans couleur ni horodatage),
+            // donc facile à relire par le programme de contrôle du PC.
+            // Forme : AGENT|demande|tout l'échange|phrase finale (ou REFUS)
+            printf("AGENT|%s|%s|%s\n", cas.demande, reponse.transcript.c_str(),
+                   reponse.success ? reponse.text.c_str() : "REFUS");
+            if (!reponse.success)
+            {
+                ESP_LOGW(TAG, "Echec : %s", reponse.problem.c_str());
+            }
+
+            // À l'écran : la phrase finale en grand, la demande en petit.
+            if (kAfficherReponses)
+            {
+                ecran.ShowPhrase(reponse.success ? reponse.text : std::string(kPhraseDeSecours));
+                ecran.ShowCaption(cas.demande);
+            }
+            if (kPauseAffichageMs > 0)
+            {
+                vTaskDelay(pdMS_TO_TICKS(kPauseAffichageMs));
+            }
+        }
+
+        tokensLus += stats.promptTokens;
+        tokensEcrits += stats.generatedTokens;
+        microsLecture += stats.promptMicros;
+        microsEcriture += stats.generationMicros;
+        appels += stats.modelCalls;
+        tokensReutilises += stats.reusedTokens;
+        outilsAppeles += reponse.toolCalls;
+    }
+
+    const int nombre = sizeof(kCasControle) / sizeof(kCasControle[0]);   // taille d'un tableau C
+    const int64_t microsTotal = microsLecture + microsEcriture;
+
+    printf("MESURE|%s|%d demandes|%d outils appeles|%d tokens lus dont %d repris du cache|%d tokens ecrits|%d appels|%.1f appels/s|%.0f ms par reponse\n",
+           nom, nombre, outilsAppeles, tokensLus, tokensReutilises, tokensEcrits, appels,
+           microsTotal > 0 ? appels * 1e6 / microsTotal : 0.0,
+           microsTotal / 1000.0 / nombre);
+
+    // Répartition du temps (mesurée seulement par le moteur int8). « Autre » = le reste du total.
+    using companion::llm::Profiler;
+    using companion::llm::Section;
+    int64_t mesure = 0;
+    for (int i = 0; i < static_cast<int>(Section::Count) - 1; i++)
+    {
+        mesure += Profiler::micros[i];
+    }
+
+    if (mesure > 0 && microsTotal > 0)
+    {
+        printf("PROFIL|MatMul %.1f %%|Quantize %.1f %%|Attention %.1f %%|Autre %.1f %%\n",
+               100.0 * Profiler::micros[static_cast<int>(Section::MatMul)] / microsTotal,
+               100.0 * Profiler::micros[static_cast<int>(Section::Quantize)] / microsTotal,
+               100.0 * Profiler::micros[static_cast<int>(Section::Attention)] / microsTotal,
+               100.0 * (microsTotal - mesure) / microsTotal);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Banc d'essai de MatMul seul : le calcul est-il limité par le processeur ou par
+// la lecture de la mémoire ? On multiplie la même quantité de poids, rangés soit
+// en RAM interne (petite matrice relue en boucle), soit en PSRAM (petite matrice
+// relue en boucle, puis grande matrice parcourue une fois, comme un vrai modèle).
+// ---------------------------------------------------------------------------
+static void BancMatMul()
+{
+    const int n = 352;             // longueur d'une ligne (multiple de 32)
+    const int gs = 32;
+    const int petit = 128;         // 128 lignes : 45 Ko, tient dans le cache du processeur
+    const int grand = 4096;        // 4096 lignes : 1,4 Mo, la taille du modèle
+
+    // Alignés sur 16 octets : condition de la version vectorielle.
+    auto* x = static_cast<int8_t*>(heap_caps_aligned_alloc(16, n, MALLOC_CAP_INTERNAL));
+    auto* sortie2 = static_cast<float*>(heap_caps_malloc(grand * sizeof(float), MALLOC_CAP_SPIRAM));
+    auto* xs = static_cast<float*>(heap_caps_malloc(n / gs * sizeof(float), MALLOC_CAP_INTERNAL));
+    auto* sortie = static_cast<float*>(heap_caps_malloc(grand * sizeof(float), MALLOC_CAP_SPIRAM));
+    for (int i = 0; i < n; i++) x[i] = static_cast<int8_t>(static_cast<int>(i * 53 % 255) - 127);
+    for (int i = 0; i < n / gs; i++) xs[i] = 0.01f;
+
+    struct Cas { const char* nom; int lignes; uint32_t caps; int repetitions; };
+    const Cas cas[] = {
+        {"petite matrice, RAM interne", petit, MALLOC_CAP_INTERNAL, 32},
+        {"petite matrice, PSRAM", petit, MALLOC_CAP_SPIRAM, 32},
+        {"grande matrice, PSRAM", grand, MALLOC_CAP_SPIRAM, 1},
+    };
+
+    for (const Cas& c : cas)
+    {
+        const size_t taille = static_cast<size_t>(c.lignes) * n;
+        auto* w = static_cast<int8_t*>(heap_caps_aligned_alloc(16, taille, c.caps));
+        auto* ws = static_cast<float*>(heap_caps_malloc(taille / gs * sizeof(float), c.caps));
+        if (w == nullptr || ws == nullptr) { printf("BANC|%s|allocation impossible\n", c.nom); continue; }
+        // Valeurs variées, extrêmes compris (-127 et 127) : i * 37 parcourt tout l'intervalle.
+        for (size_t i = 0; i < taille; i++) w[i] = static_cast<int8_t>(static_cast<int>(i * 37 % 255) - 127);
+        for (size_t i = 0; i < taille / gs; i++) ws[i] = 0.01f;
+
+        namespace ops = companion::llm::QuantizedOps;   // alias de namespace, pour raccourcir
+
+        // Vérification : la version vectorielle doit donner EXACTEMENT les mêmes float que la référence.
+        int ecarts = 0;
+        if (ops::CanUsePie(x, w, n, gs))
+        {
+            ops::MatMulScalar(sortie, x, xs, w, ws, n, c.lignes, gs);
+            ops::MatMulPie(sortie2, x, xs, w, ws, n, c.lignes, gs);
+            for (int i = 0; i < c.lignes; i++)
+            {
+                if (sortie[i] != sortie2[i]) ecarts++;
+            }
+        }
+        else
+        {
+            ecarts = -1;   // version vectorielle inutilisable (adresses non alignées)
+        }
+
+        // Chronométrage des deux versions : trois passages, on garde le meilleur.
+        for (int version = 0; version < 2; version++)
+        {
+            if (version == 1 && ecarts != 0) break;
+            int64_t meilleur = INT64_MAX;
+            for (int passage = 0; passage < 3; passage++)
+            {
+                const int64_t debut = esp_timer_get_time();
+                for (int r = 0; r < c.repetitions; r++)
+                {
+                    if (version == 0) ops::MatMulScalar(sortie, x, xs, w, ws, n, c.lignes, gs);
+                    else ops::MatMulPie(sortie, x, xs, w, ws, n, c.lignes, gs);
+                }
+                const int64_t duree = esp_timer_get_time() - debut;
+                if (duree < meilleur) meilleur = duree;
+                vTaskDelay(1);
+            }
+
+            const double produits = static_cast<double>(taille) * c.repetitions;
+            printf("BANC|%s|%s|%.2f ns par produit|%.1f millions de produits par seconde\n",
+                   c.nom, version == 0 ? "reference C++" : "vectoriel PIE",
+                   meilleur * 1000.0 / produits, produits / meilleur);
+        }
+
+        printf("BANC|%s|ecarts entre les deux versions : %d sur %d lignes\n", c.nom, ecarts, c.lignes);
+        heap_caps_free(w);
+        heap_caps_free(ws);
+    }
+
+    heap_caps_free(x);
+    heap_caps_free(xs);
+    heap_caps_free(sortie);
+    heap_caps_free(sortie2);
+}
+
+// ---------------------------------------------------------------------------
+// Mesures de fluidité (étape 8 du module 3 bis). Deux questions :
+//   1. l'écran ralentit-il le modèle ? On refait les 26 réponses, écran immobile
+//      puis animation en marche, et on compare les « ms par réponse » ;
+//   2. le modèle ralentit-il l'écran ? On compte les images de l'animation des
+//      yeux par seconde, pendant un calcul puis au repos.
+// ---------------------------------------------------------------------------
+static void MesurerFluidite(LlmEngine& moteur)
+{
+    using companion::ui::CompanionScreen;
+
+    // 1. Écran immobile : rien ne change à l'écran pendant les 26 réponses.
+    ecran.ShowCaption("Mesure : ecran immobile");
+    vTaskDelay(pdMS_TO_TICKS(300));   // laisse l'écran finir de se redessiner
+    Mesurer(moteur, WeightsLocation::Psram, BufferLocation::Psram, "ecran immobile", false);
+
+    // 2. Animation en marche pendant les 26 réponses. On compte les images dessinées.
+    ecran.SetBusy(true);
+    vTaskDelay(pdMS_TO_TICKS(300));
+    uint32_t images = CompanionScreen::AnimationFrames();
+    int64_t debut = esp_timer_get_time();
+    Mesurer(moteur, WeightsLocation::Psram, BufferLocation::Psram, "animation en marche", false);
+    double secondes = (esp_timer_get_time() - debut) / 1e6;
+    printf("FLUIDITE|animation pendant le calcul|%.1f images par seconde|%.1f s\n",
+           (CompanionScreen::AnimationFrames() - images) / secondes, secondes);
+
+    // 3. Animation seule, modèle au repos : la référence.
+    images = CompanionScreen::AnimationFrames();
+    debut = esp_timer_get_time();
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    secondes = (esp_timer_get_time() - debut) / 1e6;
+    printf("FLUIDITE|animation seule, modele au repos|%.1f images par seconde|%.1f s\n",
+           (CompanionScreen::AnimationFrames() - images) / secondes, secondes);
+
+    ecran.SetBusy(false);
+}
+
+// ---------------------------------------------------------------------------
+// Dépose une demande dans la file. Peut être appelée par n'importe quelle tâche.
+// Retour : false si la file est pleine (la demande est alors abandonnée).
+// ---------------------------------------------------------------------------
+static bool DeposerDemande(int tuile)
+{
+    // La file copie la structure : le numéro de la tuile et l'heure du dépôt.
+    const Demande demande = {tuile, esp_timer_get_time()};
+
+    // Dernier paramètre : combien de temps attendre si la file est pleine. 0 = ne pas
+    // attendre. Indispensable ici : cette fonction est appelée par la tâche de LVGL, qui
+    // ne doit jamais rester bloquée (l'écran se figerait).
+    if (xQueueSend(fileDemandes, &demande, 0) != pdTRUE)
+    {
+        ESP_LOGW(TAG, "File pleine, demande abandonnee (tuile %d)", tuile);
+        return false;
+    }
+
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Appelée par l'écran à chaque appui sur une tuile (voir TileHandler dans
+// CompanionScreen.h). On est dans la tâche de LVGL : on dépose le numéro de la
+// tuile et on rend la main tout de suite. Le reste se fait dans la tâche du LLM.
+// ---------------------------------------------------------------------------
+static bool SurTuile(int numero)
+{
+    return numero >= 0 && numero < kNombreTuiles && DeposerDemande(numero);
+}
+
+// ---------------------------------------------------------------------------
+// Traduit une tuile en demande pour le modèle. S'exécute dans la tâche du LLM,
+// la seule qui connaît l'état du Pomodoro.
+// ---------------------------------------------------------------------------
+static std::string DemandePourTuile(int tuile)
+{
+    // Compteurs d'appuis des tuiles à scénarios (gardés d'un appel à l'autre).
+    static int appuisAir = 0;
+    static int appuisMeteo = 0;
+
+    switch (tuile)
+    {
+    case kTuileAir:
+    {
+        // Vrai outil : la demande ne porte aucune valeur, le modèle appellera read_environment.
+        // Trois demandes tournent : l'état de l'air, un conseil, puis « faut-il aérer ? ».
+        // Cette dernière appelle aussi la météo : sans Wi-Fi, on la saute.
+        const int tour = appuisAir++ % (reseau.IsConnected() ? 3 : 2);
+        return tour == 0 ? "<intent=air_etat>" : tour == 1 ? "<intent=air_conseil>" : "<intent=aerer>";
+    }
+    case kTuileMeteo:
+    {
+        // Vrai outil : la demande ne porte aucune valeur, le modèle appellera get_weather.
+        // Un appui sur deux : le temps qu'il fait, puis le conseil avant de sortir.
+        return appuisMeteo++ % 2 == 0 ? "<intent=meteo>" : "<intent=sortie>";
+    }
+    case kTuilePomodoro:
+        // La même tuile lance ou interrompt, selon qu'un Pomodoro est en cours.
+        return pomodoro.Running()
+            ? std::string("<intent=pomodoro_stop;raison=abandon>")
+            : "<intent=pomodoro_start;min=" + std::to_string(kPomodoroMinutes) + ">";
+    default:
+        // La demande d'accueil : l'état de l'air, lu sur le capteur.
+        return "<intent=air_etat>";
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Choisit l'expression du visage d'après l'échange. Des règles simples, écrites
+// par le code : ce n'est pas le modèle qui décide de l'humeur du compagnon.
+// "echange" est la ligne complète : la demande, les appels et leurs résultats.
+// ---------------------------------------------------------------------------
+static Face VisagePour(const std::string& echange)
+{
+    // find() rend npos (« introuvable ») quand le morceau cherché est absent (≈ Contains).
+    const auto contient = [&echange](const char* morceau) {   // petite fonction locale (lambda)
+        return echange.find(morceau) != std::string::npos;
+    };
+
+    // Air chargé ou orage : inquiet. (Ces valeurs viennent maintenant des outils.)
+    if (contient("cov=haut") || contient("meteo=orage")) { return Face::Worried; }
+
+    // On se met au travail : concentré.
+    if (contient("intent=pomodoro_start")) { return Face::Focused; }
+
+    // Une bonne nouvelle : joyeux.
+    if (contient("raison=fin"))
+    {
+        return Face::Joyful;
+    }
+
+    return Face::Serene;
+}
+
+// ---------------------------------------------------------------------------
+// Fait traiter une demande par l'agent et affiche la phrase. L'agent appelle les
+// outils qu'il juge nécessaires. S'exécute dans la tâche du LLM.
+//   instantDepot : heure à laquelle la demande est née (pour mesurer l'attente).
+// ---------------------------------------------------------------------------
+// Ce que la carte montre en ce moment. Sert à écrire la légende sous la phrase,
+// et à rafraîchir la météo quand c'est elle qui est affichée.
+// ---------------------------------------------------------------------------
+// Valeur de tuileAffichee quand la phrase ne vient d'aucune tuile (phrase écrite par le code).
+static constexpr int kAucuneTuile = -10;
+
+static int tuileAffichee = kAucuneTuile;   // la tuile dont la réponse est à l'écran
+static std::string demandeAffichee;        // la demande qui a donné cette réponse (pour la rejouer)
+
+// La météo affichée est redemandée quand elle a cet âge. (20 secondes pendant l'essai.)
+static constexpr int kRafraichirMeteoSecondes = kEssaiMeteo ? 20 : 30 * 60;
+
+// Après un rafraîchissement manqué, attendre ce temps avant de réessayer.
+static constexpr int kReessayerMeteoSecondes = kEssaiMeteo ? 20 : 5 * 60;
+
+// L'horloge, réglée par Internet une fois le Wi-Fi connecté.
+static companion::wifi::ClockService horloge;
+
+// La légende : la petite ligne sous la phrase. Pour la météo, elle dit le lieu et l'âge
+// de l'information : « Météo · Paris · il y a 2 min ». « · » (point médian) = C2 B7 en UTF-8.
+static std::string Legende()
+{
+    if (tuileAffichee < 0 || tuileAffichee >= kNombreTuiles)
+    {
+        return "";
+    }
+
+    std::string texte = kTuiles[tuileAffichee].label;
+    const int age = meteo.AgeSeconds();
+    if (tuileAffichee != kTuileMeteo || age < 0)
+    {
+        return texte;
+    }
+
+    if (!meteo.City().empty())
+    {
+        texte += " \xC2\xB7 " + meteo.City();
+    }
+
+    // La température, toujours : certaines phrases du modèle ne la disent pas (« Brouillard
+    // épais, allume les feux »). « ° » (le signe degré) = C2 B0 en UTF-8.
+    companion::wifi::Weather derniere;
+    if (meteo.Last(derniere))
+    {
+        texte += " \xC2\xB7 " + std::to_string(derniere.temperature) + "\xC2\xB0";
+    }
+
+    texte += age < 60 ? std::string(" \xC2\xB7 \xC3\xA0 l'instant")
+                      : " \xC2\xB7 il y a " + std::to_string(age / 60) + " min";
+    return texte;
+}
+
+// À faire une fois le Wi-Fi connecté : régler l'horloge, et demander la météo une première
+// fois. Cette demande apporte aussi le lieu et le décalage horaire, dont l'horloge a besoin.
+static void ApresConnexion()
+{
+    horloge.Start();
+    companion::wifi::Weather ignoree;
+    meteo.Get(ignoree);
+}
+
+// ---------------------------------------------------------------------------
+//   discret : true pour une demande que personne n'a faite (rafraîchissement de la météo).
+//             L'écran ne passe pas en « réflexion », et en cas d'échec rien ne change.
+static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::string& demande, int64_t instantDepot,
+                           bool discret = false)
+{
+    const int64_t debut = esp_timer_get_time();
+    if (!discret)
+    {
+        ecran.SetBusy(true);   // déjà fait si la demande vient d'une tuile ; sans effet alors
+    }
+
+    // Température 0,8 et top-p 0,9 : le modèle choisit parmi les suites probables au lieu
+    // de toujours prendre la première. La même demande donne ainsi des phrases variées.
+    // Les appels d'outils, eux, restent exacts : la grammaire les encadre.
+    // La graine du hasard vient de l'horloge ; « | 1 » la rend impaire, donc jamais nulle.
+    const uint64_t graine = static_cast<uint64_t>(debut) | 1;
+    const int echecsMeteoAvant = meteo.Failures();
+    const int echecsCapteurAvant = ambiance.Failures();
+    const AgentAnswer reponse = agent.Run(demande, /*temperature*/ 0.8f, /*topP*/ 0.9f, graine);
+
+    // En cas d'échec (appel impossible, phrase refusée, réponse coupée) : phrase de secours.
+    // Cas particulier : la météo a manqué pendant cette demande. On le dit clairement,
+    // avec la raison la plus probable.
+    std::string finale = reponse.success ? reponse.text : std::string(kPhraseDeSecours);
+    if (!reponse.success && meteo.Failures() != echecsMeteoAvant)
+    {
+        finale = reseau.IsConnected() ? "Je n'arrive pas \xC3\xA0 obtenir la m\xC3\xA9t\xC3\xA9o."
+                                      : "Sans Wi-Fi, je ne connais pas la m\xC3\xA9t\xC3\xA9o. Appuie sur Wi-Fi pour me connecter.";
+    }
+    if (!reponse.success && ambiance.Failures() != echecsCapteurAvant)
+    {
+        // Le capteur n'a rien rendu : absent, débranché, ou muet depuis une minute.
+        finale = "Je n'arrive pas \xC3\xA0 lire mon capteur.";
+    }
+    if (!reponse.success)
+    {
+        ESP_LOGW(TAG, "Echec : %s", reponse.problem.c_str());
+    }
+
+    if (discret && !reponse.success)
+    {
+        // Rafraîchissement manqué : on garde la phrase déjà à l'écran.
+        return;
+    }
+
+    ecran.ShowPhrase(finale);
+    if (!discret)
+    {
+        ecran.SetFace(VisagePour(reponse.transcript));   // retenue ; dessinée à la ligne suivante
+        ecran.SetBusy(false);   // les tuiles redeviennent actives, le visage quitte la « réflexion »
+    }
+
+    ecran.ShowCaption(Legende());
+    ecran.SetSelectedTile(tuileAffichee);   // l'icône de cette tuile change de couleur
+
+    // Trois durées, en millisecondes :
+    //   attente : entre la naissance de la demande et le début du traitement ;
+    //   calcul  : le traitement lui-même (outils, génération, marqueurs, affichage demandé) ;
+    //   total   : ce que ressent l'utilisateur, du doigt à la phrase.
+    const int64_t fin = esp_timer_get_time();
+    printf("TUILE|%s|%s|%d outil(s), %d appels au modele|attente %.0f ms|calcul %.0f ms|total %.0f ms\n",
+           reponse.transcript.c_str(), finale.c_str(), reponse.toolCalls, moteur.LastStats().modelCalls,
+           (debut - instantDepot) / 1000.0, (fin - debut) / 1000.0, (fin - instantDepot) / 1000.0);
+}
+
+// ---------------------------------------------------------------------------
+// Écrit « 2 min 05 s » à la suite d'un texte.
+// ---------------------------------------------------------------------------
+// Met à jour une tuile « en cours ».
+//   reste : secondes restantes, ou -1 si rien ne tourne (la tuile reprend son aspect normal) ;
+//   total : durée complète, en secondes.
+static void AfficherProgression(int tuile, int reste, int total)
+{
+    if (reste < 0)
+    {
+        ecran.ClearTileProgress(tuile);
+        return;
+    }
+
+    // snprintf : comme printf, mais dans un tableau de caractères, sans jamais le déborder.
+    char texte[16];
+    snprintf(texte, sizeof(texte), "%d:%02d", reste / 60, reste % 60);
+    const int ecoule = total > 0 ? (total - reste) * 100 / total : 0;
+    ecran.SetTileProgress(tuile, texte, ecoule);
+}
+
+// ---------------------------------------------------------------------------
+// Fait vivre le capteur d'ambiance et écrit ses mesures dans les logs : une par minute
+// en temps normal, toutes pendant l'essai (kEssaiCapteur). Ces lignes servent à régler
+// les seuils de qualité de l'air :
+//   CAPTEUR|température|humidité|résistance de gaz|référence d'air propre|niveau
+// ---------------------------------------------------------------------------
+static companion::sensors::Environment derniereMesure;   // la dernière mesure prise
+static bool nouvelleMesure = false;                       // true : elle n'a pas encore été examinée
+
+static void SuivreCapteur()
+{
+    if (!ambiance.Tick())
+    {
+        return;   // pas de nouvelle mesure à ce passage
+    }
+
+    companion::sensors::Environment mesure;
+    if (!ambiance.Get(mesure))
+    {
+        return;
+    }
+
+    // La mesure est gardée pour l'alerte d'aération, examinée par Surveiller().
+    derniereMesure = mesure;
+    nouvelleMesure = true;
+
+    // L'historique des courbes : une mesure toutes les 5 minutes (toutes les 10 secondes
+    // pendant l'essai, pour voir une courbe sans attendre). La première part tout de suite.
+    static int64_t dernierReleve = 0;
+    const int64_t maintenant = esp_timer_get_time();
+    if (dernierReleve == 0 || (maintenant - dernierReleve) / 1000000 >= kHistoriquePeriodeSecondes)
+    {
+        dernierReleve = maintenant;
+        companion::sensors::HistorySample releve;
+        releve.temperatureTenths = static_cast<int16_t>(mesure.temperatureTenths);
+        releve.humidity = static_cast<int16_t>(mesure.humidity);
+        // En centaines d'ohms, bornées à ce que tient un entier de 16 bits (3,2 mégohms).
+        releve.gasHundredOhms = static_cast<int16_t>(std::min(mesure.gasOhms / 100.0f, 32767.0f));
+        historique.Add(releve);
+    }
+
+    // Les logs : une ligne par minute en temps normal, toutes pendant l'essai.
+    static int mesures = 0;
+    const int periode = kEssaiCapteur ? 1 : 60 / companion::sensors::EnvironmentService::kPeriodSeconds;
+    if (mesures++ % periode != 0)
+    {
+        return;
+    }
+
+    printf("CAPTEUR|%d degres|%d %%|gaz %.0f ohms|reference %.0f ohms|cov=%s%s\n",
+           mesure.temperature, mesure.humidity, mesure.gasOhms, ambiance.Baseline(),
+           companion::sensors::ToCorpusWord(mesure.air),
+           ambiance.IsWarmingUp() ? " (stabilisation)" : "");
+}
+
+// ---------------------------------------------------------------------------
+// Fonction de l'horloge de veille et du panneau des courbes : on a touché l'écran.
+// Tâche LVGL : déposer une demande, rien d'autre. (Le panneau s'est déjà refermé.)
+// ---------------------------------------------------------------------------
+static bool SurReveil(int /*numero*/)
+{
+    return DeposerDemande(kDemandeReveil);
+}
+
+// ---------------------------------------------------------------------------
+// La veille : quand personne ne demande rien, une horloge recouvre l'écran.
+// ---------------------------------------------------------------------------
+static bool enVeille = false;        // true : la carte est en veille (horloge affichée si l'heure est connue)
+static int secondesSansDemande = 0;  // temps écoulé depuis la dernière demande : la veille arrive à 60
+
+// L'alerte d'aération. Pendant l'essai du capteur, la retenue est raccourcie pour voir une
+// alerte sans attendre : situation confirmée en 3 mesures, pas de silence au démarrage.
+static companion::sensors::AirAlertPolicy alertes(
+    kEssaiCapteur ? companion::sensors::AirAlertPolicy::Settings{3, 60, 120, 0}
+                  : companion::sensors::AirAlertPolicy::Settings{});
+static std::string texteVeille;      // ce que l'horloge montre en ce moment (pour ne redessiner qu'au changement)
+
+// L'aspect de l'horloge (numérique ou analogique) se change par un double appui, dans la
+// tâche de LVGL. Pour qu'il survive à un redémarrage, on le garde en mémoire permanente
+// (NVS, espace "companion", clé "clock_mode" : 0 = numérique, 1 = analogique).
+static bool aspectRetenu = false;   // la valeur actuellement en mémoire permanente
+
+// Au démarrage : relit l'aspect choisi la dernière fois et le donne à l'écran.
+static void ChargerAspectHorloge()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+    {
+        uint8_t valeur = 0;
+        if (nvs_get_u8(memoire, "clock_mode", &valeur) == ESP_OK)
+        {
+            aspectRetenu = valeur != 0;
+        }
+
+        nvs_close(memoire);
+    }
+
+    // Pendant l'essai du capteur, on force l'horloge analogique pour la vérifier dans les
+    // logs sans toucher l'écran (et on n'écrit rien en mémoire permanente).
+    ecran.SetIdleClockAnalog(kEssaiCapteur ? true : aspectRetenu);
+}
+
+// Pendant la veille, une fois par seconde : si le double appui a changé l'aspect, on l'écrit.
+static void RetenirAspectHorloge()
+{
+    const bool aspect = ecran.IdleClockAnalog();
+    if (kEssaiCapteur || aspect == aspectRetenu)
+    {
+        return;
+    }
+
+    aspectRetenu = aspect;
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_u8(memoire, "clock_mode", aspect ? 1 : 0);
+        nvs_commit(memoire);   // nvs_set prépare l'écriture, nvs_commit la rend définitive
+        nvs_close(memoire);
+    }
+
+    printf("HORLOGE|%s\n", aspect ? "analogique" : "numerique");
+}
+
+// Sort de la veille : l'horloge disparaît, les tuiles sont de nouveau accessibles.
+static void QuitterVeille()
+{
+    enVeille = false;
+    texteVeille.clear();
+    ecran.HideIdleClock();
+}
+
+// Affiche ou met à jour l'horloge de veille. Appelée chaque seconde pendant la veille ;
+// l'écran n'est touché que lorsque le texte change (une fois par minute).
+static void AfficherVeille()
+{
+    // Sans Wi-Fi, la carte ne connaît pas l'heure : pas d'horloge, seul le visage s'endort.
+    if (!meteo.UtcOffsetKnown() || !horloge.IsSet())
+    {
+        return;
+    }
+
+    const std::string heure = horloge.FormatTime(meteo.UtcOffsetSeconds());
+    const std::string date = horloge.FormatDate(meteo.UtcOffsetSeconds());
+
+    // L'ambiance de la pièce, si le capteur a une mesure récente : « 24° · 28 % d'humidité ».
+    // (On vérifie l'âge AVANT d'appeler Get, qui compterait sinon un échec du capteur.)
+    std::string detail;
+    const int age = ambiance.AgeSeconds();
+    companion::sensors::Environment mesure;
+    if (age >= 0 && age <= companion::sensors::EnvironmentService::kMaxAgeSeconds && ambiance.Get(mesure))
+    {
+        detail = std::to_string(mesure.temperature) + "\xC2\xB0 \xC2\xB7 " + std::to_string(mesure.humidity) +
+                 " % d'humidit\xC3\xA9";
+    }
+
+    const std::string texte = heure + "|" + date + "|" + detail;
+    if (texte == texteVeille)
+    {
+        return;
+    }
+
+    texteVeille = texte;
+    ecran.ShowIdleClock(heure, date, detail, horloge.SecondsOfDay(meteo.UtcOffsetSeconds()), SurReveil,
+                        kDemandeReveil);
+    printf("VEILLE|%s|%s|%s|%s\n", heure.c_str(), date.c_str(), detail.c_str(),
+           ecran.IdleClockAnalog() ? "analogique" : "numerique");
+}
+
+// ---------------------------------------------------------------------------
+// Les réglages : volume du son, luminosité de l'écran, délai de l'horloge de veille.
+// L'écran montre le panneau et retient ce que le doigt choisit ; ici, on applique ces
+// choix et on les garde en mémoire permanente (NVS, espace "companion") :
+//   set_vol (0 à 100), set_bri (10 à 100), set_idle (secondes ; 0 = jamais).
+// ---------------------------------------------------------------------------
+static companion::ui::CompanionScreen::Settings reglages;   // les réglages en vigueur
+static bool reglagesOuverts = false;                        // true : le panneau est à l'écran
+
+// Le délai avant l'horloge de veille, en secondes ; 0 = jamais. (30 s pendant l'essai du capteur.)
+static int SommeilApresSecondes()
+{
+    return kEssaiCapteur ? 30 : reglages.idleSeconds;
+}
+
+// Applique les réglages au haut-parleur et à l'écran.
+static void AppliquerReglages()
+{
+    sons.SetVolume(reglages.volume);
+    ecran.SetBrightness(reglages.brightness);
+}
+
+// Au démarrage : relit les réglages gardés. Une clé jamais écrite laisse la valeur par défaut.
+static void ChargerReglages()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+    {
+        int32_t valeur = 0;
+        if (nvs_get_i32(memoire, "set_vol", &valeur) == ESP_OK)
+        {
+            reglages.volume = std::clamp<int>(valeur, 0, 100);
+        }
+        if (nvs_get_i32(memoire, "set_bri", &valeur) == ESP_OK)
+        {
+            reglages.brightness = std::clamp<int>(valeur, 10, 100);
+        }
+        if (nvs_get_i32(memoire, "set_idle", &valeur) == ESP_OK)
+        {
+            reglages.idleSeconds = std::max<int>(valeur, 0);
+        }
+
+        nvs_close(memoire);
+    }
+
+    AppliquerReglages();
+    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s\n", reglages.volume, reglages.brightness,
+           reglages.idleSeconds);
+}
+
+// Tâche LVGL : le doigt vient de lâcher le curseur du volume. On applique le volume et on
+// joue une note pour le faire entendre. Deux appels sans attente (une variable, une file) :
+// rien ici ne bloque la tâche de l'écran.
+static void SurVolume(int volume)
+{
+    sons.SetVolume(volume);
+    sons.Play(companion::audio::Sound::Feedback);
+}
+
+// Tâche LVGL : on a touché « Fermer ». Comme pour une tuile, on dépose une demande.
+static bool SurReglagesFermes(int /*numero*/)
+{
+    return DeposerDemande(kDemandeReglages);
+}
+
+static void OuvrirReglages()
+{
+    reglagesOuverts = true;
+    ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages);
+    printf("REGLAGES|ouverts\n");
+}
+
+// Le panneau se referme (bouton « Fermer », ou mise en veille) : on lit ce que l'écran
+// montre, on l'applique, et on ne l'écrit en mémoire permanente que si quelque chose a changé.
+static void FermerReglages()
+{
+    if (!reglagesOuverts)
+    {
+        return;
+    }
+
+    reglagesOuverts = false;
+    ecran.HideSettings();
+    const companion::ui::CompanionScreen::Settings choisis = ecran.CurrentSettings();
+    const bool change = choisis.volume != reglages.volume || choisis.brightness != reglages.brightness ||
+                        choisis.idleSeconds != reglages.idleSeconds;
+    reglages = choisis;
+    AppliquerReglages();
+    if (!change)
+    {
+        return;
+    }
+
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_i32(memoire, "set_vol", reglages.volume);
+        nvs_set_i32(memoire, "set_bri", reglages.brightness);
+        nvs_set_i32(memoire, "set_idle", reglages.idleSeconds);
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+
+    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s\n", reglages.volume, reglages.brightness,
+           reglages.idleSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// Les prévisions : les 24 prochaines heures et trois jours, donnés par Open-Meteo.
+// Le code met les nombres en forme et l'écran les dessine ; le modèle ajoute une phrase
+// de commentaire au bas du panneau.
+// ---------------------------------------------------------------------------
+
+// Le mot du modèle (« pluie ») avec sa majuscule, pour le tableau des jours.
+static const char* MotMeteo(const char* sorte)
+{
+    const std::string_view mot = sorte;
+    return mot == "soleil" ? "Soleil" : mot == "nuages" ? "Nuages" : mot == "pluie" ? "Pluie" :
+           mot == "neige" ? "Neige" : mot == "orage" ? "Orage" : mot == "brouillard" ? "Brouillard" : "";
+}
+
+static void AfficherPrevisions(AgentRuntime& agent)
+{
+    using companion::ui::CompanionScreen;
+    using companion::wifi::Forecast;
+
+    // Les prévisions viennent d'Internet : sans Wi-Fi, ou si le service ne répond pas, la
+    // carte le dit par une phrase du code (une à deux secondes d'attente la première fois).
+    Forecast previsions;
+    if (!reseau.IsConnected() || !meteo.GetForecast(previsions))
+    {
+        ecran.ShowPhrase(reseau.IsConnected() ? "Je n'arrive pas \xC3\xA0 obtenir les pr\xC3\xA9visions."
+                                              : "Il me faut le Wi-Fi pour les pr\xC3\xA9visions.");
+        ecran.SetFace(Face::Worried);
+        tuileAffichee = kTuilePrevisions;
+        ecran.ShowCaption(Legende());
+        ecran.SetSelectedTile(tuileAffichee);
+        printf("PREVISIONS|indisponibles\n");
+        return;
+    }
+
+    // "static" : les tableaux vivent hors de la pile de la tâche.
+    static int32_t temperatures[Forecast::kHours];
+    static int32_t pluies[Forecast::kHours];
+    int froid = INT32_MAX;
+    int chaud = INT32_MIN;
+    int pluieMax = 0;
+    for (int i = 0; i < previsions.hourCount; i++)
+    {
+        temperatures[i] = previsions.temperatureTenths[i];
+        pluies[i] = previsions.rainPercent[i];
+        froid = std::min(froid, previsions.temperatureTenths[i]);
+        chaud = std::max(chaud, previsions.temperatureTenths[i]);
+        pluieMax = std::max(pluieMax, previsions.rainPercent[i]);
+    }
+
+    // Les titres des deux graphiques. Les températures sont en dixièmes de degré : on les
+    // arrondit à l'entier pour l'affichage (lround : au plus proche).
+    char titreTemperature[64];
+    snprintf(titreTemperature, sizeof(titreTemperature), "Temp\xC3\xA9rature \xC2\xB7 de %ld\xC2\xB0 \xC3\xA0 %ld\xC2\xB0",
+             std::lround(froid / 10.0), std::lround(chaud / 10.0));
+    char titrePluie[64];
+    if (pluieMax == 0)
+    {
+        snprintf(titrePluie, sizeof(titrePluie), "Pluie \xC2\xB7 aucune pr\xC3\xA9vue");
+    }
+    else
+    {
+        snprintf(titrePluie, sizeof(titrePluie), "Pluie \xC2\xB7 jusqu'\xC3\xA0 %d %% de risque", pluieMax);
+    }
+
+    // Les heures écrites sous les graphiques : quatre repères, un toutes les six heures.
+    std::string heures[CompanionScreen::kForecastTicks];
+    for (int i = 0; i < CompanionScreen::kForecastTicks; i++)
+    {
+        const int heure = (previsions.firstHour + i * Forecast::kHours / CompanionScreen::kForecastTicks) % 24;
+        heures[i] = std::to_string(heure) + " h";
+    }
+
+    // Le tableau des jours : « Aujourd'hui », « Demain », puis le nom du jour suivant.
+    CompanionScreen::ForecastRow lignes[CompanionScreen::kForecastRows];
+    for (int jour = 0; jour < CompanionScreen::kForecastRows; jour++)
+    {
+        if (jour >= previsions.dayCount)
+        {
+            continue;   // jour manquant dans la réponse : la ligne reste vide
+        }
+
+        const companion::wifi::ForecastDay& prevu = previsions.days[jour];
+        lignes[jour].day = jour == 0 ? "Aujourd'hui" : jour == 1 ? "Demain" : horloge.DayName(meteo.UtcOffsetSeconds(), jour);
+        if (lignes[jour].day.empty())
+        {
+            lignes[jour].day = "Dans 2 jours";   // l'heure n'est pas encore connue : pas de nom de jour
+        }
+
+        lignes[jour].summary = MotMeteo(prevu.kind);
+        char valeurs[40];
+        snprintf(valeurs, sizeof(valeurs), "%d\xC2\xB0 / %d\xC2\xB0 \xC2\xB7 %d %%", prevu.low, prevu.high, prevu.rainPercent);
+        lignes[jour].values = valeurs;
+    }
+
+    const std::string titre = meteo.City().empty() ? std::string("Pr\xC3\xA9visions") : "Pr\xC3\xA9visions \xC2\xB7 " + meteo.City();
+    const size_t n = static_cast<size_t>(previsions.hourCount);
+    // Le commentaire du modèle, écrit au bas du panneau. Une ouverture sur deux, il parle
+    // de demain (get_forecast) ; l'autre, du risque de pluie des prochaines heures (get_rain).
+    // Les deux outils relisent les prévisions que l'on vient d'obtenir : pas de seconde requête.
+    static int ouvertures = 0;
+    const char* demande = ouvertures++ % 2 == 0 ? "<intent=prevision>" : "<intent=parapluie>";
+    const uint64_t graine = static_cast<uint64_t>(esp_timer_get_time()) | 1;
+    const AgentAnswer commentaire = agent.Run(demande, /*temperature*/ 0.8f, /*topP*/ 0.9f, graine);
+    if (!commentaire.success)
+    {
+        ESP_LOGW(TAG, "Commentaire des previsions refuse : %s", commentaire.problem.c_str());
+    }
+
+    const std::string pied = commentaire.success ? commentaire.text : std::string("Touche l'\xC3\xA9" "cran pour revenir.");
+    ecran.ShowForecast(titre, titreTemperature, std::span<const int32_t>(temperatures, n), titrePluie,
+                       std::span<const int32_t>(pluies, n), heures, lignes, pied, SurReveil, kDemandeReveil);
+    printf("TUILE|%s|%s|%d outil(s)\n", commentaire.transcript.c_str(), pied.c_str(), commentaire.toolCalls);
+
+    // Le log ne contient ni la ville ni la position.
+    printf("PREVISIONS|%d heures a partir de %d h|%s|%s", previsions.hourCount, previsions.firstHour, titreTemperature,
+           titrePluie);
+    for (int jour = 0; jour < previsions.dayCount; jour++)
+    {
+        printf("|%s %s %s", lignes[jour].day.c_str(), lignes[jour].summary.c_str(), lignes[jour].values.c_str());
+    }
+    printf("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Les courbes : température, humidité et mesure de gaz des dernières 24 heures.
+// Aucun modèle ici : le code prépare trois tableaux et l'écran les dessine.
+// ---------------------------------------------------------------------------
+static void AfficherCourbes()
+{
+    using companion::sensors::EnvironmentHistory;
+    using companion::ui::CompanionScreen;
+
+    // "static" : ces tableaux (3,5 Ko en tout) vivent hors de la pile de la tâche.
+    static int32_t temperatures[EnvironmentHistory::kCapacity];
+    static int32_t humidites[EnvironmentHistory::kCapacity];
+    static int32_t gaz[EnvironmentHistory::kCapacity];
+
+    const int nombre = historique.Count();
+    for (int i = 0; i < nombre; i++)
+    {
+        const companion::sensors::HistorySample& releve = historique.At(i);
+        temperatures[i] = releve.temperatureTenths;
+        humidites[i] = releve.humidity;
+        // 0 = pas de mesure de gaz à ce moment-là : un trou dans la courbe.
+        gaz[i] = releve.gasHundredOhms > 0 ? releve.gasHundredOhms : CompanionScreen::kNoValue;
+    }
+
+    // Le plus petit et le plus grand d'un tableau, en ignorant les trous.
+    const auto bornes = [nombre](const int32_t* valeurs, int32_t& mini, int32_t& maxi) {
+        mini = INT32_MAX;
+        maxi = INT32_MIN;
+        for (int i = 0; i < nombre; i++)
+        {
+            if (valeurs[i] != CompanionScreen::kNoValue)
+            {
+                mini = std::min(mini, valeurs[i]);
+                maxi = std::max(maxi, valeurs[i]);
+            }
+        }
+        return mini <= maxi;   // false : aucune valeur
+    };
+
+    // Les titres : la dernière valeur, puis l'étendue. snprintf écrit dans un tableau de
+    // caractères sans jamais le déborder. « ° » = C2 B0, « · » = C2 B7, « à » = C3 A0.
+    char titre[3][80] = {"Temp\xC3\xA9rature", "Humidit\xC3\xA9", "Air"};
+    int32_t mini = 0;
+    int32_t maxi = 0;
+    if (nombre > 0 && bornes(temperatures, mini, maxi))
+    {
+        const int32_t t = temperatures[nombre - 1];
+        snprintf(titre[0], sizeof(titre[0]), "Temp\xC3\xA9rature \xC2\xB7 %d,%d\xC2\xB0 (de %d,%d\xC2\xB0 \xC3\xA0 %d,%d\xC2\xB0)",
+                 static_cast<int>(t / 10), static_cast<int>(t % 10), static_cast<int>(mini / 10),
+                 static_cast<int>(mini % 10), static_cast<int>(maxi / 10), static_cast<int>(maxi % 10));
+    }
+
+    if (nombre > 0 && bornes(humidites, mini, maxi))
+    {
+        snprintf(titre[1], sizeof(titre[1]), "Humidit\xC3\xA9 \xC2\xB7 %d %% (de %d \xC3\xA0 %d %%)",
+                 static_cast<int>(humidites[nombre - 1]), static_cast<int>(mini), static_cast<int>(maxi));
+    }
+
+    if (nombre > 0 && bornes(gaz, mini, maxi))
+    {
+        // La mesure de gaz, en kilo-ohms (centaines d'ohms / 10). Plus haut = air plus propre.
+        // « kilo-ohms » en toutes lettres : la police de l'écran n'a pas le symbole oméga.
+        snprintf(titre[2], sizeof(titre[2]), "Air \xC2\xB7 de %d \xC3\xA0 %d kilo-ohms (haut = propre)",
+                 static_cast<int>(mini / 10), static_cast<int>(maxi / 10));
+    }
+
+    // La durée couverte par l'historique.
+    const int minutes = nombre > 1 ? (nombre - 1) * kHistoriquePeriodeSecondes / 60 : 0;
+    char pied[80];
+    if (nombre < 2)
+    {
+        snprintf(pied, sizeof(pied), "Pas encore assez de mesures \xC2\xB7 touche pour revenir");
+    }
+    else if (minutes < 60)
+    {
+        snprintf(pied, sizeof(pied), "Depuis %d min \xC2\xB7 touche pour revenir", minutes);
+    }
+    else
+    {
+        snprintf(pied, sizeof(pied), "Depuis %d h %02d \xC2\xB7 touche pour revenir", minutes / 60, minutes % 60);
+    }
+
+    // std::span{tableau, n} : une vue sur les n premières cases, sans copie.
+    const size_t n = static_cast<size_t>(nombre);
+    const CompanionScreen::Curve courbes[CompanionScreen::kCurves] = {
+        {titre[0], std::span<const int32_t>(temperatures, n)},
+        {titre[1], std::span<const int32_t>(humidites, n)},
+        {titre[2], std::span<const int32_t>(gaz, n)},
+    };
+    // Le titre annonce la durée réellement couverte : l'historique repart de zéro à chaque
+    // démarrage, et « 24 heures » serait faux tant qu'il n'est pas plein.
+    char titrePanneau[40];
+    const int heures = minutes / 60;
+    if (nombre < 2)
+    {
+        snprintf(titrePanneau, sizeof(titrePanneau), "Courbes");
+    }
+    else if (heures < 1)
+    {
+        snprintf(titrePanneau, sizeof(titrePanneau), "Derni\xC3\xA8res %d minutes", std::max(minutes, 2));
+    }
+    else if (heures < 2)
+    {
+        snprintf(titrePanneau, sizeof(titrePanneau), "Derni\xC3\xA8re heure");
+    }
+    else
+    {
+        snprintf(titrePanneau, sizeof(titrePanneau), "Derni\xC3\xA8res %d heures", std::min(heures, 24));
+    }
+
+    ecran.ShowCurves(titrePanneau, courbes, pied, SurReveil, kDemandeReveil);
+    printf("COURBES|%d mesure(s)|%s|%s|%s\n", nombre, titre[0], titre[1], titre[2]);
+}
+
+// ---------------------------------------------------------------------------
+// Appelée environ une fois par seconde par la tâche du LLM quand elle n'a rien à
+// faire : surveille le Pomodoro et tient l'écran à jour (tuiles, heure, légende, météo).
+// ---------------------------------------------------------------------------
+static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
+{
+    // 0. Le capteur d'ambiance : Tick() lance une mesure toutes les 10 secondes et lit son
+    //    résultat au passage suivant, sans jamais bloquer.
+    SuivreCapteur();
+
+    // 0 bis. L'alerte d'aération : chaque nouvelle mesure est montrée à la politique
+    //    d'alerte. Si elle dit « maintenant », la carte se pose à elle-même la demande de
+    //    conseil sur l'air, comme si l'on avait appuyé sur la tuile : le modèle appelle le
+    //    capteur et formule le conseil. L'horloge de veille, si elle est là, s'efface.
+    if (nouvelleMesure)
+    {
+        nouvelleMesure = false;
+        const int64_t secondes = esp_timer_get_time() / 1000000;
+        if (alertes.Update(derniereMesure.temperature, derniereMesure.humidity, derniereMesure.air, secondes))
+        {
+            printf("ALERTE|%s|%d degres|%d %%|cov=%s\n", companion::sensors::ToLogWord(alertes.LastAlert()),
+                   derniereMesure.temperature, derniereMesure.humidity,
+                   companion::sensors::ToCorpusWord(derniereMesure.air));
+            sons.Play(companion::audio::Sound::AirAlert);   // deux notes douces pour attirer l'œil
+            QuitterVeille();
+            secondesSansDemande = 0;   // la phrase reste une minute à l'écran avant le retour de l'horloge
+            tuileAffichee = kTuileAir;
+            demandeAffichee = "<intent=air_conseil>";
+            TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+        }
+    }
+
+    // 1. Le Pomodoro vient-il de se terminer ? Poll() ne rend true qu'une seule fois.
+    if (pomodoro.Poll())
+    {
+        // Il est allé au bout : c'est la CARTE qui prend l'initiative de la demande.
+        // Le modèle appellera stop_pomodoro(), qui comptera le Pomodoro et proposera une pause.
+        printf("OUTIL|pomodoro termine\n");
+        sons.Play(companion::audio::Sound::PomodoroDone);   // le son part tout de suite, la phrase suit
+        tuileAffichee = kTuilePomodoro;
+        TraiterDemande(moteur, agent, "<intent=pomodoro_stop;raison=fin>", esp_timer_get_time());
+    }
+
+    // 2. La tuile du Pomodoro : le temps restant et la barre de progression.
+    //    "static" : ces variables gardent leur valeur d'un appel à l'autre (≈ un champ privé).
+    static int dernierPomodoro = -1;
+    const int restePomodoro = pomodoro.Running() ? pomodoro.RemainingSeconds() : -1;
+    if (restePomodoro != dernierPomodoro)
+    {
+        AfficherProgression(kTuilePomodoro, restePomodoro, kPomodoroMinutes * kSecondesParMinute);
+        dernierPomodoro = restePomodoro;
+    }
+
+
+    // 4. La barre d'état : l'icône du Wi-Fi, puis la date et l'heure. L'heure n'est affichée
+    //    que si l'on connaît le décalage horaire du lieu (il arrive avec la météo).
+    static int dernierWifi = -1;
+    const int wifi = reseau.IsConnected() ? 1 : 0;
+    if (wifi != dernierWifi)
+    {
+        ecran.SetWifiConnected(wifi == 1);
+        if (wifi == 1)
+        {
+            // La connexion vient d'arriver (celle du démarrage, faite en arrière-plan) :
+            // on lance l'horloge et on demande une première météo, qui donne aussi le
+            // décalage horaire. Une à deux secondes, pendant lesquelles la tâche est prise.
+            ApresConnexion();
+        }
+
+        dernierWifi = wifi;
+    }
+
+    static std::string derniereHeure;
+    const std::string heure = meteo.UtcOffsetKnown() ? horloge.Format(meteo.UtcOffsetSeconds()) : std::string();
+    if (heure != derniereHeure)
+    {
+        ecran.ShowClock(heure);
+        derniereHeure = heure;
+    }
+
+    // 5. La météo, si c'est elle qui est à l'écran : sa légende vieillit (« il y a 3 min »),
+    //    et au bout de 30 minutes on la redemande sans rien déranger.
+    if (tuileAffichee == kTuileMeteo)
+    {
+        static std::string derniereLegende;
+        const std::string legende = Legende();
+        if (legende != derniereLegende)
+        {
+            ecran.ShowCaption(legende);
+            derniereLegende = legende;
+        }
+
+        static int64_t dernierEssai = 0;
+        const int64_t maintenant = esp_timer_get_time();
+        if (reseau.IsConnected() && meteo.AgeSeconds() >= kRafraichirMeteoSecondes &&
+            (maintenant - dernierEssai) / 1000000 >= kReessayerMeteoSecondes)
+        {
+            dernierEssai = maintenant;
+            printf("OUTIL|meteo rafraichie|age %d s\n", meteo.AgeSeconds());
+            TraiterDemande(moteur, agent, demandeAffichee, maintenant, /*discret*/ true);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fonctions des boutons de l'écran de visée. Tâche LVGL : déposer ou lever un
+// drapeau, rien d'autre.
+// ---------------------------------------------------------------------------
+static bool SurBoutonWifi(int /*numero*/)
+{
+    return DeposerDemande(kDemandeWifi);
+}
+
+static bool SurAnnuler(int numero)
+{
+    // Les deux boutons du bas ferment la visée ; « Oublier » lève en plus son drapeau.
+    if (numero == kBoutonOublier)
+    {
+        oubliDemande.store(true);
+    }
+
+    viseeAnnulee.store(true);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// La visée : la caméra tourne, son image s'affiche, et l'on cherche un code QR
+// de partage Wi-Fi dans chaque image. S'exécute dans la tâche du LLM, qui ne
+// fait rien d'autre pendant ce temps (le Pomodoro est surveillé après).
+// ---------------------------------------------------------------------------
+static void ViserCodeWifi()
+{
+    if (!wifiDemarre.load())
+    {
+        // La tâche de démarrage du Wi-Fi travaille encore : on ne la dérange pas.
+        ecran.ShowPhrase("Je me connecte encore, r\xC3\xA9" "essaie dans un instant.");
+        return;
+    }
+
+    if (!wifiPret.load())
+    {
+        ecran.ShowPhrase("Ma puce Wi-Fi ne r\xC3\xA9pond pas.");
+        ecran.SetFace(Face::Worried);
+        return;
+    }
+
+    viseeAnnulee.store(false);
+    oubliDemande.store(false);
+    if (!camera.Start())
+    {
+        ecran.ShowPhrase("Ma cam\xC3\xA9ra ne r\xC3\xA9pond pas.");
+        ecran.SetFace(Face::Worried);
+        return;
+    }
+
+    const size_t taille = static_cast<size_t>(camera.Width()) * camera.Height();
+    auto* image = static_cast<uint8_t*>(heap_caps_malloc(taille, MALLOC_CAP_SPIRAM));
+    if (image == nullptr || !lecteurQr.Init(camera.Width(), camera.Height()))
+    {
+        heap_caps_free(image);   // sans effet si image vaut nullptr
+        camera.Stop();
+        return;
+    }
+
+    // Le texte sous l'image. Il change selon ce que la carte voit.
+    const char* const kConsigne = "Place le code QR du Wi-Fi face \xC3\xA0 la cam\xC3\xA9ra.";
+    std::string texte = kConsigne;
+
+    int64_t debut = esp_timer_get_time();
+    int images = 0;
+    int reperes = 0;          // images où un code a été repéré
+    int64_t microsLecture = 0;
+    bool connecte = false;
+
+    while (!connecte && !viseeAnnulee.load() && (esp_timer_get_time() - debut) / 1000 < kViseeMaxMs)
+    {
+        if (!camera.Grab(image, taille))
+        {
+            break;
+        }
+
+        // Éclaircir l'image : utile à l'œil, sans gêner le lecteur de codes.
+        companion::vision::StretchContrast(image, taille);
+
+        // Chercher un code dans l'image.
+        std::string contenu;
+        int trouves = 0;
+        const int64_t avant = esp_timer_get_time();
+        const bool lu = lecteurQr.Decode(image, contenu, trouves);
+        microsLecture += esp_timer_get_time() - avant;
+        images++;
+        reperes += trouves > 0 ? 1 : 0;
+
+        if (!lu)
+        {
+            // Un code repéré mais pas lu : trop flou, trop loin ou trop près.
+            texte = trouves > 0 ? "Je vois un code : rapproche ou \xC3\xA9loigne un peu le t\xC3\xA9l\xC3\xA9phone." : kConsigne;
+            ecran.ShowViewfinder(image, camera.Width(), camera.Height(), texte, SurAnnuler, kBoutonAnnuler, kBoutonOublier);
+            vTaskDelay(pdMS_TO_TICKS(20));   // laisser l'écran se dessiner
+            continue;
+        }
+
+        // Un code est lu. ATTENTION : "contenu" contient le mot de passe, il ne va
+        // JAMAIS dans un log ni à l'écran.
+        companion::wifi::WifiCredentials identifiants;
+        std::string probleme;
+        if (!companion::wifi::WifiQrParser::TryParse(contenu, identifiants, probleme))
+        {
+            ESP_LOGW(TAG, "Code QR lu mais refuse : %s", probleme.c_str());
+            texte = companion::wifi::WifiQrParser::IsWifiQr(contenu)
+                        ? "Ce code Wi-Fi n'est pas utilisable."
+                        : "Ce code n'est pas un partage Wi-Fi.";
+            ecran.ShowViewfinder(image, camera.Width(), camera.Height(), texte, SurAnnuler, kBoutonAnnuler, kBoutonOublier);
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
+        // Réseau lu : on fige l'image, on arrête la caméra et on se connecte.
+        ecran.ShowViewfinder(image, camera.Width(), camera.Height(),
+                             "R\xC3\xA9seau lu : " + identifiants.ssid + ". Connexion...", SurAnnuler, kBoutonAnnuler, kBoutonOublier);
+        camera.Stop();
+
+        const companion::wifi::WifiState etat = reseau.Connect(identifiants);
+        printf("WIFI|connexion|%s\n", companion::wifi::WifiService::Describe(etat));
+        if (etat == companion::wifi::WifiState::Connected)
+        {
+            connecte = true;
+            break;
+        }
+
+        // Échec : le dire, laisser le temps de lire, puis reprendre la visée.
+        ecran.SetViewfinderText(std::string(companion::wifi::WifiService::Describe(etat)) + ". Montre-moi le code \xC3\xA0 nouveau.");
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        if (!camera.Start())
+        {
+            break;
+        }
+
+        debut = esp_timer_get_time();   // un nouveau délai complet
+    }
+
+    const double secondes = (esp_timer_get_time() - debut) / 1e6;
+    printf("VISEE|%d images|%.1f s|%.1f images par seconde|code repere dans %d images|lecture %.0f ms par image|%s\n",
+           images, secondes, images / secondes, reperes, images > 0 ? microsLecture / 1000.0 / images : 0.0,
+           connecte ? "connecte" : (viseeAnnulee.load() ? "annulee" : "delai ecoule"));
+    ESP_LOGI(TAG, "Pile de la tache LLM apres la visee : %u octets jamais utilises",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+
+    heap_caps_free(image);
+    camera.Stop();
+    ecran.HideViewfinder();
+
+    if (oubliDemande.load())
+    {
+        reseau.Forget();
+        meteo.ForgetLocation();
+        ecran.SetFace(Face::Serene);
+        ecran.ShowPhrase("J'ai oubli\xC3\xA9 le r\xC3\xA9seau Wi-Fi.");
+    }
+
+    if (connecte)
+    {
+        // Nouveau réseau, donc peut-être nouveau lieu : la position sera redemandée.
+        meteo.ForgetLocation();
+    }
+
+    ecran.SetWifiConnected(reseau.IsConnected());
+    if (connecte || oubliDemande.load())
+    {
+        // La phrase qui suit vient du code, pas d'une tuile : pas de légende.
+        tuileAffichee = kAucuneTuile;
+        ecran.ShowCaption("");
+        ecran.SetSelectedTile(tuileAffichee);   // plus aucune tuile active
+    }
+
+    if (connecte)
+    {
+        ApresConnexion();
+        // Phrase écrite par le code : le modèle n'a appris aucune phrase pour cet événement.
+        ecran.SetFace(Face::Joyful);
+        ecran.ShowPhrase("Je suis connect\xC3\xA9 au r\xC3\xA9seau " + reseau.Ssid() + " !");
+    }
+}
+
+// Traite une demande sortie de la file : la visée du code Wi-Fi, ou une demande pour le modèle.
+static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& demande)
+{
+    if (demande.tuile == kDemandeWifi)
+    {
+        ViserCodeWifi();
+        return;
+    }
+
+    if (demande.tuile == kDemandeReveil)
+    {
+        // On a touché l'horloge de veille ou refermé les courbes : l'écran a déjà réagi
+        // tout seul. Il reste à réveiller le visage, s'il dormait.
+        if (enVeille)
+        {
+            enVeille = false;
+            ecran.SetFace(Face::Serene);
+        }
+        return;
+    }
+
+    if (demande.tuile == kTuilePrevisions)
+    {
+        AfficherPrevisions(agent);   // le code dessine, le modèle commente
+        ecran.SetBusy(false);
+        return;
+    }
+
+    if (demande.tuile == kTuileReglages)
+    {
+        OuvrirReglages();
+        ecran.SetBusy(false);
+        return;
+    }
+
+    if (demande.tuile == kDemandeReglages)
+    {
+        FermerReglages();       // on a touché « Fermer » : garder les valeurs choisies
+        return;
+    }
+
+    if (demande.tuile == kTuileCourbes)
+    {
+        // Pas de modèle ici : le code dessine. L'appui a grisé les tuiles ; on les rend.
+        AfficherCourbes();
+        ecran.SetBusy(false);
+        return;
+    }
+
+    // La tuile et la demande sont retenues AVANT le traitement : la légende en dépend.
+    // (La demande d'accueil, numéro -1, parle de l'air : elle prend la légende de cette tuile.)
+    tuileAffichee = demande.tuile == kDemandeAccueil ? kTuileAir : demande.tuile;
+    demandeAffichee = DemandePourTuile(demande.tuile);
+    TraiterDemande(moteur, agent, demandeAffichee, demande.instantMicros);
+}
+
+// ---------------------------------------------------------------------------
+// Essai de la caméra (kEssaiCamera) : la met en route, prend quelques images et écrit
+// dans les logs de quoi juger sans voir l'image — sa taille, le temps pris, et la
+// luminosité moyenne, la plus sombre et la plus claire. Une image toute noire (0 partout)
+// ou toute identique trahit une caméra qui ne livre rien.
+// ---------------------------------------------------------------------------
+static void EssayerCamera()
+{
+    if (!camera.Start())
+    {
+        printf("CAMERA|echec\n");
+        return;
+    }
+
+    const size_t taille = static_cast<size_t>(camera.Width()) * camera.Height();
+    // L'image grise va en PSRAM : 400 x 400 = 160 Ko, trop pour la RAM interne.
+    auto* image = static_cast<uint8_t*>(heap_caps_malloc(taille, MALLOC_CAP_SPIRAM));
+    if (image == nullptr)
+    {
+        printf("CAMERA|plus de memoire\n");
+        return;
+    }
+
+    for (int essai = 0; essai < 5; essai++)
+    {
+        // Laisser à l'exposition automatique le temps de se régler entre deux images.
+        vTaskDelay(pdMS_TO_TICKS(300));
+        const int64_t debut = esp_timer_get_time();
+        const bool ok = camera.Grab(image, taille);
+        const int ms = static_cast<int>((esp_timer_get_time() - debut) / 1000);
+
+        uint32_t somme = 0;
+        uint8_t mini = 255;
+        uint8_t maxi = 0;
+        for (size_t i = 0; i < taille; i++)
+        {
+            somme += image[i];
+            mini = std::min(mini, image[i]);
+            maxi = std::max(maxi, image[i]);
+        }
+
+        printf("CAMERA|%s|%dx%d|%d ms|moyenne=%u|min=%u|max=%u\n", ok ? "ok" : "echec",
+               camera.Width(), camera.Height(), ms,
+               static_cast<unsigned>(somme / taille), static_cast<unsigned>(mini), static_cast<unsigned>(maxi));
+    }
+
+    heap_caps_free(image);
+    camera.Stop();
+}
+
+// ---------------------------------------------------------------------------
+// Essai du branchement du capteur (kEssaiCapteur).
+//
+// Le bus I2C, c'est deux fils (données et horloge) partagés par plusieurs appareils ;
+// chacun a un numéro, son « adresse ». Sur cette carte, le bus des broches 7 et 8 porte
+// déjà le tactile, la caméra et la puce audio.
+//
+// Le BME680 répond à l'adresse 0x76 ou 0x77 (selon l'interrupteur du module). Sa case
+// mémoire 0xD0 (« registre d'identité ») contient toujours 0x61 : la lire prouve que
+// c'est bien lui, et que les données circulent dans les deux sens.
+//
+// On pose la question kEssais fois à chaque adresse : un capteur bien branché répond
+// 0x61 à chaque fois.
+//
+// (Une première version faisait le tour de toutes les adresses avec i2c_master_probe.
+// Sur cette carte, ce tour donne des dizaines de réponses parasites, même sans rien de
+// branché, et a provoqué un plantage du pilote : il a été retiré.)
+// ---------------------------------------------------------------------------
+static void EssayerCapteur()
+{
+    // Le bus est déjà ouvert par l'écran (pour le tactile) : on le réutilise.
+    bsp_i2c_init();
+    const i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    if (bus == nullptr)
+    {
+        printf("CAPTEUR|bus I2C indisponible\n");
+        return;
+    }
+
+    constexpr int kEssais = 5;
+    bool trouve = false;
+
+    for (const uint16_t adresse : {uint16_t{0x76}, uint16_t{0x77}})
+    {
+        // « Ouvrir » l'appareil : dire au pilote son adresse et la vitesse (100 kHz).
+        i2c_device_config_t reglages = {};
+        reglages.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+        reglages.device_address = adresse;
+        reglages.scl_speed_hz = 100000;
+
+        i2c_master_dev_handle_t appareil = nullptr;
+        if (i2c_master_bus_add_device(bus, &reglages, &appareil) != ESP_OK)
+        {
+            printf("CAPTEUR|0x%02X|ouverture impossible\n", adresse);
+            continue;
+        }
+
+        int reconnus = 0;   // nombre de réponses 0x61
+        int reponses = 0;   // nombre de réponses, quelles qu'elles soient
+        uint8_t derniere = 0;
+        for (int essai = 0; essai < kEssais; essai++)
+        {
+            // On envoie le numéro du registre (0xD0), puis on lit un octet en retour.
+            const uint8_t registre = 0xD0;
+            uint8_t identite = 0;
+            if (i2c_master_transmit_receive(appareil, &registre, 1, &identite, 1, 100) == ESP_OK)
+            {
+                reponses++;
+                derniere = identite;
+                // 0x61 = BME680 (et BME688) ; 0x60 = BME280 ; 0x58 = BMP280.
+                if (identite == 0x61) { reconnus++; }
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        i2c_master_bus_rm_device(appareil);
+
+        printf("CAPTEUR|0x%02X|%d reponse(s) sur %d|%d fois l'identite 0x61|derniere valeur 0x%02X\n",
+               adresse, reponses, kEssais, reconnus, derniere);
+        trouve = trouve || reconnus == kEssais;
+    }
+
+    printf("CAPTEUR|%s\n", trouve ? "BME680 reconnu" : "aucun BME680 trouve");
+}
+
+// ---------------------------------------------------------------------------
+// Essai automatique du Pomodoro (kEssaiOutils), avec des minutes de 1 seconde :
+// chaque demande passe par l'agent, et on laisse le temps s'écouler entre deux.
+// Les lignes TUILE| et OUTIL| des logs montrent ce qui s'est passé.
+// ---------------------------------------------------------------------------
+static void EssayerOutils(LlmEngine& moteur, AgentRuntime& agent)
+{
+    // Attend "secondes" en surveillant le Pomodoro, comme le fait la boucle normale.
+    const auto attendre = [&](int secondes) {
+        for (int i = 0; i < secondes * 4; i++)
+        {
+            vTaskDelay(pdMS_TO_TICKS(250));
+            Surveiller(moteur, agent);
+        }
+    };
+    const auto demander = [&](int tuile) {
+        TraiterDemande(moteur, agent, DemandePourTuile(tuile), esp_timer_get_time());
+    };
+
+    printf("OUTIL|debut de l'essai|%d s par minute\n", kSecondesParMinute);
+
+    demander(kTuilePomodoro);       // Pomodoro de 25 « minutes » : aucun terminé avant lui
+    attendre(27);                   // … il va au bout : la carte demande elle-même l'arrêt
+
+    demander(kTuilePomodoro);       // un deuxième
+    attendre(3);
+    demander(kTuilePomodoro);       // … interrompu : la même tuile l'arrête
+
+    printf("OUTIL|fin de l'essai|%d pomodoro(s) termine(s)\n", pomodoro.Completed());
+}
+
+// ---------------------------------------------------------------------------
+// La tâche du LLM. Une tâche FreeRTOS ≈ un thread ; sa fonction ne doit jamais
+// se terminer par "return" : elle boucle, ou elle se supprime elle-même.
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Essai kEssaiCaptures : fait défiler les écrans du compagnon et photographie
+// chacun. Les demandes sont traitées directement, comme si l'on avait touché les
+// tuiles ; rien n'est simulé, ce sont les vraies mesures et le vrai modèle.
+// L'écran de visée du code Wi-Fi n'y est pas : il montrerait l'image de la caméra.
+// ---------------------------------------------------------------------------
+static void CapturerEcrans(LlmEngine& moteur, AgentRuntime& agent)
+{
+    // Laisse aux fondus et aux animations le temps de finir, puis photographie.
+    const auto photographier = [](const char* nom) {
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        ecran.WriteScreenshot(nom);
+    };
+    const auto toucher = [&](int tuile) { Traiter(moteur, agent, Demande{tuile, esp_timer_get_time()}); };
+
+    // Sortir de la veille si elle a eu le temps de s'installer.
+    QuitterVeille();
+    ecran.HideCurves();
+    ecran.HideForecast();
+    FermerReglages();
+    ecran.SetFace(Face::Serene);
+
+    toucher(kTuileAir);
+    photographier("air");
+
+    toucher(kTuileMeteo);
+    photographier("meteo");
+
+    // Le Pomodoro : on le lance, on laisse passer quelques secondes pour que la tuile
+    // montre le temps restant, on photographie, puis on l'arrête.
+    toucher(kTuilePomodoro);
+    for (int i = 0; i < 5; i++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        Surveiller(moteur, agent);
+    }
+    photographier("pomodoro");
+    toucher(kTuilePomodoro);
+
+    toucher(kTuilePrevisions);
+    photographier("previsions");
+    ecran.HideForecast();
+
+    toucher(kTuileCourbes);
+    photographier("courbes");
+    ecran.HideCurves();
+
+    toucher(kTuileReglages);
+    photographier("reglages");
+    FermerReglages();
+
+    // L'horloge de veille, sous ses deux aspects. L'aspect retenu en mémoire permanente
+    // n'est pas modifié : on le remet à la fin.
+    ecran.SetIdleClockAnalog(false);
+    texteVeille.clear();
+    AfficherVeille();
+    photographier("horloge");
+    ecran.SetIdleClockAnalog(true);
+    photographier("horloge-analogique");
+    ecran.SetIdleClockAnalog(aspectRetenu);
+    QuitterVeille();
+
+    printf("CAPTURES_FIN\n");
+}
+
+static void TacheLlm(void* /*parametre inutilise*/)
+{
+    // make_unique : l'objet est créé sur le tas et détruit automatiquement.
+    // Le moteur contient plusieurs objets ; inutile d'encombrer la pile de la tâche.
+    auto moteur = std::make_unique<LlmEngine>();
+
+    if (kEssaiCapteur)
+    {
+        EssayerCapteur();
+    }
+
+    if (kBancMatMul)
+    {
+        BancMatMul();
+    }
+
+    // La tâche ouvrière vit sur le cœur 0 ; celle-ci (le LLM) est sur le cœur 1.
+    using companion::llm::ParallelRunner;
+    if (kDeuxCoeurs) { ParallelRunner::Instance().Start(0); }
+
+    if (kControleAuDemarrage)
+    {
+        // Réglages retenus après mesure : poids copiés en PSRAM (et deux cœurs si kDeuxCoeurs).
+        // Mesurer() charge le modèle, puis fait traiter à l'agent les cas de contrôle.
+        Mesurer(*moteur, WeightsLocation::Psram, BufferLocation::Psram,
+                kDeuxCoeurs ? "deux coeurs" : "un coeur", true);
+    }
+    else
+    {
+        moteur->Load("model", "tokenizer", WeightsLocation::Psram, BufferLocation::Psram);
+    }
+
+    if (!moteur->IsLoaded())
+    {
+        // Sans modèle, rien à faire : on le dit à l'écran et la tâche s'arrête.
+        ecran.ShowPhrase("Je ne trouve pas mon mod\xC3\xA8le.");
+        ecran.ShowCaption("");
+        printf("FIN\n");
+        vTaskDelete(nullptr);
+    }
+
+    if (kControleAuDemarrage && kMesureComplete)
+    {
+        // Les autres réglages, pour comparer : mêmes réponses attendues, seule la vitesse change.
+        ParallelRunner::Instance().SetEnabled(false);
+        Mesurer(*moteur, WeightsLocation::Psram, BufferLocation::Psram, "un coeur", false);
+        Mesurer(*moteur, WeightsLocation::Flash, BufferLocation::Psram, "un coeur, poids lus dans la flash", false);
+        Mesurer(*moteur, WeightsLocation::Psram, BufferLocation::InternalRam, "un coeur, tampons en RAM interne", false);
+        ParallelRunner::Instance().SetEnabled(true);
+    }
+
+    if (kControleAuDemarrage)
+    {
+        // Les cas d'essai du remplacement des marqueurs : écrits dans les logs, pas à l'écran.
+        for (const CasMarqueur& cas : kCasMarqueurs)
+        {
+            RemplacerMarqueurs(cas.entree, cas.phrase);
+        }
+    }
+
+    if (kMesureFluidite)
+    {
+        MesurerFluidite(*moteur);
+    }
+
+    // L'orchestrateur des tuiles, avec les VRAIS outils. Créé ici, une fois le modèle chargé
+    // pour de bon. (Le contrôle de démarrage, lui, garde des faux outils : il lui faut des
+    // valeurs connues d'avance pour être comparé au PC.)
+    AgentRuntime agent(*moteur, kOutilsReels);
+
+    if (kEssaiOutils)
+    {
+        EssayerOutils(*moteur, agent);
+    }
+
+    if (kEssaiCamera)
+    {
+        EssayerCamera();
+    }
+
+    // Le capteur d'ambiance, sur le bus I2C de la carte (celui du tactile). S'il est absent,
+    // la carte continue : la tuile Air le dira.
+    if (ambiance.Init(bsp_i2c_get_handle()))
+    {
+        // Une première mesure tout de suite, pour que la phrase d'accueil ait des valeurs :
+        // on la lance, on lui laisse le temps de se faire, on la lit.
+        SuivreCapteur();
+        vTaskDelay(pdMS_TO_TICKS(companion::sensors::Bme680::kMeasureMilliseconds + 50));
+        SuivreCapteur();
+    }
+    else
+    {
+        printf("CAPTEUR|absent\n");
+    }
+
+    // Le Wi-Fi démarre de son côté (TacheWifi, lancée par app_main) : on ne l'attend pas.
+    // Surveiller() verra la connexion arriver et lancera alors l'horloge et la météo.
+    // Seuls les essais qui ont besoin du réseau tout de suite l'attendent (25 s au plus).
+    if (kEssaiVisee || kEssaiMeteo || kEssaiWifi || kEssaiCaptures || kControleAuDemarrage)
+    {
+        for (int i = 0; i < 100 && !wifiDemarre.load(); i++)
+        {
+            vTaskDelay(pdMS_TO_TICKS(250));
+        }
+
+        if (reseau.IsConnected())
+        {
+            ApresConnexion();
+        }
+    }
+
+    if (kEssaiVisee)
+    {
+        DeposerDemande(kDemandeWifi);
+    }
+
+    if (kEssaiSon)
+    {
+        // Les sons, l'un après l'autre. Play() rend la main tout de suite : on
+        // attend trois secondes entre deux pour les entendre séparément.
+        using companion::audio::Sound;
+        for (const Sound son : {Sound::PomodoroDone, Sound::AirAlert})
+        {
+            sons.Play(son);
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        }
+    }
+
+    if (kEssaiMeteo)
+    {
+        // Deux appuis simulés sur la tuile Météo : « meteo » puis « sortie ».
+        // (La file n'a que quatre places : une seule demande de météo, pour laisser passer les deux panneaux.)
+        DeposerDemande(kTuileMeteo);
+        // Puis les deux panneaux sans modèle : prévisions, et réglages par-dessus.
+        DeposerDemande(kTuilePrevisions);
+        DeposerDemande(kTuileReglages);
+    }
+
+    if (kEssaiWifi)
+    {
+        // Compter les réseaux visibles : cela prouve que le P4 et le C6 se parlent et que
+        // la radio fonctionne, sans avoir besoin d'aucun mot de passe.
+        const int64_t debut = esp_timer_get_time();
+        const bool pret = wifiPret.load();
+        const int msInit = 0;
+        const int nombre = pret ? reseau.ScanCount() : -1;
+        printf("WIFI|init=%s|%d ms|reseaux visibles=%d\n", pret ? "ok" : "echec", msInit, nombre);
+        LogMemoire();
+    }
+
+    // Les demandes déjà dans la file (celle que app_main a déposée au démarrage) sont
+    // traitées AVANT la ligne FIN. Dernier paramètre à 0 : ne pas attendre si la file est vide.
+    Demande demande;
+    while (xQueueReceive(fileDemandes, &demande, 0) == pdTRUE)
+    {
+        Traiter(*moteur, agent, demande);
+    }
+
+    // Combien de pile la tâche a-t-elle utilisé au maximum ? (utile pour régler sa taille)
+    ESP_LOGI(TAG, "Pile de la tache LLM : %u octets jamais utilises",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    LogMemoire();
+    printf("FIN\n");
+
+    // Le compagnon est prêt : les tuiles apparaissent.
+    ecran.ShowTiles(kTuiles, SurTuile);
+    ecran.ShowWifiButton(SurBoutonWifi, kDemandeWifi);
+
+    // La boucle de la tâche : attendre une demande, la traiter, recommencer. Pour toujours.
+    // Pendant l'attente, la tâche DORT : elle ne consomme rien, et le cœur 1 est libre.
+    // Le dernier paramètre est la durée maximale d'attente : au bout d'une seconde sans
+    // demande, xQueueReceive rend pdFALSE. On en profite pour surveiller le Pomodoro.
+    secondesSansDemande = 0;
+    while (true)
+    {
+        if (xQueueReceive(fileDemandes, &demande, pdMS_TO_TICKS(1000)) == pdTRUE)
+        {
+            Traiter(*moteur, agent, demande);
+            secondesSansDemande = 0;
+            QuitterVeille();   // toute demande sort de la veille
+            continue;
+        }
+
+        Surveiller(*moteur, agent);
+
+        // Pendant l'essai des copies d'écran : les faire une fois, quand le réseau a donné
+        // l'heure et que l'historique a de quoi tracer des courbes.
+        static bool capturesFaites = false;
+        if (kEssaiCaptures && !capturesFaites && horloge.IsSet() && historique.Count() >= kCapturesMesures)
+        {
+            capturesFaites = true;
+            CapturerEcrans(*moteur, agent);
+            secondesSansDemande = 0;
+        }
+
+        // Pendant l'essai du capteur : ouvrir une fois les courbes toutes seules, dès que
+        // l'historique a quatre mesures, pour vérifier le panneau sans toucher l'écran.
+        static bool courbesEssayees = false;
+        if (kEssaiCapteur && !courbesEssayees && historique.Count() >= 4)
+        {
+            courbesEssayees = true;
+            DeposerDemande(kTuileCourbes);
+        }
+
+        // La veille : après une minute sans demande, et seulement si rien ne tourne.
+        secondesSansDemande++;
+        if (pomodoro.Running())
+        {
+            // Un Pomodoro tourne :
+            // on reste (ou on revient) sur l'écran normal, où l'on voit le temps restant.
+            secondesSansDemande = 0;
+            if (enVeille)
+            {
+                QuitterVeille();
+            }
+        }
+        else if (SommeilApresSecondes() > 0 && secondesSansDemande >= SommeilApresSecondes())
+        {
+            if (!enVeille)
+            {
+                enVeille = true;
+                ecran.SetFace(Face::Sleepy);   // le visage s'endort (visible si l'heure est inconnue)
+                ecran.HideCurves();
+                ecran.HideForecast();
+                FermerReglages();              // garde ce qui a été réglé, puis referme le panneau
+            }
+
+            AfficherVeille();
+            RetenirAspectHorloge();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Point d'entrée. ESP-IDF appelle une fonction C nommée "app_main".
+// extern "C" empêche le compilateur C++ de modifier ce nom.
+// ---------------------------------------------------------------------------
+extern "C" void app_main(void)
+{
+    ESP_LOGI(TAG, "Bonjour depuis l'ESP32-P4 !");
+
+    esp_chip_info_t info;
+    esp_chip_info(&info);
+    ESP_LOGI(TAG, "Puce : %d coeur(s), revision v%d.%d",
+             info.cores, info.revision / 100, info.revision % 100);
+    LogMemoire();
+    ESP_LOGI(TAG, "Strategie du cache de donnees : %u (0 = contournement actif, 2 = defaut ESP-IDF)",
+             static_cast<unsigned>(companion_cache_dcache_strategy()));
+
+    // L'écran d'abord : il affiche « Bonjour ! » pendant que le modèle se charge.
+    if (!ecran.Start())
+    {
+        ESP_LOGW(TAG, "Ecran indisponible : les reponses n'apparaitront que dans les logs");
+    }
+    ecran.ShowCaption("Je me r\xC3\xA9veille...");
+
+    // La mémoire permanente (NVS) : réglages, réseau Wi-Fi, aspect de l'horloge.
+    // Si la partition est pleine ou d'une ancienne version, on l'efface et on recommence :
+    // c'est la séquence recommandée par ESP-IDF.
+    esp_err_t nvs = nvs_flash_init();
+    if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND)
+    {
+        nvs_flash_erase();
+        nvs = nvs_flash_init();
+    }
+    if (nvs != ESP_OK)
+    {
+        ESP_LOGW(TAG, "Memoire permanente indisponible : %s", esp_err_to_name(nvs));
+    }
+    ChargerAspectHorloge();   // numérique ou analogique : le choix du dernier double appui
+    sons.Init();              // le haut-parleur ; sans lui, la carte marche en silence
+    ChargerReglages();        // volume, luminosité, délai de veille : les derniers choisis
+
+    // La file de demandes : kTailleFile éléments de la taille d'une Demande.
+    // Elle est créée AVANT la tâche du LLM, qui s'en sert dès son démarrage.
+    fileDemandes = xQueueCreate(kTailleFile, sizeof(Demande));
+    if (fileDemandes == nullptr)
+    {
+        ESP_LOGE(TAG, "File de demandes impossible a creer");
+        return;
+    }
+
+    // Première demande, déposée d'ici : elle attendra dans la file que le modèle soit
+    // chargé. La tâche du LLM n'existe même pas encore : c'est tout l'intérêt d'une file.
+    DeposerDemande(kDemandeAccueil);
+
+    LogMemoire();
+
+    // Le LLM tourne dans SA tâche, sur le cœur 1 ; l'écran est sur le cœur 0. Paramètres :
+    //   fonction, nom, taille de pile en octets, paramètre, priorité, handle, numéro de cœur.
+    // 16 Ko de pile : large, car les gros tableaux sont alloués sur le tas, pas sur la pile.
+    xTaskCreatePinnedToCore(TacheLlm, "llm", 16 * 1024, nullptr, 5, nullptr, 1);
+
+    // Le Wi-Fi démarre en parallèle, dans une petite tâche qui se supprime une fois la
+    // connexion faite (ou abandonnée). Priorité 4, sous celle du LLM ; 8 Ko de pile.
+    xTaskCreate(TacheWifi, "wifi", 8 * 1024, nullptr, 4, nullptr);
+
+    // app_main est elle-même une tâche : elle peut se terminer, les autres continuent.
+}

@@ -1,0 +1,31 @@
+# Intention parapluie : « va-t-il pleuvoir dans les prochaines heures ? ».
+# Le champ risque est la plus forte probabilité de pluie des prochaines heures.
+# Marqueur : <RISQUE> = cette probabilité (ex. « 80 % »).
+# Notation {a|b} : une des variantes est tirée au hasard.
+
+# risque sous 30.
+[sec]
+{Pas de pluie en vue|Pas de pluie prévue} : <RISQUE> de risque seulement.
+{Laisse ton parapluie|Inutile de prendre un parapluie}, le risque de pluie est de <RISQUE>.
+{Ça devrait rester sec|Le temps devrait rester sec} dans les prochaines heures.
+Risque de pluie : <RISQUE>. {Tu peux sortir tranquille|Rien à craindre}.
+{Aucune averse annoncée|Pas d'averse à l'horizon}{, <RISQUE> de risque|}.
+{Tu resteras au sec|Pas besoin de parapluie} : <RISQUE> de risque de pluie.
+
+# risque de 30 à 59.
+[incertain]
+{Une averse est possible|Il pourrait pleuvoir} : <RISQUE> de risque.
+{Ciel incertain|Temps incertain}, <RISQUE> de risque de pluie. {Prends un parapluie au cas où|Un parapluie peut servir}.
+{Pas sûr que ça reste sec|Ça peut tourner à la pluie} : <RISQUE> de risque.
+Risque de pluie : <RISQUE>. {Garde un parapluie sous la main|Mieux vaut prévoir un parapluie}.
+{Peut-être une averse|Quelques gouttes possibles} dans les prochaines heures{, <RISQUE> de risque|}.
+{Dans le doute|Par prudence}, prends un parapluie : <RISQUE> de risque de pluie.
+
+# risque de 60 ou plus.
+[pluie]
+{Il va pleuvoir|La pluie arrive} : <RISQUE> de risque. {Prends ton parapluie|N'oublie pas ton parapluie} !
+{Parapluie conseillé|Parapluie obligatoire} : <RISQUE> de risque de pluie.
+{De la pluie est attendue|Des averses sont attendues} dans les prochaines heures.
+Risque de pluie : <RISQUE>. {Sors couvert|Ne sors pas sans parapluie}.
+{Ça va tomber|Il pleuvra bientôt}{, <RISQUE> de risque|} : {prends un parapluie|mets une capuche}.
+{Oui, prends un parapluie|Prends un parapluie} : <RISQUE> de risque de pluie.

@@ -1,0 +1,52 @@
+# Intention prevision : le compagnon annonce le temps de DEMAIN (au futur), d'après les prévisions.
+# Marqueurs : <TEMP_MIN> = température la plus basse de la journée, <TEMP_MAX> = la plus haute
+# (ex. « 4 degrés », « -2 degrés »).
+# Notation {a|b} : une des variantes est tirée au hasard.
+
+[soleil]
+Demain, {du soleil|grand soleil|un beau soleil} : entre <TEMP_MIN> et <TEMP_MAX>.
+{Belle journée|Beau temps} demain, jusqu'à <TEMP_MAX>.
+Demain il fera beau{, <TEMP_MAX> au plus chaud|, avec <TEMP_MAX> l'après-midi}.
+{Le soleil sera là|Du soleil est prévu} demain : de <TEMP_MIN> à <TEMP_MAX>.
+Demain s'annonce {ensoleillé|lumineux}, avec <TEMP_MAX> {au meilleur de la journée|dans l'après-midi}.
+{Ciel dégagé|Ciel bleu} demain. <TEMP_MIN> le matin, <TEMP_MAX> l'après-midi.
+
+[nuages]
+Demain, {des nuages|un ciel gris|un ciel couvert} : entre <TEMP_MIN> et <TEMP_MAX>.
+{Journée grise|Temps couvert} demain, jusqu'à <TEMP_MAX>.
+Demain le ciel sera {couvert|nuageux}{, <TEMP_MAX> au plus chaud|, avec <TEMP_MAX> l'après-midi}.
+{Des nuages sont prévus|Le ciel restera gris} demain : de <TEMP_MIN> à <TEMP_MAX>.
+Demain s'annonce {nuageux|gris}, avec <TEMP_MAX> {au meilleur de la journée|dans l'après-midi}.
+{Pas de soleil|Peu de soleil} demain. <TEMP_MIN> le matin, <TEMP_MAX> l'après-midi.
+
+[pluie]
+Demain, {de la pluie|il pleuvra} : entre <TEMP_MIN> et <TEMP_MAX>. {Prévois un parapluie|Garde ton parapluie}.
+{Journée pluvieuse|Temps pluvieux} demain, jusqu'à <TEMP_MAX>.
+Demain il pleuvra{, <TEMP_MAX> au plus chaud|, avec <TEMP_MAX> l'après-midi}.
+{De la pluie est prévue|La pluie arrive} demain : {pense au parapluie|prépare ton parapluie}.
+Demain s'annonce {pluvieux|humide}, de <TEMP_MIN> à <TEMP_MAX>.
+{Parapluie à prévoir|Imperméable conseillé} demain. <TEMP_MIN> le matin, <TEMP_MAX> l'après-midi.
+
+[neige]
+Demain, {de la neige|il neigera} : entre <TEMP_MIN> et <TEMP_MAX>. {Couvre-toi bien|Sors bien couvert}.
+{Journée blanche|Temps de neige} demain, <TEMP_MAX> au plus chaud.
+Demain il neigera{, avec <TEMP_MIN> le matin|, <TEMP_MAX> dans l'après-midi}.
+{De la neige est prévue|La neige arrive} demain : {prévois de bonnes chaussures|sois prudent sur la route}.
+Demain s'annonce {enneigé|tout blanc}, de <TEMP_MIN> à <TEMP_MAX>.
+{Gants et bonnet|Manteau et écharpe} demain : de la neige et <TEMP_MIN> le matin.
+
+[orage]
+Demain, {de l'orage|des orages} : entre <TEMP_MIN> et <TEMP_MAX>.
+{Journée orageuse|Temps orageux} demain, jusqu'à <TEMP_MAX>.
+Demain il y aura de l'orage{, <TEMP_MAX> au plus chaud|, avec <TEMP_MAX> l'après-midi}.
+{Des orages sont prévus|L'orage menace} demain : {reste prudent|évite les longues sorties}.
+Demain s'annonce {orageux|lourd et orageux}, de <TEMP_MIN> à <TEMP_MAX>.
+{Ça va gronder|Le ciel va gronder} demain. <TEMP_MIN> le matin, <TEMP_MAX> l'après-midi.
+
+[brouillard]
+Demain, {du brouillard|de la brume} : entre <TEMP_MIN> et <TEMP_MAX>.
+{Journée brumeuse|Temps de brouillard} demain, jusqu'à <TEMP_MAX>.
+Demain il y aura du brouillard{, <TEMP_MAX> au plus chaud|, avec <TEMP_MIN> le matin}.
+{Du brouillard est prévu|Le brouillard sera là} demain : {prudence sur la route|allume tes feux si tu conduis}.
+Demain s'annonce {brumeux|gris et brumeux}, de <TEMP_MIN> à <TEMP_MAX>.
+{On n'y verra pas loin|Visibilité réduite} demain. <TEMP_MIN> le matin, <TEMP_MAX> l'après-midi.

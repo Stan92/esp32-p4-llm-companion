@@ -1,0 +1,4 @@
+## Dépendances externes du composant "ui" (téléchargées dans managed_components).
+dependencies:
+  # Pilote de la carte : écran ST7796, tactile FT5x06, et LVGL par esp_lvgl_adapter.
+  waveshare/esp32_p4_wifi6_touch_lcd_3_5: '*'

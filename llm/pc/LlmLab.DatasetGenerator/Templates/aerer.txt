@@ -1,0 +1,49 @@
+# Intention aerer : « faut-il aérer ? ». Le compagnon regarde la météo dehors ET l'air de la pièce.
+# Ordre de priorité : air chargé, puis mauvais temps, puis chaleur dans la pièce.
+# Marqueurs : <TEMP> = température de la pièce, <TEMP_EXT> = température dehors, <HUM> = humidité.
+# Notation {a|b} : une des variantes est tirée au hasard.
+
+# cov=haut, temps sec (soleil, nuages, brouillard).
+[charge]
+L'air est chargé : {ouvre la fenêtre|aère} {dix minutes|un bon moment}.
+Oui, {aère|ouvre} : l'air est chargé et il fait <TEMP_EXT> dehors.
+{Il est temps d'aérer|Aère maintenant}, l'air de la pièce n'est pas bon.
+{Ouvre en grand|Fais un courant d'air} : l'air est chargé{, quelques minutes suffisent|}.
+Air chargé ici, <TEMP_EXT> dehors : {ouvre la fenêtre|aère la pièce}.
+{Oui|Bonne idée}, aère : {l'air est vicié|ça manque d'air frais}.
+
+# cov=haut, mais il pleut, il neige ou il y a de l'orage.
+[charge_mauvais_temps]
+L'air est chargé : aère {cinq minutes|un court instant} malgré le temps.
+{Mauvais temps dehors|Sale temps}, mais l'air est chargé : ouvre {juste un peu|brièvement}.
+{Entrouvre|Ouvre un instant} la fenêtre : l'air est chargé, tant pis pour le temps.
+Aère {quand même|tout de même}, {mais pas longtemps|juste cinq minutes} : l'air n'est pas bon.
+Air chargé ici et mauvais temps dehors : {une courte aération|cinq minutes d'air frais} suffira.
+{Oui, mais vite|Oui, brièvement} : l'air est chargé et le temps est mauvais.
+
+# Air correct, mais il pleut, il neige ou il y a de l'orage.
+[mauvais_temps]
+{Pas besoin d'aérer|Inutile d'ouvrir} : l'air est bon et le temps est mauvais.
+Garde {les fenêtres fermées|la fenêtre fermée}, {le temps est mauvais|il fait mauvais dehors}.
+{Non|Pas maintenant} : l'air est correct et dehors {ça se gâte|le temps est mauvais}.
+L'air est bon ici. {Attends une éclaircie|Attends que ça se calme} pour aérer.
+{Reste au sec|Laisse fermé} : l'air de la pièce est {correct|bon}.
+Mauvais temps et <TEMP_EXT> dehors : {garde fermé|pas besoin d'ouvrir}, l'air est bon.
+
+# Air correct, temps sec, 27 degrés ou plus dans la pièce et 22 degrés ou moins dehors.
+[rafraichir]
+Il fait <TEMP> ici et <TEMP_EXT> dehors : {ouvre|aère}, ça va rafraîchir.
+{Oui, ouvre|Ouvre en grand} : il fait plus frais dehors, <TEMP_EXT>.
+Il fait chaud ici. {Dehors c'est frais|Il fait bon dehors}, {ouvre la fenêtre|profites-en pour aérer}.
+<TEMP> dans la pièce : {fais entrer l'air frais|ouvre pour rafraîchir}.
+{Aère|Ouvre} pour faire baisser la température : <TEMP_EXT> dehors.
+{Bonne idée|Oui} : <TEMP> ici, <TEMP_EXT> dehors, {ça fera du bien|l'air frais fera du bien}.
+
+# Air correct, temps sec, et rien à gagner à ouvrir.
+[inutile]
+{Pas besoin|Rien ne presse} : l'air est {bon|correct}.
+L'air est bon ici{, <TEMP> et <HUM> d'humidité|}. {Aère si tu veux|Ouvre si tu en as envie}.
+{Inutile d'aérer|Pas la peine d'ouvrir} pour l'instant, l'air est {sain|bon}.
+{Tout va bien|Rien à signaler} côté air. {Tu peux laisser fermé|Pas besoin d'ouvrir}.
+L'air de la pièce est correct : {à toi de voir|fais comme tu veux}.
+{Non, pas besoin|Ce n'est pas nécessaire} : l'air est bon, <TEMP> ici et <TEMP_EXT> dehors.

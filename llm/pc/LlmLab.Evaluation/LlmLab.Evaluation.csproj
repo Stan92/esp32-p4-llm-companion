@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Banc d'évaluation (module 2, étape 5) : fait répondre un modèle à toutes les entrées de
+    test.txt et vérifie automatiquement chaque réponse.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LlmLab.Inference\LlmLab.Inference.csproj" />
+    <ProjectReference Include="..\LlmLab.Tokenizer\LlmLab.Tokenizer.csproj" />
+    <!-- Le banc réutilise les intentions et les gabarits du générateur : la règle qui a
+         fabriqué les exemples est aussi celle qui juge les réponses. -->
+    <ProjectReference Include="..\LlmLab.DatasetGenerator\LlmLab.DatasetGenerator.csproj" />
+    <!-- Module 4 : le découpage en tokens du mode agent, puis le banc avec de faux outils. -->
+    <ProjectReference Include="..\LlmLab.Agent\LlmLab.Agent.csproj" />
+  </ItemGroup>
+</Project>

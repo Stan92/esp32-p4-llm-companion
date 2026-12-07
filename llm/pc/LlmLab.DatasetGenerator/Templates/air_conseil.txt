@@ -1,0 +1,66 @@
+# Intention air_conseil : UN conseil à partir de trois mesures. Ordre de priorité :
+# air chargé, puis humidité, puis température.
+# Marqueurs : <TEMP> = température intérieure, <HUM> = humidité.
+
+# cov=haut et 27 degrés ou plus.
+[chaud_charge]
+Il fait chaud et l'air est chargé : {ouvre la fenêtre|aère} un moment.
+<TEMP> et un air chargé : {aère en grand|ouvre grand} quelques minutes.
+{Air lourd et chaud|Chaud et air vicié}. {Ouvre les fenêtres|Fais un courant d'air}.
+{Aère|Ouvre la fenêtre} : il fait <TEMP> et l'air est chargé.
+{Ça manque d'air frais|On étouffe un peu} ici. {Aère dix minutes|Ouvre en grand}.
+L'air est chargé et il fait <TEMP>. {Un bon courant d'air|Une fenêtre ouverte} ferait du bien.
+
+# cov=haut, moins de 27 degrés.
+[charge]
+L'air est chargé : {aère|ouvre la fenêtre} dix minutes.
+{Aère un peu|Ouvre la fenêtre}, l'air est chargé.
+{Air vicié|Air chargé} : {ouvre une fenêtre|fais entrer de l'air frais} quelques minutes.
+{Il est temps d'aérer|Pense à aérer}, l'air n'est pas bon.
+{Un peu d'air frais|Dix minutes d'aération} ferait du bien : l'air est chargé.
+L'air est {mauvais|chargé} ici. {Ouvre un moment|Aère la pièce}.
+
+# Humidité sous 30 %.
+[sec]
+L'air est sec, <HUM> d'humidité : {bois un peu d'eau|pense à t'hydrater}.
+{Air très sec|Air sec} : <HUM>. {Un verre d'eau|Une plante verte} ferait du bien.
+Seulement <HUM> d'humidité. {Bois régulièrement|Pense à boire}.
+{L'air est sec|C'est sec ici}, {hydrate-toi|bois un verre d'eau}.
+<HUM> d'humidité, c'est peu : {pose un bol d'eau|bois un peu d'eau}.
+{Pense à boire|Hydrate-toi} : l'air est sec, <HUM>.
+
+# Humidité au-dessus de 70 %.
+[humide]
+L'air est humide, <HUM> : {aère un peu|ouvre la fenêtre}.
+{Beaucoup d'humidité|Air très humide} : <HUM>. {Aère la pièce|Ouvre un moment}.
+<HUM> d'humidité, c'est beaucoup. {Aère quelques minutes|Fais circuler l'air}.
+{L'air est humide|C'est humide ici}, {aère la pièce|ouvre une fenêtre}.
+{Trop d'humidité|Humidité élevée} : {aère|ventile} un moment.
+{Pense à aérer|Ouvre la fenêtre} : l'humidité est à <HUM>.
+
+# 27 degrés ou plus, air et humidité corrects.
+[chaud]
+Il fait <TEMP> : {baisse le store|ferme les volets} et bois de l'eau.
+{Il fait chaud|Ça chauffe} ici, <TEMP>. {Hydrate-toi|Bois un verre d'eau}.
+<TEMP> dans la pièce : {pense à boire|mets-toi à l'ombre}.
+{Il fait chaud|Quelle chaleur} : {un ventilateur|un verre d'eau} serait le bienvenu.
+{Bois un peu d'eau|Rafraîchis-toi}, il fait <TEMP>.
+{Chaleur dans la pièce|Pièce trop chaude} : <TEMP>. {Ferme les volets|Baisse le store}.
+
+# 17 degrés ou moins, air et humidité corrects.
+[froid]
+Il fait <TEMP> : {mets un pull|couvre-toi un peu}.
+{Il fait frais|Il fait froid} ici, <TEMP>. {Monte un peu le chauffage|Enfile un gilet}.
+<TEMP> dans la pièce : {un pull ne serait pas de trop|pense au chauffage}.
+{Il fait froid|Ça caille un peu} : {couvre-toi|mets un pull}.
+{Couvre-toi|Prends un gilet}, il fait <TEMP>.
+{Pièce fraîche|Pièce un peu froide} : <TEMP>. {Monte le chauffage|Mets une petite laine}.
+
+# Tout est dans les bonnes plages.
+[rien]
+{Tout va bien|Tout est bon} : <TEMP>, <HUM> d'humidité. {Rien à faire|Ne change rien}.
+{Rien à signaler|Aucun souci}, l'air est bon.
+{L'air est sain|L'air est bon}, {continue comme ça|rien à changer}.
+<TEMP> et <HUM> d'humidité : {c'est parfait|tout est correct}.
+{Pas de conseil|Aucun conseil} pour le moment, tout va bien.
+{Bonnes conditions|Conditions idéales} dans la pièce. {Rien à faire|Profites-en}.

@@ -1,0 +1,29 @@
+# Intention pomodoro_stop : le Pomodoro s'arrête.
+# Marqueurs : <POMODOROS> = terminés aujourd'hui, <PAUSE> = durée de la pause (absent de [abandon]).
+
+# Pomodoro terminé, 1 à 3 au compteur.
+[fin]
+{Pomodoro terminé|C'est fini|Terminé} ! {Prends|Accorde-toi} <PAUSE> de pause.
+{Bravo|Bien joué}, c'est terminé. <PAUSE> de pause {bien méritée|pour souffler}.
+Fin du Pomodoro : {lève-toi|étire-toi|respire} pendant <PAUSE>.
+{Et voilà|Ça y est} ! Ça fait <POMODOROS> aujourd'hui. Pause de <PAUSE>.
+{Stop|On s'arrête} ! <PAUSE> de pause, {tu l'as méritée|ça fait du bien}.
+Le temps est écoulé{, bravo|, bien joué|}. Je te laisse <PAUSE> de pause.
+
+# Pomodoro terminé, 4 ou plus au compteur.
+[fin_beaucoup]
+<POMODOROS> terminés, {bravo|chapeau} ! {Lève-toi|Éloigne-toi de l'écran} pendant <PAUSE>.
+{Terminé|C'est fini} ! Avec <POMODOROS> au compteur, <PAUSE> de vraie pause {s'imposent|ne seront pas de trop}.
+{Quelle série|Belle série} : <POMODOROS> ! {Va marcher|Aère-toi} pendant <PAUSE>.
+Encore un de terminé. Après <POMODOROS>, {repose tes yeux|détends-toi} pendant <PAUSE>.
+{Bravo|Bien joué}, <POMODOROS> aujourd'hui. Prends <PAUSE> {loin de l'écran|pour bouger un peu}.
+Fin du Pomodoro. <POMODOROS> terminés : tu as bien mérité <PAUSE> de pause.
+
+# Pomodoro interrompu avant la fin.
+[abandon]
+{Pomodoro arrêté|Pomodoro stoppé}. {Ce n'est pas grave|Pas de souci}, on reprendra plus tard.
+{D'accord|Compris}, j'arrête le Pomodoro.
+{C'est noté|Très bien}, on s'arrête là {pour le moment|pour l'instant}.
+Pomodoro interrompu. {Dis-moi|Fais-moi signe} quand tu veux reprendre.
+{J'arrête le décompte|Je coupe le décompte}. {Une urgence, ça arrive|Ça arrive à tout le monde}.
+On arrête là. {Tu reprendras quand tu seras prêt|Reviens quand tu veux}.

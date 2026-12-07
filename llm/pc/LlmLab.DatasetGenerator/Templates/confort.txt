@@ -1,0 +1,47 @@
+# Intention confort : un constat sur le ressenti, sans conseil. La température passe avant l'humidité.
+# Marqueurs : <TEMP> = température intérieure, <HUM> = humidité.
+
+# 27 degrés ou plus.
+[chaud]
+Il fait chaud ici : <TEMP>.
+{Un peu trop chaud|Trop chaud} pour être à l'aise, <TEMP>.
+<TEMP> : {c'est chaud pour travailler|on a vite chaud}.
+{La pièce est chaude|Il fait bien chaud}, <TEMP>.
+{Pas très confortable|Ce n'est pas l'idéal} : il fait <TEMP>.
+{Ça chauffe|On a chaud} ici, <TEMP>.
+
+# 17 degrés ou moins.
+[froid]
+Il fait frais ici : <TEMP>.
+{Un peu trop frais|Trop frais} pour être à l'aise, <TEMP>.
+<TEMP> : {c'est froid pour travailler|on a vite froid}.
+{La pièce est fraîche|Il fait bien frais}, <TEMP>.
+{Pas très confortable|Ce n'est pas l'idéal} : il fait <TEMP>.
+{Ça caille un peu|On a froid} ici, <TEMP>.
+
+# Température correcte, humidité sous 30 %.
+[sec]
+{Température agréable|Bonne température}, mais l'air est sec : <HUM>.
+<TEMP>, c'est bien, mais seulement <HUM> d'humidité.
+{L'air est un peu sec|Air sec} : <HUM>. La température, elle, est bonne.
+{Presque parfait|Pas mal} : <TEMP>, mais l'air est sec.
+Il fait <TEMP>, {avec un air sec|mais l'air est sec}.
+{Bonne température|Il fait bon}, air {un peu|trop} sec.
+
+# Température correcte, humidité au-dessus de 70 %.
+[humide]
+{Température agréable|Bonne température}, mais l'air est humide : <HUM>.
+<TEMP>, c'est bien, mais <HUM> d'humidité.
+{L'air est un peu humide|Air humide} : <HUM>. La température, elle, est bonne.
+{Presque parfait|Pas mal} : <TEMP>, mais l'air est humide.
+Il fait <TEMP>, {avec un air humide|mais l'air est humide}.
+{Bonne température|Il fait bon}, air {un peu|trop} humide.
+
+# Température et humidité dans les bonnes plages.
+[confortable]
+{Tu es bien ici|On est bien ici} : <TEMP> et <HUM> d'humidité.
+{Conditions idéales|Confort parfait} : <TEMP>, <HUM> d'humidité.
+<TEMP>, <HUM> d'humidité : {c'est confortable|rien à redire}.
+{Il fait bon|Température agréable}, <TEMP>.
+{Tout est confortable|C'est agréable} ici, <TEMP>.
+{Parfait pour travailler|Idéal pour se concentrer} : <TEMP> et <HUM> d'humidité.

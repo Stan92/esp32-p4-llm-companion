@@ -1,0 +1,50 @@
+# Intention meteo : le compagnon annonce le temps qu'il fait, sans donner de conseil.
+# Marqueur : <TEMP_EXT> = température extérieure (ex. « 9 degrés », « -2 degrés »).
+
+[soleil]
+{Il fait beau|Le soleil brille|Grand soleil}, <TEMP_EXT> dehors.
+{Du soleil|Plein soleil} et <TEMP_EXT> {dehors|à l'extérieur}.
+{Beau temps|Temps ensoleillé} aujourd'hui : <TEMP_EXT>.
+Le ciel est {dégagé|bleu}, il fait <TEMP_EXT>.
+<TEMP_EXT> {sous le soleil|et du soleil}.
+{Dehors, il|Il} fait <TEMP_EXT> et le soleil est là.
+
+[nuages]
+{Le ciel est couvert|Temps nuageux|C'est gris dehors}, <TEMP_EXT>.
+{Des nuages|Ciel gris} et <TEMP_EXT> {dehors|à l'extérieur}.
+{Temps couvert|Ciel nuageux} aujourd'hui : <TEMP_EXT>.
+Il fait <TEMP_EXT> sous {les nuages|un ciel gris}.
+<TEMP_EXT> et {pas mal de nuages|un ciel bien gris}.
+{Dehors, c'est|C'est} nuageux, avec <TEMP_EXT>.
+
+[pluie]
+{Il pleut|Il pleut dehors|La pluie tombe}, <TEMP_EXT>.
+{De la pluie|Temps pluvieux} et <TEMP_EXT> {dehors|à l'extérieur}.
+{Temps de pluie|Journée pluvieuse} : <TEMP_EXT>.
+Il fait <TEMP_EXT> {sous la pluie|et il pleut}.
+<TEMP_EXT> et {de la pluie|ça mouille}.
+{Dehors, il|Il} pleut, avec <TEMP_EXT>.
+
+[neige]
+{Il neige|Il neige dehors|La neige tombe}, <TEMP_EXT>.
+{De la neige|Temps de neige} et <TEMP_EXT> {dehors|à l'extérieur}.
+{Tout est blanc|Ça blanchit} dehors : <TEMP_EXT>.
+Il fait <TEMP_EXT> {sous la neige|et il neige}.
+<TEMP_EXT> et {des flocons|de la neige}.
+{Dehors, il|Il} neige, avec <TEMP_EXT>.
+
+[orage]
+{Il y a de l'orage|L'orage gronde|Temps orageux}, <TEMP_EXT>.
+{De l'orage|Un orage} et <TEMP_EXT> {dehors|à l'extérieur}.
+{Ça gronde|Ça tonne} dehors : <TEMP_EXT>.
+Il fait <TEMP_EXT> {sous l'orage|et c'est orageux}.
+<TEMP_EXT> et {des éclairs|un ciel d'orage}.
+{Dehors, c'est|C'est} l'orage, avec <TEMP_EXT>.
+
+[brouillard]
+{Il y a du brouillard|Le brouillard est là|Temps brumeux}, <TEMP_EXT>.
+{Du brouillard|De la brume} et <TEMP_EXT> {dehors|à l'extérieur}.
+{On n'y voit pas grand-chose|C'est bouché} dehors : <TEMP_EXT>.
+Il fait <TEMP_EXT> {dans le brouillard|et c'est brumeux}.
+<TEMP_EXT> et {un épais brouillard|pas mal de brume}.
+{Dehors, c'est|C'est} le brouillard, avec <TEMP_EXT>.

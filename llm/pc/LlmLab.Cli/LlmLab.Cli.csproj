@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Programme de test en ligne de commande.
+    Nommé "Cli" et non "Console" : un namespace LlmLab.Console masquerait la classe System.Console.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LlmLab.Inference\LlmLab.Inference.csproj" />
+    <ProjectReference Include="..\LlmLab.Tokenizer\LlmLab.Tokenizer.csproj" />
+  </ItemGroup>
+</Project>

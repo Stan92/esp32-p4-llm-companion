@@ -1,0 +1,419 @@
+// ============================================================================
+// CompanionScreen.h — L'écran du compagnon
+// ============================================================================
+// La seule classe du firmware qui touche à l'écran. Le reste du code lui dit
+// QUOI afficher ; elle seule sait COMMENT (LVGL, verrou, polices, icônes).
+//
+// LVGL n'accepte pas d'être appelée par deux tâches à la fois. Chaque méthode
+// prend donc le verrou du pilote avant de modifier l'écran, et le rend après.
+// Comparaison C# : un lock (...) { ... } autour de chaque accès à l'interface.
+//
+// Disposition (320 x 480), de haut en bas :
+//   1. la barre d'état : la date et l'heure à gauche, le bouton « Wi-Fi » à droite ;
+//   2. la carte : le visage, la phrase du compagnon, et une légende en petit ;
+//   3. les tuiles : deux rangées de trois, chacune avec une icône et un mot.
+// ============================================================================
+#pragma once
+
+#include <atomic>   // std::atomic : une variable partagée entre deux tâches sans verrou
+#include <cstdint>
+#include <span>     // std::span : une vue sur un tableau (≈ ReadOnlySpan<T>)
+#include <string>
+
+// Déclarations anticipées : on dit au compilateur que ces types existent, sans
+// inclure tout LVGL dans les fichiers qui utilisent CompanionScreen.
+struct _lv_obj_t;
+typedef struct _lv_obj_t lv_obj_t;
+struct _lv_event_t;
+typedef struct _lv_event_t lv_event_t;
+struct _lv_timer_t;
+typedef struct _lv_timer_t lv_timer_t;
+
+namespace companion::ui {
+
+    // Fonction appelée quand on appuie sur une tuile ou un bouton. Elle reçoit un numéro
+    // et renvoie true si l'appui a été pris en compte.
+    // ATTENTION : elle s'exécute dans la tâche de LVGL, verrou pris. Elle doit rendre la
+    // main tout de suite (déposer une demande dans une file) et n'appeler AUCUNE méthode
+    // de CompanionScreen.
+    using TileHandler = bool (*)(int tileIndex);
+
+    // Les expressions du visage.
+    enum class Face
+    {
+        Serene,     // tout va bien : yeux ronds, léger sourire (expression par défaut)
+        Focused,    // concentré : yeux plissés, bouche droite (pendant un Pomodoro)
+        Worried,    // inquiet : bouche vers le bas (air chargé, orage)
+        Sleepy,     // endormi : yeux fermés (personne n'a rien demandé depuis un moment)
+        Joyful,     // joyeux : grand sourire (Pomodoro terminé)
+        Thinking,   // réflexion : les yeux vont et viennent pendant que le modèle calcule
+    };
+
+    // Les icônes des tuiles (dessinées par tools\gen_icons.py, rangées dans Icons.h).
+    enum class Icon
+    {
+        Air,
+        Cloud,
+        Timer,
+        Pomodoro,
+        Note,
+        Bars,
+        Chart,
+        Sun,
+        Sliders,
+    };
+
+    // Ce qu'il faut pour créer une tuile : son icône et son mot.
+    struct TileSpec
+    {
+        Icon icon;
+        const char* label;
+    };
+
+    class CompanionScreen
+    {
+    public:
+        // Nombre maximal de tuiles : deux rangées de trois.
+        static constexpr int kMaxTiles = 6;
+
+        // Démarre l'écran, charge les polices et crée la barre d'état et la carte.
+        // Renvoie false (et écrit un log) si l'écran ou une police ne démarre pas.
+        bool Start();
+
+        // ---- La carte ----
+
+        // Affiche la phrase du compagnon. Elle apparaît en fondu.
+        void ShowPhrase(const std::string& text);
+
+        // Affiche la légende : la petite ligne grise sous la phrase (« Météo · Paris · il y a
+        // 2 min »). Pendant un calcul elle est remplacée par « Je réfléchis... », puis revient.
+        void ShowCaption(const std::string& text);
+
+        // Change l'expression du visage. Pendant un calcul, elle est retenue et dessinée après.
+        void SetFace(Face face);
+
+        // ---- La barre d'état ----
+
+        // Affiche la date et l'heure, à gauche (« Lun 7 Déc · 14:32 »). Texte vide : rien.
+        void ShowClock(const std::string& text);
+
+        // Affiche le bouton « Wi-Fi », à droite. Un appui appelle handler(index).
+        void ShowWifiButton(TileHandler handler, int index);
+
+        // Colore l'icône du Wi-Fi : verte si la carte est connectée, grise sinon.
+        void SetWifiConnected(bool connected);
+
+        // ---- Les tuiles ----
+
+        // Crée les tuiles (une seule fois). Un appui appelle handler(numéro de la tuile).
+        void ShowTiles(std::span<const TileSpec> tiles, TileHandler handler);
+
+        // Change le mot d'une tuile (« Wi-Fi » → « Connecté », par exemple).
+        void SetTileLabel(int tileIndex, const std::string& text);
+
+        // Passe une tuile en mode « en cours » : fond coloré, un texte en gros à la place de
+        // l'icône (le temps restant, « 18:42 ») et une barre de progression.
+        //   percent : part du temps ÉCOULÉ, de 0 à 100.
+        void SetTileProgress(int tileIndex, const std::string& text, int percent);
+
+        // Remet une tuile dans son état normal (icône et mot).
+        void ClearTileProgress(int tileIndex);
+
+        // Désigne la tuile « active » : celle dont la réponse est à l'écran. Son icône prend
+        // une autre couleur. Une seule tuile à la fois ; un numéro hors plage (-1) : aucune.
+        void SetSelectedTile(int tileIndex);
+
+        // true : le compagnon calcule ; les tuiles sont grisées et ne répondent plus, le
+        // visage passe en « réflexion » et la légende dit « Je réfléchis... ».
+        // false : tout revient à l'état d'avant.
+        // (Un appui sur une tuile passe tout seul en « occupé » : il reste à appeler
+        // SetBusy(false) une fois la réponse affichée.)
+        void SetBusy(bool busy);
+
+        // Nombre d'images de l'animation des yeux dessinées depuis le démarrage. Deux lectures
+        // espacées d'une durée connue donnent le nombre d'images par seconde : c'est la mesure
+        // de la fluidité de l'écran (étape 8 du module 3 bis).
+        // "static" : la méthode ne dépend d'aucun objet, on l'appelle par CompanionScreen::AnimationFrames().
+        static uint32_t AnimationFrames();
+
+        // ---- L'écran de visée (Wi-Fi par code QR) ----
+
+        // Affiche l'image de la caméra en plein écran, pour viser un code QR.
+        //   gray : l'image en niveaux de gris (un octet par point), de width x height points.
+        //          Seul le carré central de 320 x 320 est montré. L'image est recopiée :
+        //          le tampon peut être réutilisé aussitôt.
+        //   text : la ligne écrite sous l'image.
+        // Le premier appel fait apparaître l'écran de visée ; les suivants changent l'image.
+        // Deux boutons en bas : « Annuler » appelle handler(cancelIndex), « Oublier »
+        // (oublier le réseau enregistré) appelle handler(forgetIndex). Tâche LVGL.
+        void ShowViewfinder(const uint8_t* gray, int width, int height, const std::string& text,
+                            TileHandler handler, int cancelIndex, int forgetIndex);
+
+        // Change seulement le texte de l'écran de visée (l'image reste figée).
+        void SetViewfinderText(const std::string& text);
+
+        // Referme l'écran de visée : la carte et les tuiles réapparaissent.
+        void HideViewfinder();
+
+        // ---- L'horloge de veille ----
+
+        // Recouvre tout l'écran d'une horloge, la date dessous, et une ligne de détail
+        // (l'ambiance de la pièce). Le premier appel la fait apparaître ; les suivants
+        // changent les textes et remettent les aiguilles à l'heure.
+        //
+        // Deux aspects : NUMÉRIQUE (l'heure en très gros) ou ANALOGIQUE (un cadran, trois
+        // aiguilles dont une trotteuse, que l'écran fait avancer seul chaque seconde).
+        //   - UN appui referme l'horloge et appelle handler(index) (tâche LVGL) ;
+        //   - DEUX appuis rapprochés passent d'un aspect à l'autre, sans la refermer.
+        // Pour distinguer les deux, l'écran attend un tiers de seconde après un appui.
+        //   secondsOfDay : secondes écoulées depuis minuit, heure locale (pour les aiguilles).
+        void ShowIdleClock(const std::string& time, const std::string& date, const std::string& detail,
+                           int secondsOfDay, TileHandler handler, int index);
+
+        // L'aspect de l'horloge : true = analogique. Le double appui le change ; le
+        // programme principal le lit pour s'en souvenir d'un démarrage à l'autre.
+        bool IdleClockAnalog() const { return idleAnalog_; }
+        void SetIdleClockAnalog(bool analog);
+
+        // Referme l'horloge de veille (sans effet si elle n'est pas affichée).
+        void HideIdleClock();
+
+        // ---- Les courbes ----
+
+        // Une courbe : son titre (« Température · 24° (de 21° à 25°) ») et ses valeurs, de la
+        // plus ancienne à la plus récente. kNoValue marque une mesure absente (un trou).
+        struct Curve
+        {
+            std::string caption;
+            std::span<const int32_t> values;
+        };
+        static constexpr int32_t kNoValue = INT32_MAX;
+        static constexpr int kCurves = 3;
+
+        // Recouvre tout l'écran de trois courbes empilées, chacune à son échelle (du plus
+        // petit au plus grand de ses points). Les valeurs sont recopiées. Toucher l'écran
+        // referme le panneau et appelle handler(index) (tâche LVGL).
+        //   title    : le titre du panneau ;
+        //   footnote : la ligne du bas (la durée couverte).
+        void ShowCurves(const std::string& title, std::span<const Curve, kCurves> curves,
+                        const std::string& footnote, TileHandler handler, int index);
+
+        // Referme le panneau des courbes (sans effet s'il n'est pas affiché).
+        void HideCurves();
+
+        // ---- Les prévisions ----
+
+        // Une ligne du tableau des jours : « Demain », « Pluie », « 4° / 11° · 80 % ».
+        struct ForecastRow
+        {
+            std::string day;
+            std::string summary;
+            std::string values;
+        };
+
+        static constexpr int kForecastRows = 3;    // aujourd'hui, demain, après-demain
+        static constexpr int kForecastTicks = 4;   // heures écrites sous les graphiques
+
+        // Recouvre tout l'écran du panneau des prévisions : la température des prochaines
+        // heures (une courbe), la probabilité de pluie (des barres), puis une ligne par jour.
+        // Toucher l'écran le referme et appelle handler(index) (tâche LVGL).
+        //   temperatures : une valeur par heure (l'unité importe peu : l'échelle s'adapte) ;
+        //   rain         : une valeur par heure, de 0 à 100 ;
+        //   hours        : les heures à écrire sous les graphiques, de gauche à droite ;
+        //   footnote     : le texte du bas, sur trois lignes au plus (le commentaire du modèle).
+        void ShowForecast(const std::string& title, const std::string& temperatureCaption,
+                          std::span<const int32_t> temperatures, const std::string& rainCaption,
+                          std::span<const int32_t> rain, std::span<const std::string, kForecastTicks> hours,
+                          std::span<const ForecastRow, kForecastRows> rows, const std::string& footnote,
+                          TileHandler handler, int index);
+
+        // Referme le panneau des prévisions (sans effet s'il n'est pas affiché).
+        void HideForecast();
+
+        // ---- Les réglages ----
+
+        // Ce que l'on peut régler depuis l'écran.
+        struct Settings
+        {
+            int volume = 60;        // le son, de 0 (muet) à 100
+            int brightness = 80;    // la luminosité de l'écran, de 10 à 100
+            int idleSeconds = 60;   // délai avant l'horloge de veille ; 0 = jamais
+        };
+
+        // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
+        using ValueHandler = void (*)(int value);
+
+        // Recouvre tout l'écran du panneau des réglages : deux curseurs (volume, luminosité),
+        // quatre choix pour la veille, et un bouton « Fermer ».
+        //   - la luminosité s'applique à l'écran pendant que le doigt glisse ;
+        //   - onVolume(volume) est appelée quand le doigt lâche le curseur du volume (pour
+        //     faire entendre le nouveau réglage) ;
+        //   - « Fermer » referme le panneau et appelle onClose(index).
+        // Les valeurs choisies se lisent avec CurrentSettings().
+        void ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index);
+
+        // Les réglages tels que l'écran les montre en ce moment.
+        Settings CurrentSettings() const;
+
+        // Referme le panneau des réglages (sans effet s'il n'est pas affiché).
+        void HideSettings();
+
+        // Règle la luminosité de l'écran, de 10 à 100 (au démarrage, avec la valeur gardée).
+        void SetBrightness(int percent);
+
+        // ---- Copie d'écran (outil de mise au point) ----
+        // Photographie ce que l'écran montre et l'écrit dans les logs, pour que le PC en
+        // fasse une image (tools\captures_ecran.py). « name » nomme l'image.
+        // Retour : false si la mémoire a manqué. Lent (plusieurs secondes de port série) :
+        // à n'appeler que depuis un essai, jamais en fonctionnement normal.
+        bool WriteScreenshot(const char* name);
+
+    private:
+        // ---- La barre d'état ----
+        lv_obj_t* clockLabel_ = nullptr;
+        lv_obj_t* wifiButton_ = nullptr;
+        lv_obj_t* wifiIcon_ = nullptr;
+        TileHandler wifiHandler_ = nullptr;
+        int wifiIndex_ = 0;
+        static void OnWifiClicked(lv_event_t* event);
+
+        // ---- La carte ----
+        lv_obj_t* phraseLabel_ = nullptr;
+        lv_obj_t* captionLabel_ = nullptr;
+        std::string caption_;        // la légende demandée par ShowCaption (cachée pendant un calcul)
+
+        // Le visage : deux yeux, et une bouche qui est soit une courbe (arc), soit un trait.
+        lv_obj_t* eyeLeft_ = nullptr;
+        lv_obj_t* eyeRight_ = nullptr;
+        lv_obj_t* mouthArc_ = nullptr;
+        lv_obj_t* mouthLine_ = nullptr;
+        Face face_ = Face::Serene;   // l'expression demandée par SetFace
+        bool busy_ = false;          // true pendant un calcul : le visage montre Thinking
+
+        void CreateStatusBar(lv_obj_t* screen);
+        void CreateCard(lv_obj_t* screen);
+        void CreateFace(lv_obj_t* parent);
+        void ApplyFace(Face face);
+
+        // ---- Les tuiles ----
+        // Une tuile est un bouton qui contient cinq objets ; selon son mode, on en montre
+        // certains et on cache les autres.
+        struct TileSlot
+        {
+            CompanionScreen* screen = nullptr;
+            int index = 0;
+            lv_obj_t* button = nullptr;
+            lv_obj_t* icon = nullptr;       // mode normal : l'icône
+            lv_obj_t* label = nullptr;      // le mot, dans les deux modes
+            lv_obj_t* bigText = nullptr;    // mode « en cours » : le temps restant, en gros
+            lv_obj_t* barBack = nullptr;    // mode « en cours » : le fond de la barre
+            lv_obj_t* barFill = nullptr;    //                     et sa partie remplie
+            bool inProgress = false;
+        };
+        TileSlot tiles_[kMaxTiles];
+        int tileCount_ = 0;
+        int selectedTile_ = -1;      // la tuile active (-1 : aucune)
+        TileHandler tileHandler_ = nullptr;
+
+        // "static" : une fonction de classe sans objet, seule forme que LVGL sait appeler.
+        static void OnTileClicked(lv_event_t* event);
+
+        // Les deux méthodes suivantes supposent le verrou DÉJÀ pris par l'appelant.
+        void ApplyBusy(bool busy);
+        void StyleTile(TileSlot& slot);   // couleurs et objets visibles selon le mode et busy_
+
+        // ---- L'écran de visée ----
+        // Un panneau qui recouvre tout, créé au premier usage puis caché ou montré.
+        lv_obj_t* viewfinder_ = nullptr;        // le panneau
+        lv_obj_t* viewfinderImage_ = nullptr;   // l'image de la caméra
+        lv_obj_t* viewfinderLabel_ = nullptr;   // le texte sous l'image
+        uint16_t* viewfinderPixels_ = nullptr;  // les points affichés (320 x 320, en PSRAM)
+        TileHandler cancelHandler_ = nullptr;
+        int cancelIndex_ = 0;
+        int forgetIndex_ = 0;
+        static void OnCancelClicked(lv_event_t* event);
+        static void OnForgetClicked(lv_event_t* event);
+        void CreateViewfinder();
+
+        // ---- L'horloge de veille ----
+        lv_obj_t* idleClock_ = nullptr;         // le panneau
+        lv_obj_t* idleTime_ = nullptr;
+        lv_obj_t* idleDate_ = nullptr;
+        lv_obj_t* idleDetail_ = nullptr;
+        TileHandler idleHandler_ = nullptr;
+        int idleIndex_ = 0;
+        static void OnIdleClockClicked(lv_event_t* event);
+        void CreateIdleClock();
+
+        // L'horloge analogique.
+        std::atomic<bool> idleAnalog_{false};   // l'aspect choisi (lu aussi par la tâche du LLM)
+        lv_obj_t* idleDial_ = nullptr;          // le cadran : un disque
+        lv_obj_t* idleMarks_[12] = {};          // les douze repères des heures
+        lv_obj_t* idleHands_[3] = {};           // les aiguilles : heures, minutes, secondes
+        lv_obj_t* idleHub_ = nullptr;           // le petit disque au centre
+        int idleBaseSeconds_ = 0;               // l'heure donnée au dernier ShowIdleClock (secondes depuis minuit)
+        uint32_t idleBaseTick_ = 0;             // ... et l'instant où elle a été donnée (horloge de LVGL)
+        int idleShownSecond_ = -1;              // la seconde que montrent les aiguilles
+        lv_timer_t* idleHandsTimer_ = nullptr;  // fait avancer les aiguilles
+        lv_timer_t* idleTapTimer_ = nullptr;    // attend un éventuel second appui
+        static void OnIdleHandsTimer(lv_timer_t* timer);
+        static void OnIdleTapTimeout(lv_timer_t* timer);
+        void ApplyIdleMode();                   // montre le bon aspect
+        void MoveHands();                       // place les trois aiguilles
+
+        // ---- Les courbes ----
+        lv_obj_t* curves_ = nullptr;            // le panneau
+        lv_obj_t* curvesTitle_ = nullptr;
+        lv_obj_t* curvesFootnote_ = nullptr;
+        lv_obj_t* curveCaptions_[kCurves] = {};
+        lv_obj_t* curveCharts_[kCurves] = {};
+        void* curveSeries_[kCurves] = {};       // les séries de LVGL (lv_chart_series_t*), type masqué ici
+        TileHandler curvesHandler_ = nullptr;
+        int curvesIndex_ = 0;
+        static void OnCurvesClicked(lv_event_t* event);
+        void CreateCurves();
+
+        // ---- Les prévisions ----
+        lv_obj_t* forecast_ = nullptr;          // le panneau
+        lv_obj_t* forecastTitle_ = nullptr;
+        lv_obj_t* forecastFootnote_ = nullptr;
+        lv_obj_t* forecastCaptions_[2] = {};    // température, pluie
+        lv_obj_t* forecastCharts_[2] = {};
+        void* forecastSeries_[2] = {};          // lv_chart_series_t*
+        lv_obj_t* forecastHours_[kForecastTicks] = {};
+        lv_obj_t* forecastDays_[kForecastRows] = {};
+        lv_obj_t* forecastSummaries_[kForecastRows] = {};
+        lv_obj_t* forecastValues_[kForecastRows] = {};
+        TileHandler forecastHandler_ = nullptr;
+        int forecastIndex_ = 0;
+        static void OnForecastClicked(lv_event_t* event);
+        void CreateForecast();
+
+        // ---- Les réglages ----
+        static constexpr int kIdleChoices = 4;
+        lv_obj_t* settings_ = nullptr;          // le panneau
+        lv_obj_t* volumeSlider_ = nullptr;
+        lv_obj_t* volumeValue_ = nullptr;
+        lv_obj_t* brightnessSlider_ = nullptr;
+        lv_obj_t* brightnessValue_ = nullptr;
+        lv_obj_t* idleButtons_[kIdleChoices] = {};
+        lv_obj_t* idleLabels_[kIdleChoices] = {};
+        // Les valeurs en cours : écrites par la tâche de LVGL, lues par celle du LLM.
+        std::atomic<int> settingVolume_{60};
+        std::atomic<int> settingBrightness_{80};
+        std::atomic<int> settingIdleSeconds_{60};
+        ValueHandler volumeHandler_ = nullptr;
+        TileHandler settingsHandler_ = nullptr;
+        int settingsIndex_ = 0;
+        static void OnVolumeChanged(lv_event_t* event);
+        static void OnVolumeReleased(lv_event_t* event);
+        static void OnBrightnessChanged(lv_event_t* event);
+        static void OnIdleChoiceClicked(lv_event_t* event);
+        static void OnSettingsCloseClicked(lv_event_t* event);
+        void CreateSettings();
+        void RefreshSettings();                 // remet les libellés et les choix en accord avec les valeurs
+
+        bool started_ = false;
+    };
+
+} // namespace companion::ui

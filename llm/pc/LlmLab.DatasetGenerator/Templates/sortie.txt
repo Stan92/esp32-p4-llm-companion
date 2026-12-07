@@ -1,0 +1,62 @@
+# Intention sortie : un conseil avant de sortir. Le type de temps passe d'abord ;
+# par temps sec (soleil, nuages), c'est la température qui décide.
+# Marqueur : <TEMP_EXT> = température extérieure (ex. « 9 degrés »).
+
+[pluie]
+Il pleut et il fait <TEMP_EXT> : prends {un|ton} parapluie !
+{N'oublie pas|Pense à prendre} ton parapluie, il pleut.
+{Il pleut dehors|La pluie tombe}. {Parapluie obligatoire|Sors couvert} !
+<TEMP_EXT> et de la pluie : {prends de quoi te couvrir|un imperméable ne sera pas de trop}.
+{Ça mouille|Il pleut}, {emporte un parapluie|mets une capuche}.
+Avant de sortir : parapluie{, il pleut|, ça tombe fort|} !
+
+[neige]
+Il neige et il fait <TEMP_EXT> : {couvre-toi bien|sors bien couvert} !
+{De la neige dehors|Il neige}. {Mets de bonnes chaussures|Attention à ne pas glisser}.
+<TEMP_EXT> et de la neige : {bonnet et gants|manteau et écharpe} !
+{Il neige|Ça blanchit}, {sois prudent|fais attention} sur la route.
+{Habille-toi chaudement|Couvre-toi}, il neige.
+Avant de sortir : {gants et bonnet|grosses chaussures}, il neige.
+
+[orage]
+{Il y a de l'orage|L'orage gronde} : {attends un peu|patiente un peu} si tu peux.
+Orage dehors{, <TEMP_EXT>|}. {Mieux vaut attendre|Rien ne presse, attends} qu'il passe.
+{Ça gronde|Ça tonne} dehors : {sors plus tard|reste à l'abri} si possible.
+{Temps orageux|Orage en cours}, {sois prudent|fais attention} si tu sors.
+{Évite de sortir|Ne sors pas} maintenant, il y a de l'orage.
+Avant de sortir : {regarde le ciel|écoute}, l'orage est là.
+
+[brouillard]
+{Il y a du brouillard|Le brouillard est là} : {sois prudent|fais attention} sur la route.
+Brouillard et <TEMP_EXT> : {roule doucement|prends ton temps}.
+{On n'y voit pas grand-chose|C'est bouché} dehors, {prudence|sois prudent}.
+{Temps brumeux|Brouillard épais}, {allume tes feux|sois bien visible} si tu roules.
+{Pars un peu plus tôt|Prévois un peu de marge}, il y a du brouillard.
+Avant de sortir : {prudence|attention}, la visibilité est mauvaise.
+
+# Temps sec et 5 degrés ou moins.
+[froid]
+Il fait <TEMP_EXT> : {couvre-toi bien|sors bien couvert} !
+{Ça pince|Il fait froid} dehors, <TEMP_EXT>. {Prends un manteau|Mets une écharpe}.
+<TEMP_EXT> seulement : {n'oublie pas ton manteau|habille-toi chaudement}.
+{Il fait froid|Brr, il fait froid}, {pense à tes gants|mets un bonnet}.
+{Habille-toi chaudement|Couvre-toi}, il fait <TEMP_EXT>.
+Avant de sortir : {un bon manteau|une écharpe}, il fait froid.
+
+# Temps sec et 28 degrés ou plus.
+[chaud]
+Il fait <TEMP_EXT> : {prends de l'eau|pense à boire} !
+{Il fait chaud|Quelle chaleur} dehors, <TEMP_EXT>. {Reste à l'ombre|Cherche l'ombre}.
+<TEMP_EXT> dehors : {n'oublie pas ta bouteille d'eau|une casquette ne sera pas de trop}.
+{Il fait très chaud|Ça chauffe}, {habille-toi léger|sors léger}.
+{Emporte de l'eau|Prends une bouteille d'eau}, il fait <TEMP_EXT>.
+Avant de sortir : {de l'eau|une casquette}, il fait chaud.
+
+# Temps sec, entre les deux.
+[doux]
+Il fait <TEMP_EXT>, {rien de spécial à prévoir|tu peux sortir tranquille}.
+{Temps agréable|Temps calme} dehors, <TEMP_EXT>. {Bonne sortie|Profites-en} !
+<TEMP_EXT> et pas de pluie : {une petite veste suffit|rien à signaler}.
+{Tout va bien dehors|Rien à signaler}, il fait <TEMP_EXT>.
+{Tu peux y aller|Tu peux sortir}, il fait <TEMP_EXT> et il ne pleut pas.
+Avant de sortir : {rien de particulier|pas d'alerte}, le temps est correct.

@@ -1,0 +1,19 @@
+# =============================================================================
+# partitions.csv — Découpage de la mémoire flash (16 Mo) de la carte
+# =============================================================================
+# La flash est comme un disque : on la découpe en partitions. Chaque ligne donne
+# le nom, le type, le sous-type, l'adresse de début et la taille. Une adresse
+# vide = « juste après la partition précédente ».
+#
+# Les deux dernières partitions sont les nôtres : elles contiennent des fichiers
+# bruts (pas de système de fichiers), écrits tels quels par esptool.
+# Sous-types 0x40 et 0x41 : numéros libres, réservés aux applications.
+#
+# Les adresses réelles sont affichées par : idf.py partition-table
+# =============================================================================
+# Nom,      Type, SousType, Offset,   Taille
+nvs,        data, nvs,      0x9000,   0x6000
+phy_init,   data, phy,      0xf000,   0x1000
+factory,    app,  factory,  0x10000,  4M
+tokenizer,  data, 0x41,     0x410000, 64K
+model,      data, 0x40,     0x420000, 10M

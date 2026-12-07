@@ -1,0 +1,29 @@
+# Intention air_etat : le compagnon DÉCRIT l'air de la pièce, sans conseiller.
+# Marqueurs : <TEMP> = température intérieure (ex. « 22 degrés »), <HUM> = humidité (ex. « 45 % »).
+
+# Peu de composés organiques volatils (cov=bas).
+[bon]
+{L'air est bon|L'air est sain} : <TEMP>, humidité à <HUM>.
+{Tout va bien|Rien à signaler} côté air. <TEMP> et <HUM> d'humidité.
+{Air de bonne qualité|Bonne qualité d'air}, <TEMP>, <HUM> d'humidité.
+Il fait <TEMP>, l'humidité est à <HUM> et l'air est {pur|sain}.
+<TEMP>, <HUM> d'humidité, {air sain|air propre}.
+{On respire bien|L'air est agréable} ici : <TEMP> et <HUM> d'humidité.
+
+# Niveau intermédiaire (cov=moyen).
+[moyen]
+{L'air est correct|L'air est moyen} : <TEMP>, humidité à <HUM>.
+{Qualité d'air moyenne|Air un peu chargé}. <TEMP> et <HUM> d'humidité.
+{Air acceptable|Air passable}, <TEMP>, <HUM> d'humidité.
+Il fait <TEMP>, l'humidité est à <HUM> et l'air est {moyen|un peu chargé}.
+<TEMP>, <HUM> d'humidité, {air moyen|air correct, sans plus}.
+{L'air pourrait être meilleur|Ce n'est pas l'air le plus frais} : <TEMP> et <HUM> d'humidité.
+
+# Beaucoup de composés organiques volatils (cov=haut).
+[mauvais]
+{L'air est chargé|L'air est mauvais} : <TEMP>, humidité à <HUM>.
+{Mauvaise qualité d'air|Air très chargé}. <TEMP> et <HUM> d'humidité.
+{Air vicié|Air pollué}, <TEMP>, <HUM> d'humidité.
+Il fait <TEMP>, l'humidité est à <HUM> et l'air est {chargé|mauvais}.
+<TEMP>, <HUM> d'humidité, {air chargé|air de mauvaise qualité}.
+{On respire mal|L'air est lourd} ici : <TEMP> et <HUM> d'humidité.

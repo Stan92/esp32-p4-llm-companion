@@ -1,0 +1,4 @@
+# Fichiers générés par ESP-IDF
+build/
+managed_components/
+sdkconfig.old

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    L'agent sur PC (module 4) : la boucle « le modèle écrit un appel d'outil, le code l'exécute
+    et lui rend le résultat », et le décodage contraint qui garantit des appels valides.
+    Bibliothèque sans programme : elle est utilisée par les tests et par le banc d'évaluation.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\LlmLab.Inference\LlmLab.Inference.csproj" />
+    <ProjectReference Include="..\LlmLab.Tokenizer\LlmLab.Tokenizer.csproj" />
+    <!-- Le format des échanges (AgentFormat), la liste des outils et MarkerFormatter. -->
+    <ProjectReference Include="..\LlmLab.DatasetGenerator\LlmLab.DatasetGenerator.csproj" />
+  </ItemGroup>
+</Project>

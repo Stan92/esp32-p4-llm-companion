@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".gitignore" />
+    <File Path="Directory.Build.props" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="LlmLab.Inference/LlmLab.Inference.csproj" />
+    <Project Path="LlmLab.Tokenizer/LlmLab.Tokenizer.csproj" />
+    <Project Path="LlmLab.Cli/LlmLab.Cli.csproj" />
+    <Project Path="LlmLab.DatasetGenerator/LlmLab.DatasetGenerator.csproj" />
+    <Project Path="LlmLab.Evaluation/LlmLab.Evaluation.csproj" />
+    <Project Path="LlmLab.Agent/LlmLab.Agent.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="LlmLab.Tests/LlmLab.Tests.csproj" />
+  </Folder>
+</Solution>

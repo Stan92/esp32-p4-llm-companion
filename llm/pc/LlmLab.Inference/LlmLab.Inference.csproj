@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Le moteur d'inférence : configuration, poids, forward pass, échantillonnage -->
+</Project>

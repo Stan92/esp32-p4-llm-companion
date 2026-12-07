@@ -1,0 +1,73 @@
+# =============================================================================
+# sdkconfig.defaults — Valeurs de configuration par défaut du projet
+# =============================================================================
+# Au premier "idf.py build", ESP-IDF génère le fichier "sdkconfig" (la
+# configuration complète, ~2000 options) en partant de ces valeurs.
+# C'est l'équivalent d'un appsettings.json qui ne contient que ce qu'on change.
+#
+# Après avoir modifié ce fichier : supprimer "sdkconfig" puis relancer
+# "idf.py build", sinon l'ancien sdkconfig garde la priorité.
+# =============================================================================
+
+# Puce cible : ESP32-P4 (évite d'avoir à lancer "idf.py set-target esp32p4")
+CONFIG_IDF_TARGET="esp32p4"
+
+# Active la PSRAM (32 Mo) : les tampons de travail du modèle y sont alloués
+CONFIG_SPIRAM=y
+
+# La flash de la carte fait 16 Mo (la valeur par défaut d'ESP-IDF est 2 Mo)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# Table de partitions du projet (module 3) : ajoute "tokenizer" et "model"
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Optimisation du compilateur : -O2 au lieu de -Og (réglage de débogage par défaut).
+# C'est l'équivalent de Release contre Debug en .NET : indispensable pour mesurer
+# des tokens par seconde.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# Horloge de FreeRTOS : 1000 battements par seconde au lieu de 100.
+# vTaskDelay(1) dure alors 1 ms et non 10 ms : la pause faite entre deux tokens
+# (pour laisser respirer le reste du système) ne fausse plus les mesures.
+CONFIG_FREERTOS_HZ=1000
+
+# Cache de niveau 2 du processeur : lignes de 128 octets au lieu de 64.
+# Le calcul parcourt les poids du modèle dans l'ordre, en PSRAM ; avec des lignes plus
+# longues, chaque accès à la PSRAM rapporte deux fois plus d'octets. Mesuré à l'étape 6
+# du module 3 : 382 -> 312 ms par réponse, sans consommer de RAM supplémentaire.
+# (Passer en plus le cache à 256 Ko donne 295 ms, mais coûte 128 Ko de RAM interne : non retenu.)
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+
+# ----- Écran (module 3 bis) --------------------------------------------------
+# FreeType : dessine les caractères à partir d'un fichier de police (.ttf) intégré au
+# firmware. La police par défaut de LVGL n'a pas les lettres accentuées.
+CONFIG_LV_USE_FREETYPE=y
+CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE=y
+# Version allégée de FreeType : seulement les polices TTF/OTF (moins de flash).
+CONFIG_ESP_LVGL_ADAPTER_FREETYPE_MINIMAL_BUILD=y
+# Réserve de rendu de FreeType réduite de 16 à 4 Ko.
+CONFIG_ESP_LVGL_ADAPTER_FREETYPE_SMALL_RENDER_POOL=y
+# Mémoire de LVGL : le tas du système (qui déborde en PSRAM pour les gros blocs)
+# au lieu de sa réserve interne de 64 Ko, trop petite pour FreeType.
+CONFIG_LV_USE_CLIB_MALLOC=y
+# FreeType lit sa police à travers les fichiers de LVGL, et LVGL expose notre police
+# intégrée au firmware comme un fichier d'un disque en mémoire (lettre M = code 77).
+CONFIG_LV_FREETYPE_USE_LVGL_PORT=y
+CONFIG_LV_USE_FS_MEMFS=y
+# Copie d'écran : LVGL sait redessiner l'écran dans un tableau en mémoire
+# (lv_snapshot_take). Sert à l'essai kEssaiCaptures de main.cpp.
+CONFIG_LV_USE_SNAPSHOT=y
+CONFIG_LV_FS_MEMFS_LETTER=77
+
+# --- Caméra (Wi-Fi par code QR) ---
+# Le capteur de la carte : OV5647, relié en MIPI-CSI.
+CONFIG_CAMERA_OV5647=y
+# Mode du capteur : 800 x 800 a 50 images par seconde (le mode par defaut du pilote).
+CONFIG_CAMERA_OV5647_MIPI_DEFAULT_FMT_RAW8_800X800_50FPS=y
+# Réglage automatique de l'exposition et des couleurs par le processeur d'image (ISP).
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+
+# --- HTTPS (position et meteo) ---
+# La memoire de travail du chiffrement va en PSRAM : la RAM interne est comptee.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

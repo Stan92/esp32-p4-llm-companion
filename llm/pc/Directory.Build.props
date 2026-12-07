@@ -1,0 +1,11 @@
+<Project>
+  <!-- Réglages communs à tous les projets de la solution -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- Les poids du modèle se manipulent mieux avec des Span<float> et parfois du code unsafe -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

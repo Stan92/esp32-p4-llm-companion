@@ -1,0 +1,210 @@
+🇫🇷 **Français** · 🇬🇧 [English](README.en.md)
+
+# Compagnon de bureau : un micro-LLM et son agent sur ESP32-P4
+
+Un petit modèle de langage (1,25 million de paramètres), entraîné de zéro, qui tourne **entièrement sur une carte ESP32-P4**, sans cloud. Il répond en français à partir de mesures réelles (capteur d'air, météo, prévisions) et appelle lui-même les outils dont il a besoin.
+
+Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quantification en int8, moteur d'inférence en C++, agent avec appels d'outils, interface tactile.
+
+<p align="center"><img src="images/carte.jpg" width="380" alt="La carte en fonctionnement, avec le capteur BME680"></p>
+
+## En chiffres
+
+| | |
+|---|---|
+| Taille du modèle | 1,25 million de paramètres, 1,4 Mo en int8 |
+| Choix du bon outil | 100 % sur 4 000 demandes absentes du corpus d'entraînement (mêmes intentions, autres valeurs) |
+| Phrases correctes | 100 % sur ces mêmes demandes |
+| Temps de réponse sur la carte | 0,6 à 0,75 s par demande, appel d'outil compris |
+| Démarrage | écran utilisable 3 s après la mise sous tension |
+| Carte et PC | mêmes outils, mêmes arguments et mêmes phrases sur les 27 demandes de contrôle |
+| Tests | 445 tests automatiques côté C# |
+
+Une « phrase correcte » est une phrase que le jeu de données aurait pu produire pour ces valeurs : le banc d'évaluation vérifie chaque réponse, il ne se contente pas de mesurer une ressemblance.
+
+## À quoi sert le modèle
+
+Le modèle est la « voix » du compagnon, et c'est lui qui décide quoi consulter. Pour chaque demande, il fait deux choses :
+
+1. **Choisir l'outil** : à partir d'une intention (`<intent=sortie>`), il écrit lui-même l'appel de l'outil dont il a besoin (`<call>get_weather()`), ou de deux outils à la suite quand il le faut (météo puis capteur, pour savoir s'il faut aérer).
+2. **Rédiger la réponse** : une fois le résultat de l'outil reçu, il écrit une phrase en français adaptée aux valeurs, jamais tout à fait la même d'une fois à l'autre.
+
+Tout le reste est du code ordinaire : lire le capteur, interroger la météo, compter le temps du Pomodoro, dessiner l'écran. Le code encadre aussi le modèle : une grammaire lui interdit d'écrire un appel d'outil mal formé, les nombres sont insérés par le code à la place de marqueurs (`<TEMP>` devient « 22 degrés »), et une phrase douteuse est remplacée par une phrase de secours.
+
+Ce n'est pas un assistant généraliste : il ne connaît que les dix intentions pour lesquelles il a été entraîné, et on ne lui parle pas en texte libre. C'est ce périmètre étroit qui permet à un modèle aussi petit d'être fiable.
+
+## Ce que fait la carte
+
+| Tuile | Ce qui se passe |
+|---|---|
+| Air | Le modèle appelle `read_environment` (capteur BME680) et décrit l'air de la pièce, ou conseille d'aérer |
+| Météo | Le modèle appelle `get_weather` et annonce le temps, ou donne un conseil avant de sortir |
+| Prévisions | Le code dessine 24 heures et 3 jours ; le modèle les commente (`get_forecast`, `get_rain`) |
+| Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
+| Courbes | Température, humidité et gaz des dernières 24 heures |
+| Réglages | Volume, luminosité, délai de l'horloge de veille |
+
+S'y ajoutent une horloge de veille (numérique ou analogique), une alerte spontanée quand l'air se dégrade, de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
+
+Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>get_weather()`, le code exécute l'outil et ajoute `<result>meteo=pluie;temp_ext=9>`, puis le modèle écrit la phrase : « Il pleut et il fait 9 degrés : prends un parapluie ! ». Environ 0,6 seconde sur la carte.
+
+## Les écrans
+
+Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vraies mesures et les phrases du modèle :
+
+<table>
+<tr>
+<td align="center"><img src="images/air.png" width="200" alt="Air : le modèle décrit la pièce"><br>Air : le modèle décrit la pièce</td>
+<td align="center"><img src="images/meteo.png" width="200" alt="Météo"><br>Météo</td>
+<td align="center"><img src="images/pomodoro.png" width="200" alt="Pomodoro en cours"><br>Pomodoro en cours</td>
+<td align="center"><img src="images/previsions.png" width="200" alt="Prévisions, commentées par le modèle"><br>Prévisions, commentées par le modèle</td>
+</tr>
+<tr>
+<td align="center"><img src="images/courbes.png" width="200" alt="Courbes du capteur"><br>Courbes du capteur</td>
+<td align="center"><img src="images/reglages.png" width="200" alt="Réglages"><br>Réglages</td>
+<td align="center"><img src="images/horloge.png" width="200" alt="Horloge de veille"><br>Horloge de veille</td>
+<td align="center"><img src="images/horloge-analogique.png" width="200" alt="Horloge analogique"><br>Horloge analogique</td>
+</tr>
+</table>
+
+Ces images sont produites par le firmware : avec `kEssaiCaptures = true` dans `main.cpp`, la carte fait défiler ses écrans et les envoie par le port série, et `tools/captures_ecran.py` en fait des fichiers PNG.
+
+## Matériel
+
+- Carte **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** ([Amazon](https://www.amazon.fr/dp/B0HQ48VD8B)) : ESP32-P4 double cœur, 32 Mo de PSRAM, 16 Mo de flash, écran tactile 320 × 480, caméra, haut-parleur, Wi-Fi par un ESP32-C6.
+- Capteur **BME680** en I2C, adresse 0x76 ([Amazon](https://www.amazon.fr/dp/B0DPQDJVF1)).
+
+Le capteur se branche sur le bus I2C de la carte (celui du tactile, GPIO 7 et 8), avec quatre fils :
+
+| Broche du capteur | Broche de la carte |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SCL | SCL |
+| SDA | SDA |
+
+Les autres broches du module restent libres. Sans capteur, la carte fonctionne quand même : la tuile Air le signale.
+
+Le modèle ne sort jamais de la carte. Seule la météo passe par Internet : la carte demande sa position approximative à un service de localisation par adresse IP (ipwho.is, à défaut geojs.io), puis les prévisions à Open-Meteo.
+
+## Organisation du dépôt
+
+| Dossier | Contenu |
+|---|---|
+| `llm/pc` | Solution .NET 10 `LlmLab.slnx` : le transformer et le tokenizer écrits en C# (référence), le générateur de jeu de données, l'agent, le banc d'évaluation, les tests. Scripts d'entraînement dans `training/`. Voir `llm/pc/README.md`. |
+| `llm/firmware/companion` | Le firmware ESP-IDF en C++ : moteur d'inférence (`components/llm`), agent (`components/agents`), outils, capteurs, Wi-Fi, caméra, son, interface (`components/ui`). |
+
+Le C# sert de référence : chaque brique du moteur y est écrite et testée d'abord, puis traduite en C++. Un contrôle compare ensuite la carte au PC, réponse par réponse.
+
+## Le modèle
+
+Les fichiers du modèle et les jeux de données ne sont pas dans le dépôt. Pour les refaire, depuis `llm/pc` :
+
+```
+dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v2-agent
+```
+
+puis, sur une machine avec PyTorch et [llama2.c](https://github.com/karpathy/llama2.c) (les scripts de `training/` décrivent leur usage en tête de fichier) :
+
+```
+COMPANION_NAME=companion-v2-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v2-agent FOREGROUND=1 bash train_companion.sh companion-v2-agent-mask 512 128 6 8 8 6000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v2-agent-mask
+```
+
+L'architecture est celle de llama2.c (dimension 128, 6 couches, 8 têtes, vocabulaire de 512 tokens), quantifiée en int8 : 1,4 Mo.
+
+Le modèle a été entraîné sur un **MacBook Pro M4 Max**, avec le GPU de la puce Apple (PyTorch, périphérique `mps`). Les scripts fonctionnent aussi avec une carte NVIDIA.
+
+## Comment il tient sur un microcontrôleur
+
+Une demande complète coûte une cinquantaine de passages dans le modèle (lecture de la demande, écriture de l'appel d'outil, lecture du résultat, écriture de la phrase). Le moteur en fait environ 70 par seconde. Pendant sa mise au point, le temps d'une réponse simple est passé de 1 690 ms à 310 ms, à réponses strictement identiques à chaque étape :
+
+- **Poids en PSRAM** plutôt que lus dans la flash : cinq fois plus rapide.
+- **Quantification en int8** : le modèle passe de 5 Mo à 1,4 Mo et les calculs se font sur des entiers.
+- **Instructions vectorielles de l'ESP32-P4** (PIE) pour le produit matrice-vecteur, écrit en assembleur et vérifié au bit près contre la version de référence.
+- **Second cœur** : une tâche ouvrière partage chaque produit matriciel.
+- **Ne calculer que l'utile** : pas de probabilités de sortie tant que le modèle lit son entrée, angles de position calculés une seule fois, début de l'entrée repris du cache quand il n'a pas changé.
+
+Le frein qui reste est le débit de la PSRAM.
+
+## Démarrer
+
+1. Brancher le capteur (voir « Matériel »).
+2. Installer ESP-IDF 6.1. Les composants externes (pilote de la carte, LVGL, caméra, Wi-Fi) sont téléchargés automatiquement à la première compilation.
+3. Fabriquer le modèle (section « Le modèle ») : on obtient `tok512.bin` et le modèle en int8.
+4. Compiler et flasher (section suivante).
+5. Au premier démarrage, toucher « Wi-Fi » en haut de l'écran et montrer à la caméra le code QR de partage Wi-Fi d'un téléphone. Le réseau est retenu ; l'heure et la météo arrivent ensuite toutes seules.
+
+### Afficher le code QR du Wi-Fi sur un téléphone
+
+Le téléphone doit être connecté au réseau à partager (en 2,4 GHz).
+
+- **iPhone** (iOS 18 ou plus récent) : app **Mots de passe** → **Wi-Fi** → choisir le réseau → **Afficher le code QR du réseau**.
+- **Android** (10 ou plus récent) : **Paramètres** → **Réseau et Internet** → **Wi-Fi** → toucher le réseau connecté → **Partager**. Sur un Samsung : **Paramètres** → **Connexions** → **Wi-Fi** → roue dentée du réseau → **Code QR**.
+
+Le nom exact des menus varie un peu selon la marque et la version. Présenter le code bien en face de la caméra.
+
+## Compiler et flasher le firmware
+
+Avec ESP-IDF 6.1, depuis `llm/firmware/companion` :
+
+```
+idf.py build
+python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <modele-q8.bin>
+```
+
+Le tokenizer et le modèle ont chacun leur partition (`partitions.csv`) : ils ne se reflashent que s'ils changent.
+
+## Défaut connu de l'ESP32-P4 et contournement
+
+Avec ESP-IDF 6.1, l'ESP32-P4 peut planter de façon intermittente avec un message « Load access fault » ou « Store access fault », à une adresse mémoire pourtant valide. Le défaut est décrit dans le ticket [esp-idf#19369](https://github.com/espressif/esp-idf/issues/19369) : le réglage de préchargement que le système applique au cache de données de niveau 1 peut bloquer ce cache. La fréquence des plantages dépend de la disposition du code en mémoire, ce qui les rend trompeurs : un changement sans rapport peut les faire apparaître ou disparaître.
+
+Le firmware contient un contournement, `main/cache_workaround.c` : une fonction exécutée avant `app_main` remet ce cache sur un réglage sûr. Mesuré sur cette carte : aucun plantage sur 72 démarrages avec le contournement, contre 2 sur 8 pour le même firmware sans lui. Le prix est d'environ 11 % de vitesse d'inférence.
+
+Le fichier est à supprimer quand ESP-IDF sera corrigé : vérifier le ticket à chaque montée de version.
+
+## Tests
+
+```
+cd llm/pc
+dotnet test LlmLab.slnx
+```
+
+Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llama2.c) ; ils demandent `stories260K.bin` et `tok512.bin` dans `llm/pc/models` (voir `llm/pc/README.md`).
+
+## Limites
+
+- Le modèle ne parle que français, et seulement des dix sujets pour lesquels il a été entraîné.
+- Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.
+- Les seuils de qualité de l'air sont des réglages de départ, pas encore validés sur la durée ; un BME680 neuf demande plusieurs jours de rodage.
+- L'historique des courbes est en mémoire vive : il repart de zéro à chaque redémarrage.
+- Le Wi-Fi fonctionne en 2,4 GHz seulement, et sans Wi-Fi la carte n'a ni heure ni météo.
+- Le contournement du défaut de l'ESP32-P4 (voir plus haut) coûte environ 11 % de vitesse.
+
+## Suite prévue
+
+- Régler les seuils de qualité de l'air sur plusieurs jours de mesures.
+- Détecter la présence avec la caméra, pour proposer une pause après un long moment devant l'écran.
+- Explorer le Bluetooth de l'ESP32-C6.
+- Plus tard, la voix.
+
+## Licence
+
+Le code de ce dépôt est sous licence MIT (fichier `LICENSE`). Les polices Inter intégrées au firmware gardent leur propre licence, la SIL Open Font License 1.1.
+
+## Remerciements
+
+- [llama2.c](https://github.com/karpathy/llama2.c) d'Andrej Karpathy : l'architecture, le format des fichiers et le code de référence.
+- Police [Inter](https://rsms.me/inter/) de Rasmus Andersson (SIL Open Font License 1.1).
+- Données météo : [Open-Meteo](https://open-meteo.com/).
+
+## 🍹 Offrez-moi une Caipi
+
+Ce projet est libre et gratuit, mais les Caipirinhas ne le sont pas !
+
+Si vous appréciez mon travail ou si ce projet vous est utile, n'hésitez pas à m'offrir une Caipi pour soutenir son développement.
+
+[![Offrez-moi une Caipi](https://img.shields.io/badge/🍹_Offrez--moi_une_Caipi-A3E635?style=for-the-badge)](https://ko-fi.com/stan92200)
+
+Merci pour votre soutien et à votre santé ! 💚

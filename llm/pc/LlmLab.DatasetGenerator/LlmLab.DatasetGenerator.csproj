@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Générateur du jeu de données français du compagnon (module 2, étape 3).
+    Produit des lignes « <intent=...;champ=valeur> Phrase en français avec <MARQUEURS> ».
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Les gabarits (phrases) sont des fichiers texte copiés à côté du programme :
+         on peut les corriger sans toucher au code C#. -->
+    <None Update="Templates\*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

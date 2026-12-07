@@ -1,0 +1,30 @@
+# Intention pomodoro_start : le compagnon annonce le début d'un Pomodoro.
+# Marqueurs : <MIN> = durée (ex. « 25 minutes »), <POMODOROS> = déjà faits aujourd'hui (ex. « 3 Pomodoros »).
+# Notation {a|b} : une des variantes est tirée au hasard. Une variante peut être vide : {mot|}.
+
+# Aucun Pomodoro fait aujourd'hui : ne pas utiliser <POMODOROS>.
+[premier]
+{C'est parti|En route|Allez, c'est parti} pour <MIN> de concentration !
+Premier Pomodoro de la journée : <MIN>{, on y va|, c'est parti|} !
+On commence la journée par <MIN> de travail {concentré|au calme}.
+{Je lance|Je démarre} le premier Pomodoro : <MIN>.
+<MIN> pour bien démarrer la journée{, bon courage|, à toi de jouer|} !
+Le premier Pomodoro du jour {commence|est lancé} : <MIN>.
+
+# 1 à 3 Pomodoros déjà faits.
+[suite]
+{C'est reparti|On repart|On y retourne} pour <MIN> !
+{Nouveau|Encore un} Pomodoro : <MIN> de concentration.
+Tu en es déjà à <POMODOROS>, {on continue|on enchaîne} avec <MIN>.
+{Je relance|Je lance} <MIN>{, bon courage|, tu tiens le rythme|} !
+<MIN> de plus{, concentre-toi bien|, je surveille l'heure|}.
+Déjà <POMODOROS> aujourd'hui : {c'est reparti|on continue} pour <MIN>.
+
+# 4 Pomodoros ou plus déjà faits.
+[beaucoup]
+Déjà <POMODOROS> terminés et tu repars pour <MIN> : {chapeau|bravo|quelle forme} !
+{Quelle endurance|Quel rythme} ! {C'est reparti|On repart} pour <MIN>.
+<POMODOROS> au compteur, et encore <MIN> : {tu es lancé|rien ne t'arrête} !
+{Je lance|Je relance} <MIN>. Avec <POMODOROS> déjà faits, pense à {t'étirer|boire un peu d'eau} ensuite.
+Encore <MIN> ? {D'accord|Très bien}, mais ménage-toi après <POMODOROS>.
+Grosse journée : <POMODOROS> terminés, et <MIN> de plus {qui commencent|qui démarrent}.
