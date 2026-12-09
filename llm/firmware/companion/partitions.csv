@@ -5,9 +5,12 @@
 # le nom, le type, le sous-type, l'adresse de début et la taille. Une adresse
 # vide = « juste après la partition précédente ».
 #
-# Les deux dernières partitions sont les nôtres : elles contiennent des fichiers
-# bruts (pas de système de fichiers), écrits tels quels par esptool.
-# Sous-types 0x40 et 0x41 : numéros libres, réservés aux applications.
+# Les trois dernières partitions sont les nôtres, sans système de fichiers.
+# "tokenizer" et "model" contiennent des fichiers bruts, écrits tels quels par
+# esptool. "history" est écrite par la carte elle-même : c'est le journal des
+# mesures du capteur (256 Ko = 64 secteurs de 340 mesures, soit environ 75 jours
+# à une mesure toutes les 5 minutes).
+# Sous-types 0x40 à 0x42 : numéros libres, réservés aux applications.
 #
 # Les adresses réelles sont affichées par : idf.py partition-table
 # =============================================================================
@@ -17,3 +20,4 @@ phy_init,   data, phy,      0xf000,   0x1000
 factory,    app,  factory,  0x10000,  4M
 tokenizer,  data, 0x41,     0x410000, 64K
 model,      data, 0x40,     0x420000, 10M
+history,    data, 0x42,     0xE20000, 256K

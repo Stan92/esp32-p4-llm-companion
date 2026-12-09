@@ -180,7 +180,7 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 - The model only speaks French, and only about the ten topics it was trained on.
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
 - The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.
-- The chart history lives in RAM: it starts from zero at each reboot.
+- Sensor readings are kept in flash (one every 5 minutes, about 75 days): the charts survive a reboot, and `tools/historique.py` exports everything as CSV. Without Wi-Fi, readings carry no date.
 - Wi-Fi is 2.4 GHz only, and without Wi-Fi the board has neither time nor weather.
 - The workaround for the ESP32-P4 issue (see above) costs about 11% of speed.
 
