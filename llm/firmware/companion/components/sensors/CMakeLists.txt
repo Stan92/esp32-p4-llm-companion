@@ -8,12 +8,18 @@
 #   AirQualityEstimator: transforme la mesure brute de gaz en « bas / moyen / haut »
 #   EnvironmentService : mesure régulièrement et garde la dernière valeur
 #   EnvironmentHistory : les mesures des dernières 24 heures (pour les courbes)
+#   HistoryStore       : le journal des mesures gardé en flash (survit au redémarrage)
+#   PartitionStorage   : la partition de la flash où ce journal est écrit
 #   AirAlertPolicy     : décide quand la carte prévient d'elle-même (alerte d'aération)
+#
+# Le dossier host_test contient un programme d'essai du journal qui se compile et
+# se lance sur PC ; il ne fait pas partie du firmware.
 #
 # REQUIRES :
 #   esp_driver_i2c : le bus I2C (i2c_master_transmit…)
 #   esp_timer      : esp_timer_get_time(), l'horloge en microsecondes
 #   nvs_flash      : la mémoire permanente (référence « air propre »)
+#   esp_partition  : lire, écrire et effacer une partition de la flash
 # =============================================================================
 
 idf_component_register(
@@ -22,7 +28,9 @@ idf_component_register(
          "AirQualityEstimator.cpp"
          "EnvironmentService.cpp"
          "EnvironmentHistory.cpp"
+         "HistoryStore.cpp"
+         "PartitionStorage.cpp"
          "AirAlertPolicy.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES esp_driver_i2c esp_timer nvs_flash
+    REQUIRES esp_driver_i2c esp_timer nvs_flash esp_partition
 )

@@ -7,9 +7,10 @@
 // déplacer. Comparaison C# : une Queue<T> bornée, dont on retirerait le plus
 // ancien élément avant chaque ajout une fois pleine.
 //
-// Une mesure toutes les 5 minutes pendant 24 heures : 288 mesures de 6 octets,
-// soit moins de 2 Ko. L'historique vit en mémoire vive : il est PERDU à chaque
-// redémarrage de la carte.
+// Une mesure toutes les 5 minutes pendant 24 heures : 288 mesures de 12 octets,
+// soit moins de 4 Ko. Cet historique vit en mémoire vive : il sert à dessiner les
+// courbes. Il est vide au démarrage ; c'est HistoryStore, le journal gardé en
+// mémoire flash, qui permet de le remplir à nouveau avec les mesures d'avant.
 //
 // Classe sans matériel.
 // ============================================================================
@@ -23,6 +24,10 @@ namespace companion::sensors {
     // Une mesure gardée dans l'historique, en entiers pour prendre peu de place.
     struct HistorySample
     {
+        // La date de la mesure : secondes écoulées depuis le 1er janvier 1970, heure
+        // universelle (≈ DateTimeOffset.ToUnixTimeSeconds()). 0 = heure inconnue : la
+        // carte n'a pas de pile, elle n'a l'heure qu'une fois connectée au Wi-Fi.
+        uint32_t epochSeconds = 0;
         int16_t temperatureTenths = 0;   // dixièmes de degré : 235 = 23,5 degrés
         int16_t humidity = 0;            // pour cent
         int16_t gasHundredOhms = 0;      // centaines d'ohms : 230 = 23 kilo-ohms ; 0 = mesure absente

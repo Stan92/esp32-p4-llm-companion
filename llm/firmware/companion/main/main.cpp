@@ -24,6 +24,7 @@
 #include <algorithm> // std::min, std::max, std::clamp
 #include <cmath>    // std::lround : arrondir au plus proche
 #include <cstring>  // strlcpy
+#include <ctime>    // time() : la date en secondes depuis 1970
 #include <string>
 #include <string_view>
 
@@ -52,6 +53,8 @@
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
+#include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
+#include "PartitionStorage.h"   // Composant "sensors" : la partition où ce journal est écrit
 #include "RealTools.h"         // Composant "tools" : les outils du Pomodoro
 #include "Profiler.h"
 #include "Camera.h"            // Composant "vision" : la caméra, en images grises
@@ -277,9 +280,19 @@ static companion::sensors::EnvironmentService ambiance;
 static companion::tools::EnvironmentTool vraiAir(ambiance);
 
 // L'historique des mesures, pour les courbes : une mesure toutes les 5 minutes (toutes les
-// 10 secondes pendant l'essai du capteur ou des copies d'écran). Perdu à chaque redémarrage.
+// 10 secondes pendant l'essai du capteur ou des copies d'écran). Il vit en mémoire vive.
 static companion::sensors::EnvironmentHistory historique;
 static constexpr int kHistoriquePeriodeSecondes = (kEssaiCapteur || kEssaiCaptures) ? 10 : 5 * 60;
+
+// Le journal des mesures : chaque mesure de l'historique est aussi écrite dans la partition
+// "history" de la flash. Au démarrage, la carte y relit les dernières pour retrouver ses
+// courbes ; le PC peut y lire plusieurs semaines de mesures (tools\historique.py).
+// Pendant les essais à une mesure toutes les 10 secondes, le journal reste fermé : ces
+// mesures rapprochées fausseraient la lecture des vraies.
+static constexpr bool kHistoriqueEnFlash = !(kEssaiCapteur || kEssaiCaptures);
+static companion::sensors::PartitionStorage partitionHistorique("history");
+static companion::sensors::HistoryStore journalMesures(partitionHistorique);
+static bool journalOuvert = false;
 
 // Le tableau donné à l'orchestrateur des tuiles : plus aucun faux outil. L'orchestrateur ne
 // voit aucune différence entre un vrai outil et un faux : les deux sont des ITool. C'est tout
@@ -961,6 +974,36 @@ static void AfficherProgression(int tuile, int reste, int total)
 static companion::sensors::Environment derniereMesure;   // la dernière mesure prise
 static bool nouvelleMesure = false;                       // true : elle n'a pas encore été examinée
 
+// ---------------------------------------------------------------------------
+// Au démarrage : ouvre le journal des mesures et recopie les plus récentes dans
+// l'historique, pour que les courbes reprennent là où elles en étaient. À appeler avant
+// la première mesure.
+// ---------------------------------------------------------------------------
+static void ChargerHistorique()
+{
+    if (!kHistoriqueEnFlash)
+    {
+        return;
+    }
+
+    journalOuvert = journalMesures.Open();
+    if (!journalOuvert)
+    {
+        // La carte continue sans journal : les courbes repartiront de zéro, comme avant.
+        printf("HISTORIQUE|journal indisponible\n");
+        return;
+    }
+
+    // "static" : le tableau (3,5 Ko) vit hors de la pile de la tâche.
+    static companion::sensors::HistorySample relues[companion::sensors::EnvironmentHistory::kCapacity];
+    const int nombre = journalMesures.ReadLast(relues);
+    for (int i = 0; i < nombre; i++)
+    {
+        historique.Add(relues[i]);
+    }
+    printf("HISTORIQUE|%d mesure(s) relue(s)\n", nombre);
+}
+
 static void SuivreCapteur()
 {
     if (!ambiance.Tick())
@@ -979,10 +1022,14 @@ static void SuivreCapteur()
     nouvelleMesure = true;
 
     // L'historique des courbes : une mesure toutes les 5 minutes (toutes les 10 secondes
-    // pendant l'essai, pour voir une courbe sans attendre). La première part tout de suite.
+    // pendant l'essai, pour voir une courbe sans attendre). La première attend une minute
+    // après le démarrage : avant, le capteur de gaz n'est pas encore chaud et la carte n'a
+    // pas encore reçu l'heure par le Wi-Fi, la mesure serait donc incomplète.
+    // (dernierReleve part de 0, l'instant du démarrage : la même comparaison sert aux deux cas.)
     static int64_t dernierReleve = 0;
     const int64_t maintenant = esp_timer_get_time();
-    if (dernierReleve == 0 || (maintenant - dernierReleve) / 1000000 >= kHistoriquePeriodeSecondes)
+    const int attente = dernierReleve == 0 ? std::min(60, kHistoriquePeriodeSecondes) : kHistoriquePeriodeSecondes;
+    if ((maintenant - dernierReleve) / 1000000 >= attente)
     {
         dernierReleve = maintenant;
         companion::sensors::HistorySample releve;
@@ -990,7 +1037,22 @@ static void SuivreCapteur()
         releve.humidity = static_cast<int16_t>(mesure.humidity);
         // En centaines d'ohms, bornées à ce que tient un entier de 16 bits (3,2 mégohms).
         releve.gasHundredOhms = static_cast<int16_t>(std::min(mesure.gasOhms / 100.0f, 32767.0f));
+        // Pendant les premières minutes après la mise sous tension, le capteur de gaz se
+        // stabilise et rend des valeurs trop basses : on note « mesure absente » (un trou
+        // dans la courbe) plutôt qu'un faux creux à chaque redémarrage.
+        if (ambiance.IsWarmingUp())
+        {
+            releve.gasHundredOhms = 0;
+        }
+        // La date, si la carte la connaît (elle ne l'a qu'une fois connectée au Wi-Fi).
+        releve.epochSeconds = horloge.IsSet() ? static_cast<uint32_t>(time(nullptr)) : 0;
         historique.Add(releve);
+
+        // La même mesure dans le journal en flash, pour la retrouver après un redémarrage.
+        if (journalOuvert && !journalMesures.Append(releve))
+        {
+            ESP_LOGW(TAG, "Mesure non ecrite dans le journal");
+        }
     }
 
     // Les logs : une ligne par minute en temps normal, toutes pendant l'essai.
@@ -1364,14 +1426,35 @@ static void AfficherCourbes()
     static int32_t humidites[EnvironmentHistory::kCapacity];
     static int32_t gaz[EnvironmentHistory::kCapacity];
 
-    const int nombre = historique.Count();
-    for (int i = 0; i < nombre; i++)
+    // L'historique peut contenir des mesures relues dans le journal après un redémarrage,
+    // donc plus vieilles que 24 heures si la carte est restée éteinte longtemps : on les
+    // laisse de côté. Cela demande de connaître l'heure ; une mesure sans date (prise sans
+    // Wi-Fi) est gardée, faute de pouvoir dire son âge.
+    const uint32_t maintenant = horloge.IsSet() ? static_cast<uint32_t>(time(nullptr)) : 0;
+    const uint32_t limite = maintenant > 24 * 3600 ? maintenant - 24 * 3600 : 0;
+
+    int nombre = 0;
+    uint32_t premiereDate = 0;   // la date de la plus ancienne mesure dessinée (0 = inconnue)
+    uint32_t derniereDate = 0;   // celle de la plus récente
+    for (int i = 0; i < historique.Count(); i++)
     {
         const companion::sensors::HistorySample& releve = historique.At(i);
-        temperatures[i] = releve.temperatureTenths;
-        humidites[i] = releve.humidity;
+        if (releve.epochSeconds != 0 && releve.epochSeconds < limite)
+        {
+            continue;   // trop vieille
+        }
+
+        if (nombre == 0)
+        {
+            premiereDate = releve.epochSeconds;
+        }
+        derniereDate = releve.epochSeconds;
+
+        temperatures[nombre] = releve.temperatureTenths;
+        humidites[nombre] = releve.humidity;
         // 0 = pas de mesure de gaz à ce moment-là : un trou dans la courbe.
-        gaz[i] = releve.gasHundredOhms > 0 ? releve.gasHundredOhms : CompanionScreen::kNoValue;
+        gaz[nombre] = releve.gasHundredOhms > 0 ? releve.gasHundredOhms : CompanionScreen::kNoValue;
+        nombre++;
     }
 
     // Le plus petit et le plus grand d'un tableau, en ignorant les trous.
@@ -1416,8 +1499,14 @@ static void AfficherCourbes()
                  static_cast<int>(mini / 10), static_cast<int>(maxi / 10));
     }
 
-    // La durée couverte par l'historique.
-    const int minutes = nombre > 1 ? (nombre - 1) * kHistoriquePeriodeSecondes / 60 : 0;
+    // La durée couverte par les courbes. Si la première et la dernière mesure ont une
+    // date, c'est leur écart : il compte aussi le temps où la carte était éteinte. Sinon,
+    // on compte une période par mesure.
+    int minutes = nombre > 1 ? (nombre - 1) * kHistoriquePeriodeSecondes / 60 : 0;
+    if (nombre > 1 && premiereDate != 0 && derniereDate > premiereDate)
+    {
+        minutes = static_cast<int>((derniereDate - premiereDate) / 60);
+    }
     char pied[80];
     if (nombre < 2)
     {
@@ -1439,8 +1528,8 @@ static void AfficherCourbes()
         {titre[1], std::span<const int32_t>(humidites, n)},
         {titre[2], std::span<const int32_t>(gaz, n)},
     };
-    // Le titre annonce la durée réellement couverte : l'historique repart de zéro à chaque
-    // démarrage, et « 24 heures » serait faux tant qu'il n'est pas plein.
+    // Le titre annonce la durée réellement couverte : « 24 heures » serait faux tant que
+    // la carte n'a pas mesuré pendant une journée entière.
     char titrePanneau[40];
     const int heures = minutes / 60;
     if (nombre < 2)
@@ -2107,6 +2196,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
     {
         EssayerCamera();
     }
+
+    // Les mesures d'avant le redémarrage, relues dans la flash : les courbes reprennent.
+    ChargerHistorique();
 
     // Le capteur d'ambiance, sur le bus I2C de la carte (celui du tactile). S'il est absent,
     // la carte continue : la tuile Air le dira.
