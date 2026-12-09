@@ -982,6 +982,38 @@ namespace companion::ui {
         constexpr int kHandWidth[3] = {7, 5, 2};
         constexpr uint32_t kHandColor[3] = {kColorText, kColorText, kColorSelected};   // trotteuse ambre
 
+        // Les couleurs de l'horloge. Elle en a deux jeux :
+        //   - le jeu NORMAL, celui du reste de l'interface ;
+        //   - le jeu VIF, pour l'écran atténué : à 4 % de luminosité les gris se noient
+        //     dans le noir, alors que des couleurs saturées (« fluo ») sur fond noir
+        //     restent lisibles.
+        struct IdlePalette
+        {
+            uint32_t background;   // le fond du panneau
+            uint32_t time;         // l'heure en chiffres
+            uint32_t dial;         // le disque du cadran
+            uint32_t markMajor;    // les repères de 12, 3, 6 et 9 heures
+            uint32_t markMinor;    // les huit autres
+            uint32_t hands[3];     // les aiguilles : heures, minutes, secondes
+            uint32_t hub;          // le moyeu
+            uint32_t date;         // la date
+            uint32_t detail;       // la ligne d'ambiance
+        };
+
+        constexpr IdlePalette kIdleNormal = {
+            kColorBackground, kColorText, kColorCard, kColorMuted, kColorDisabled,
+            {kHandColor[0], kHandColor[1], kHandColor[2]}, kColorSelected, kColorMuted, kColorDisabled,
+        };
+
+        constexpr uint32_t kNeonGreen = 0x39FF14;
+        constexpr uint32_t kNeonCyan = 0x00E5FF;
+        constexpr uint32_t kNeonPink = 0xFF2D95;
+        constexpr uint32_t kNeonYellow = 0xFFE600;
+        constexpr IdlePalette kIdleVivid = {
+            0x000000, kNeonGreen, 0x000000, kNeonCyan, kNeonCyan,
+            {kNeonGreen, kNeonGreen, kNeonPink}, kNeonPink, kNeonCyan, kNeonYellow,
+        };
+
         // Délai accordé au second appui. Plus court, le double appui devient difficile ;
         // plus long, l'horloge tarde à se refermer après un appui simple.
         constexpr uint32_t kDoubleTapMs = 350;
@@ -1072,6 +1104,36 @@ namespace companion::ui {
         // de LVGL, donc sans souci de verrou). Elle est créée à l'arrêt.
         idleHandsTimer_ = lv_timer_create(OnIdleHandsTimer, kHandsPeriodMs, this);
         lv_timer_pause(idleHandsTimer_);
+
+        // L'horloge peut naître alors que l'écran est déjà atténué (l'heure arrive tard).
+        ApplyIdlePalette(standby_);
+    }
+
+    void CompanionScreen::ApplyIdlePalette(bool vivid)
+    {
+        if (idleClock_ == nullptr)
+        {
+            return;   // l'horloge n'existe pas encore : elle prendra ses couleurs à sa création
+        }
+
+        const IdlePalette& palette = vivid ? kIdleVivid : kIdleNormal;
+        lv_obj_set_style_bg_color(idleClock_, lv_color_hex(palette.background), 0);
+        lv_obj_set_style_text_color(idleTime_, lv_color_hex(palette.time), 0);
+        lv_obj_set_style_bg_color(idleDial_, lv_color_hex(palette.dial), 0);
+        for (int hour = 0; hour < 12; hour++)
+        {
+            const uint32_t color = hour % 3 == 0 ? palette.markMajor : palette.markMinor;
+            lv_obj_set_style_line_color(idleMarks_[hour], lv_color_hex(color), 0);
+        }
+
+        for (int hand = 0; hand < 3; hand++)
+        {
+            lv_obj_set_style_line_color(idleHands_[hand], lv_color_hex(palette.hands[hand]), 0);
+        }
+
+        lv_obj_set_style_bg_color(idleHub_, lv_color_hex(palette.hub), 0);
+        lv_obj_set_style_text_color(idleDate_, lv_color_hex(palette.date), 0);
+        lv_obj_set_style_text_color(idleDetail_, lv_color_hex(palette.detail), 0);
     }
 
     void CompanionScreen::ApplyIdleMode()
@@ -1219,6 +1281,12 @@ namespace companion::ui {
         // L'horloge passe devant les courbes si elles étaient ouvertes.
         lv_obj_move_foreground(idleClock_);
         lv_obj_set_hidden(idleClock_, false);
+
+        // Écran atténué : le voile qui capte le doigt doit rester devant l'horloge.
+        if (standby_ && standbyCover_ != nullptr)
+        {
+            lv_obj_move_foreground(standbyCover_);
+        }
     }
 
     void CompanionScreen::SetIdleClockAnalog(bool analog)
@@ -1594,9 +1662,19 @@ namespace companion::ui {
 
         constexpr int kMinBrightness = 10;   // en dessous, l'écran deviendrait illisible
 
-        constexpr int kSettingsVolumeY = 64;        // le mot « Volume » ; son curseur est 34 points plus bas
-        constexpr int kSettingsBrightnessY = 156;
-        constexpr int kSettingsIdleY = 248;
+        // Les quatre délais proposés pour l'extinction de l'écran, en secondes (0 = jamais).
+        constexpr int kOffSeconds[4] = {5 * 60, 15 * 60, 60 * 60, 0};
+        const char* const kOffTexts[4] = {"5 min", "15 min", "1 h", "Jamais"};
+
+        // La position verticale de chaque réglage (le mot ; sa commande est juste dessous).
+        constexpr int kSettingsVolumeY = 52;
+        constexpr int kSettingsBrightnessY = 118;
+        constexpr int kSettingsIdleY = 184;
+        constexpr int kSettingsStandbyY = 272;      // l'interrupteur « Veille automatique »
+        constexpr int kSettingsOffY = 314;
+        constexpr int kSettingsSliderGap = 36;      // du mot à son curseur
+        constexpr int kSettingsChoiceGap = 32;      // du mot à ses quatre cases
+        constexpr int kSettingsChoiceHeight = 40;
 
         // Crée un curseur (≈ un TrackBar / Slider) à notre goût : une piste sombre, la
         // partie remplie en bleu, un bouton rond clair.
@@ -1642,7 +1720,7 @@ namespace companion::ui {
         lv_obj_t* volumeText = CreateLabel(settings_, fontPhrase, kColorText, "Volume");
         lv_obj_set_pos(volumeText, kMargin, kSettingsVolumeY);
         volumeValue_ = CreateLabel(settings_, fontSmall, kColorMuted, "");
-        volumeSlider_ = CreateSlider(settings_, kSettingsVolumeY + 40, 0, 100);
+        volumeSlider_ = CreateSlider(settings_, kSettingsVolumeY + kSettingsSliderGap, 0, 100);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeChanged, LV_EVENT_VALUE_CHANGED, this);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeReleased, LV_EVENT_RELEASED, this);
 
@@ -1650,7 +1728,7 @@ namespace companion::ui {
         lv_obj_t* brightnessText = CreateLabel(settings_, fontPhrase, kColorText, "Luminosit\xC3\xA9");
         lv_obj_set_pos(brightnessText, kMargin, kSettingsBrightnessY);
         brightnessValue_ = CreateLabel(settings_, fontSmall, kColorMuted, "");
-        brightnessSlider_ = CreateSlider(settings_, kSettingsBrightnessY + 40, kMinBrightness, 100);
+        brightnessSlider_ = CreateSlider(settings_, kSettingsBrightnessY + kSettingsSliderGap, kMinBrightness, 100);
         lv_obj_add_event_cb(brightnessSlider_, OnBrightnessChanged, LV_EVENT_VALUE_CHANGED, this);
 
         // --- Le délai de l'horloge de veille : quatre cases, une seule allumée ---
@@ -1661,8 +1739,8 @@ namespace companion::ui {
         for (int i = 0; i < kIdleChoices; i++)
         {
             lv_obj_t* button = CreateBox(settings_, kColorTile, 12);
-            lv_obj_set_size(button, width, 46);
-            lv_obj_set_pos(button, kMargin + i * (width + gap), kSettingsIdleY + 36);
+            lv_obj_set_size(button, width, kSettingsChoiceHeight);
+            lv_obj_set_pos(button, kMargin + i * (width + gap), kSettingsIdleY + kSettingsChoiceGap);
             lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_event_cb(button, OnIdleChoiceClicked, LV_EVENT_CLICKED, this);
             idleButtons_[i] = button;
@@ -1670,11 +1748,51 @@ namespace companion::ui {
             lv_obj_center(idleLabels_[i]);
         }
 
+        // --- La veille automatique de l'écran : un interrupteur (≈ ToggleSwitch) ---
+        lv_obj_t* standbyText = CreateLabel(settings_, fontPhrase, kColorText, "Veille automatique");
+        lv_obj_set_pos(standbyText, kMargin, kSettingsStandbyY);
+        standbySwitch_ = lv_switch_create(settings_);
+        lv_obj_remove_style_all(standbySwitch_);
+        lv_obj_set_size(standbySwitch_, 52, 28);
+        lv_obj_align(standbySwitch_, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsStandbyY - 2);
+        // La piste, sombre ; elle devient bleue quand l'interrupteur est sur « oui ».
+        // Un style peut ne valoir que pour une partie de l'objet ET un état : on additionne les deux.
+        const lv_style_selector_t checkedTrack =
+            static_cast<lv_style_selector_t>(LV_PART_INDICATOR) | static_cast<lv_style_selector_t>(LV_STATE_CHECKED);
+        lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorTile), LV_PART_MAIN);
+        lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, checkedTrack);
+        lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorAccent), checkedTrack);
+        lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+        // Le bouton rond, un peu plus petit que la piste.
+        lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, LV_PART_KNOB);
+        lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorText), LV_PART_KNOB);
+        lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+        lv_obj_set_style_pad_all(standbySwitch_, -4, LV_PART_KNOB);
+        lv_obj_set_ext_click_area(standbySwitch_, 12);
+        lv_obj_add_event_cb(standbySwitch_, OnStandbySwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+
+        // --- Le délai avant l'extinction de l'écran : quatre cases, une seule allumée ---
+        offText_ = CreateLabel(settings_, fontPhrase, kColorText, "\xC3\x89" "cran \xC3\xA9teint apr\xC3\xA8s");
+        lv_obj_set_pos(offText_, kMargin, kSettingsOffY);
+        for (int i = 0; i < kOffChoices; i++)
+        {
+            lv_obj_t* button = CreateBox(settings_, kColorTile, 12);
+            lv_obj_set_size(button, width, kSettingsChoiceHeight);
+            lv_obj_set_pos(button, kMargin + i * (width + gap), kSettingsOffY + kSettingsChoiceGap);
+            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(button, OnOffChoiceClicked, LV_EVENT_CLICKED, this);
+            offButtons_[i] = button;
+            offLabels_[i] = CreateLabel(button, fontSmallBold, kColorMuted, kOffTexts[i]);
+            lv_obj_center(offLabels_[i]);
+        }
+
         // --- Le bouton « Fermer » ---
         lv_obj_t* close = lv_button_create(settings_);
         lv_obj_remove_style_all(close);
-        lv_obj_set_size(close, kContentWidth, 50);
-        lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -14);
+        lv_obj_set_size(close, kContentWidth, 46);
+        lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -12);
         lv_obj_set_style_radius(close, 14, 0);
         lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
@@ -1707,6 +1825,36 @@ namespace companion::ui {
             const bool chosen = kIdleSeconds[i] == settingIdleSeconds_;
             lv_obj_set_style_bg_color(idleButtons_[i], lv_color_hex(chosen ? kColorAccent : kColorTile), 0);
             lv_obj_set_style_text_color(idleLabels_[i], lv_color_hex(chosen ? kColorBackground : kColorMuted), 0);
+        }
+
+        // L'interrupteur, puis le délai d'extinction. Veille automatique coupée : la ligne
+        // du délai pâlit et ne répond plus au doigt, pour montrer qu'elle ne sert à rien.
+        const bool automatic = settingAutoStandby_;
+        if (automatic)
+        {
+            lv_obj_add_state(standbySwitch_, LV_STATE_CHECKED);
+        }
+        else
+        {
+            lv_obj_remove_state(standbySwitch_, LV_STATE_CHECKED);
+        }
+
+        const lv_opa_t opacity = automatic ? LV_OPA_COVER : LV_OPA_40;
+        lv_obj_set_style_opa(offText_, opacity, 0);
+        for (int i = 0; i < kOffChoices; i++)
+        {
+            const bool chosen = kOffSeconds[i] == settingOffSeconds_;
+            lv_obj_set_style_bg_color(offButtons_[i], lv_color_hex(chosen ? kColorAccent : kColorTile), 0);
+            lv_obj_set_style_text_color(offLabels_[i], lv_color_hex(chosen ? kColorBackground : kColorMuted), 0);
+            lv_obj_set_style_opa(offButtons_[i], opacity, 0);
+            if (automatic)
+            {
+                lv_obj_add_flag(offButtons_[i], LV_OBJ_FLAG_CLICKABLE);
+            }
+            else
+            {
+                lv_obj_remove_flag(offButtons_[i], LV_OBJ_FLAG_CLICKABLE);
+            }
         }
     }
 
@@ -1753,6 +1901,29 @@ namespace companion::ui {
         screen->RefreshSettings();
     }
 
+    void CompanionScreen::OnStandbySwitchChanged(lv_event_t* event)
+    {
+        // L'interrupteur a déjà changé d'état tout seul : on lit où il en est.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingAutoStandby_ = lv_obj_has_state(screen->standbySwitch_, LV_STATE_CHECKED);
+        screen->RefreshSettings();
+    }
+
+    void CompanionScreen::OnOffChoiceClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        const lv_obj_t* touched = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
+        for (int i = 0; i < kOffChoices; i++)
+        {
+            if (screen->offButtons_[i] == touched)
+            {
+                screen->settingOffSeconds_ = kOffSeconds[i];
+            }
+        }
+
+        screen->RefreshSettings();
+    }
+
     void CompanionScreen::OnSettingsCloseClicked(lv_event_t* event)
     {
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
@@ -1783,6 +1954,8 @@ namespace companion::ui {
         settingVolume_ = std::clamp(settings.volume, 0, 100);
         settingBrightness_ = std::clamp(settings.brightness, kMinBrightness, 100);
         settingIdleSeconds_ = settings.idleSeconds;
+        settingAutoStandby_ = settings.autoStandby;
+        settingOffSeconds_ = settings.offSeconds;
         lv_slider_set_value(volumeSlider_, settingVolume_, LV_ANIM_OFF);
         lv_slider_set_value(brightnessSlider_, settingBrightness_, LV_ANIM_OFF);
         RefreshSettings();
@@ -1797,6 +1970,8 @@ namespace companion::ui {
         settings.volume = settingVolume_;
         settings.brightness = settingBrightness_;
         settings.idleSeconds = settingIdleSeconds_;
+        settings.autoStandby = settingAutoStandby_;
+        settings.offSeconds = settingOffSeconds_;
         return settings;
     }
 
@@ -1814,9 +1989,90 @@ namespace companion::ui {
     void CompanionScreen::SetBrightness(int percent)
     {
         settingBrightness_ = std::clamp(percent, kMinBrightness, 100);
-        if (started_)
+
+        // Écran atténué ou éteint : la valeur est retenue, elle servira au réveil.
+        if (started_ && !standby_)
         {
             bsp_display_brightness_set(settingBrightness_);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // L'économie d'écran
+    // -----------------------------------------------------------------------
+    namespace {
+        // La luminosité de l'écran atténué, en pour cent : assez pour lire l'heure dans
+        // une pièce peu éclairée, très peu de courant.
+        constexpr int kStandbyBrightness = 4;
+    }
+
+    void CompanionScreen::WakeBacklight()
+    {
+        standby_ = false;
+        ApplyIdlePalette(false);   // l'horloge reprend ses couleurs habituelles
+        bsp_display_brightness_set(settingBrightness_);
+    }
+
+    void CompanionScreen::OnStandbyPressed(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris. Le doigt vient de se poser : on rallume tout de
+        // suite, sans attendre qu'il se relève. Le voile reste en place jusque-là, pour
+        // que ce toucher n'atteigne rien de ce qui est dessous.
+        static_cast<CompanionScreen*>(lv_event_get_user_data(event))->WakeBacklight();
+    }
+
+    void CompanionScreen::OnStandbyClicked(lv_event_t* event)
+    {
+        // Le doigt s'est relevé : on retire le voile et on prévient le programme.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->standbyCover_, true);
+        if (screen->standbyHandler_ != nullptr)
+        {
+            screen->standbyHandler_(screen->standbyIndex_);
+        }
+    }
+
+    void CompanionScreen::EnterStandby(bool off, TileHandler onWake, int index)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        standbyHandler_ = onWake;
+        standbyIndex_ = index;
+        if (standbyCover_ == nullptr)
+        {
+            // Un objet nu, sans fond ni bordure : invisible, mais il reçoit le doigt.
+            standbyCover_ = lv_obj_create(lv_screen_active());
+            lv_obj_remove_style_all(standbyCover_);
+            lv_obj_set_size(standbyCover_, kScreenWidth, kScreenHeight);
+            lv_obj_set_pos(standbyCover_, 0, 0);
+            lv_obj_add_flag(standbyCover_, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(standbyCover_, OnStandbyPressed, LV_EVENT_PRESSED, this);
+            lv_obj_add_event_cb(standbyCover_, OnStandbyClicked, LV_EVENT_CLICKED, this);
+        }
+
+        lv_obj_move_foreground(standbyCover_);
+        lv_obj_set_hidden(standbyCover_, false);
+        standby_ = true;
+        ApplyIdlePalette(true);    // écran atténué : l'horloge passe en couleurs vives
+        bsp_display_brightness_set(off ? 0 : kStandbyBrightness);
+    }
+
+    void CompanionScreen::LeaveStandby()
+    {
+        if (!started_ || standbyCover_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(standbyCover_, true);
+        if (standby_)
+        {
+            WakeBacklight();
         }
     }
 

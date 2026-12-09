@@ -1084,6 +1084,23 @@ static bool SurReveil(int /*numero*/)
 static bool enVeille = false;        // true : la carte est en veille (horloge affichée si l'heure est connue)
 static int secondesSansDemande = 0;  // temps écoulé depuis la dernière demande : la veille arrive à 60
 
+// L'économie d'écran. Le rétroéclairage est ce que l'écran consomme de plus : quand personne
+// ne s'en sert, on le baisse en trois temps (si la « veille automatique » est activée dans
+// les réglages) :
+//   1. l'horloge de veille apparaît, à la luminosité normale ;
+//   2. une minute plus tard, l'écran s'ATTÉNUE : l'heure reste lisible dans la pénombre ;
+//   3. après le délai choisi dans les réglages, l'écran s'ÉTEINT.
+// Un toucher rallume tout et ramène à l'écran normal. Seul l'écran dort : le capteur, les
+// alertes, le Pomodoro et le journal des mesures continuent comme si de rien n'était.
+enum class NiveauEcran { Normal, Attenue, Eteint };
+static NiveauEcran niveauEcran = NiveauEcran::Normal;
+
+// Délai entre l'apparition de l'horloge et l'atténuation, en secondes.
+static constexpr int kAttenuationApresHorloge = 60;
+
+// Délai avant l'atténuation quand l'horloge de veille est réglée sur « jamais ».
+static constexpr int kAttenuationSansHorloge = 120;
+
 // L'alerte d'aération. Pendant l'essai du capteur, la retenue est raccourcie pour voir une
 // alerte sans attendre : situation confirmée en 3 mesures, pas de silence au démarrage.
 static companion::sensors::AirAlertPolicy alertes(
@@ -1143,6 +1160,14 @@ static void QuitterVeille()
     enVeille = false;
     texteVeille.clear();
     ecran.HideIdleClock();
+
+    // L'écran retrouve sa luminosité s'il était atténué ou éteint.
+    if (niveauEcran != NiveauEcran::Normal)
+    {
+        niveauEcran = NiveauEcran::Normal;
+        ecran.LeaveStandby();
+        printf("SOMMEIL|ecran rallume\n");
+    }
 }
 
 // Affiche ou met à jour l'horloge de veille. Appelée chaque seconde pendant la veille ;
@@ -1183,10 +1208,12 @@ static void AfficherVeille()
 }
 
 // ---------------------------------------------------------------------------
-// Les réglages : volume du son, luminosité de l'écran, délai de l'horloge de veille.
+// Les réglages : volume du son, luminosité de l'écran, délai de l'horloge de veille,
+// veille automatique de l'écran et délai avant son extinction.
 // L'écran montre le panneau et retient ce que le doigt choisit ; ici, on applique ces
 // choix et on les garde en mémoire permanente (NVS, espace "companion") :
-//   set_vol (0 à 100), set_bri (10 à 100), set_idle (secondes ; 0 = jamais).
+//   set_vol (0 à 100), set_bri (10 à 100), set_idle (secondes ; 0 = jamais),
+//   set_auto (1 = veille automatique de l'écran), set_off (secondes ; 0 = jamais éteint).
 // ---------------------------------------------------------------------------
 static companion::ui::CompanionScreen::Settings reglages;   // les réglages en vigueur
 static bool reglagesOuverts = false;                        // true : le panneau est à l'écran
@@ -1223,13 +1250,21 @@ static void ChargerReglages()
         {
             reglages.idleSeconds = std::max<int>(valeur, 0);
         }
+        if (nvs_get_i32(memoire, "set_auto", &valeur) == ESP_OK)
+        {
+            reglages.autoStandby = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "set_off", &valeur) == ESP_OK)
+        {
+            reglages.offSeconds = std::max<int>(valeur, 0);
+        }
 
         nvs_close(memoire);
     }
 
     AppliquerReglages();
-    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s\n", reglages.volume, reglages.brightness,
-           reglages.idleSeconds);
+    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s\n", reglages.volume,
+           reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0, reglages.offSeconds);
 }
 
 // Tâche LVGL : le doigt vient de lâcher le curseur du volume. On applique le volume et on
@@ -1267,7 +1302,8 @@ static void FermerReglages()
     ecran.HideSettings();
     const companion::ui::CompanionScreen::Settings choisis = ecran.CurrentSettings();
     const bool change = choisis.volume != reglages.volume || choisis.brightness != reglages.brightness ||
-                        choisis.idleSeconds != reglages.idleSeconds;
+                        choisis.idleSeconds != reglages.idleSeconds || choisis.autoStandby != reglages.autoStandby ||
+                        choisis.offSeconds != reglages.offSeconds;
     reglages = choisis;
     AppliquerReglages();
     if (!change)
@@ -1281,12 +1317,80 @@ static void FermerReglages()
         nvs_set_i32(memoire, "set_vol", reglages.volume);
         nvs_set_i32(memoire, "set_bri", reglages.brightness);
         nvs_set_i32(memoire, "set_idle", reglages.idleSeconds);
+        nvs_set_i32(memoire, "set_auto", reglages.autoStandby ? 1 : 0);
+        nvs_set_i32(memoire, "set_off", reglages.offSeconds);
         nvs_commit(memoire);
         nvs_close(memoire);
     }
 
-    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s\n", reglages.volume, reglages.brightness,
-           reglages.idleSeconds);
+    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s\n", reglages.volume,
+           reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0, reglages.offSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// L'économie d'écran, appelée une fois par seconde : compare le temps passé sans demande
+// aux délais des réglages et atténue, éteint ou rallume l'écran. Voir NiveauEcran.
+// ---------------------------------------------------------------------------
+static void SuivreSommeilEcran()
+{
+    // 1. Un doigt a rallumé l'écran : l'écran a réagi tout seul, sans attendre cette
+    //    tâche. On se remet d'accord avec lui et on repart pour un tour.
+    if (niveauEcran != NiveauEcran::Normal && !ecran.InStandby())
+    {
+        secondesSansDemande = 0;
+        if (enVeille)
+        {
+            ecran.SetFace(Face::Serene);
+        }
+        QuitterVeille();
+        return;
+    }
+
+    // 2. Le niveau voulu à cet instant. Pas de sommeil pendant un Pomodoro (on regarde le
+    //    temps restant), ni pendant les copies d'écran.
+    NiveauEcran voulu = NiveauEcran::Normal;
+    if (reglages.autoStandby && !pomodoro.Running() && !kEssaiCaptures)
+    {
+        const int horlogeApres = SommeilApresSecondes();
+        const int attenuationApres =
+            horlogeApres > 0 ? horlogeApres + kAttenuationApresHorloge : kAttenuationSansHorloge;
+        if (reglages.offSeconds > 0 && secondesSansDemande >= reglages.offSeconds)
+        {
+            voulu = NiveauEcran::Eteint;
+        }
+        else if (secondesSansDemande >= attenuationApres)
+        {
+            voulu = NiveauEcran::Attenue;
+        }
+    }
+
+    if (voulu == niveauEcran)
+    {
+        return;
+    }
+
+    if (voulu == NiveauEcran::Normal)
+    {
+        niveauEcran = NiveauEcran::Normal;
+        ecran.LeaveStandby();
+        printf("SOMMEIL|ecran rallume\n");
+        return;
+    }
+
+    // 3. On atténue ou on éteint. Le panneau des réglages, s'il était resté ouvert, se
+    //    referme en gardant ce qui a été choisi. Écran éteint, l'horloge de veille est
+    //    retirée : inutile de faire tourner ses aiguilles dans le noir.
+    FermerReglages();
+    niveauEcran = voulu;
+    if (voulu == NiveauEcran::Eteint)
+    {
+        texteVeille.clear();
+        ecran.HideIdleClock();
+    }
+
+    ecran.EnterStandby(voulu == NiveauEcran::Eteint, SurReveil, kDemandeReveil);
+    printf("SOMMEIL|ecran %s|%d s sans demande\n", voulu == NiveauEcran::Eteint ? "eteint" : "attenue",
+           secondesSansDemande);
 }
 
 // ---------------------------------------------------------------------------
@@ -2347,9 +2451,16 @@ static void TacheLlm(void* /*parametre inutilise*/)
                 FermerReglages();              // garde ce qui a été réglé, puis referme le panneau
             }
 
-            AfficherVeille();
+            // Écran éteint : l'horloge n'est plus tenue à jour, personne ne la voit.
+            if (niveauEcran != NiveauEcran::Eteint)
+            {
+                AfficherVeille();
+            }
             RetenirAspectHorloge();
         }
+
+        // L'économie d'écran : atténuation, puis extinction, selon les réglages.
+        SuivreSommeilEcran();
     }
 }
 
