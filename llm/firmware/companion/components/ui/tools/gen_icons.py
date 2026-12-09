@@ -141,6 +141,38 @@ def sliders(c):
         c.dot(knob, y, r=2.9)
 
 
+# --- Les icônes de la page des réglages, plus petites (une par ligne de la liste) ---
+
+def speaker(c):
+    # Un haut-parleur vu de profil et deux ondes : le volume.
+    c.line(4, 9.5, 7.5, 9.5, 12, 5.5, 12, 18.5, 7.5, 14.5, 4, 14.5, 4, 9.5)
+    c.arc(13, 12, 3.5, -45, 45)
+    c.arc(13, 12, 7.5, -45, 45)
+
+
+def clock(c):
+    # Un cadran et deux aiguilles : l'horloge de veille.
+    c.circle(12, 12, 8.5)
+    c.line(12, 7.5, 12, 12, 15, 14)
+
+
+def moon(c):
+    # Un croissant de lune : un disque dont on retire un autre disque, décalé.
+    c.dot(11, 13, r=8.5)
+    c.dot(15.5, 8.5, r=7.5, fill=0)
+
+
+def screen(c):
+    # Un écran sur son pied : l'extinction de l'écran.
+    c.line(4, 5, 20, 5, 20, 16, 4, 16, 4, 5)
+    c.line(9, 20, 15, 20)
+
+
+def chevron(c):
+    # Une pointe vers la droite : « toucher pour passer à la valeur suivante ».
+    c.line(9, 5, 16, 12, 9, 19)
+
+
 # nom dans le code C++, fonction de dessin, taille en points d'écran
 ICONS = [
     ('Wifi', wifi, 18),
@@ -153,6 +185,12 @@ ICONS = [
     ('Chart', chart, 24),
     ('Sun', sun, 24),
     ('Sliders', sliders, 24),
+    ('Speaker', speaker, 18),
+    ('Brightness', sun, 18),
+    ('Clock', clock, 18),
+    ('Moon', moon, 18),
+    ('Screen', screen, 18),
+    ('Chevron', chevron, 12),
 ]
 
 

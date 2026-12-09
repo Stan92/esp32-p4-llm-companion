@@ -114,6 +114,7 @@ namespace companion::ui {
         const lv_font_t* fontPhrase = nullptr;    // Medium 20 : la phrase
         const lv_font_t* fontSmall = nullptr;     // Regular 13 : légende, mots des tuiles
         const lv_font_t* fontSmallBold = nullptr; // SemiBold 13 : l'heure
+        const lv_font_t* fontLabel = nullptr;     // Medium 15 : les lignes des réglages
         const lv_font_t* fontTitle = nullptr;     // SemiBold 18 : temps restant, boutons de la visée
         const lv_font_t* fontClock = nullptr;     // SemiBold 88 : l'heure de l'horloge de veille
 
@@ -121,6 +122,8 @@ namespace companion::ui {
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
         lv_image_dsc_t iconWifi = {};
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
+        lv_image_dsc_t iconSettings[5] = {};  // les lignes des réglages, de haut en bas
+        lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
 
         // L'image de la caméra (écran de visée).
         lv_image_dsc_t viewDescription = {};
@@ -279,14 +282,15 @@ namespace companion::ui {
         DisplayLock lock;
 
         // Les polices. Un chemin par fichier, gardé pour toute la vie du programme ("static").
-        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock;
+        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock, pathLabel;
         fontPhrase = LoadFont(pathPhrase, kMediumStart, kMediumEnd, 20);
         fontSmall = LoadFont(pathSmall, kRegularStart, kRegularEnd, 13);
         fontSmallBold = LoadFont(pathSmallBold, kSemiBoldStart, kSemiBoldEnd, 13);
         fontTitle = LoadFont(pathTitle, kSemiBoldStart, kSemiBoldEnd, 18);
         fontClock = LoadFont(pathClock, kSemiBoldStart, kSemiBoldEnd, 88);
+        fontLabel = LoadFont(pathLabel, kMediumStart, kMediumEnd, 15);
         if (fontPhrase == nullptr || fontSmall == nullptr || fontSmallBold == nullptr || fontTitle == nullptr ||
-            fontClock == nullptr)
+            fontClock == nullptr || fontLabel == nullptr)
         {
             return false;
         }
@@ -302,6 +306,12 @@ namespace companion::ui {
         DescribeIcon(iconTiles[static_cast<int>(Icon::Chart)], icons::kChart, icons::kChartSize);
         DescribeIcon(iconTiles[static_cast<int>(Icon::Sun)], icons::kSun, icons::kSunSize);
         DescribeIcon(iconTiles[static_cast<int>(Icon::Sliders)], icons::kSliders, icons::kSlidersSize);
+        DescribeIcon(iconSettings[0], icons::kSpeaker, icons::kSpeakerSize);
+        DescribeIcon(iconSettings[1], icons::kBrightness, icons::kBrightnessSize);
+        DescribeIcon(iconSettings[2], icons::kClock, icons::kClockSize);
+        DescribeIcon(iconSettings[3], icons::kMoon, icons::kMoonSize);
+        DescribeIcon(iconSettings[4], icons::kScreen, icons::kScreenSize);
+        DescribeIcon(iconChevron, icons::kChevron, icons::kChevronSize);
 
         // L'écran actif est le « parent » de tout ce qu'on y pose (≈ la fenêtre).
         lv_obj_t* screen = lv_screen_active();
@@ -1656,34 +1666,67 @@ namespace companion::ui {
     // Les réglages
     // -----------------------------------------------------------------------
     namespace {
-        // Les quatre délais proposés pour l'horloge de veille, en secondes (0 = jamais).
-        constexpr int kIdleSeconds[4] = {60, 5 * 60, 15 * 60, 0};
-        const char* const kIdleTexts[4] = {"1 min", "5 min", "15 min", "Jamais"};
+        // Les durées proposées, en secondes (0 = jamais). Toucher un bouton de durée
+        // passe à la suivante, et revient à la première après la dernière.
+        constexpr int kIdleSeconds[4] = {60, 5 * 60, 15 * 60, 0};        // l'horloge de veille
+        constexpr int kOffSeconds[4] = {5 * 60, 15 * 60, 60 * 60, 0};    // l'extinction de l'écran
 
         constexpr int kMinBrightness = 10;   // en dessous, l'écran deviendrait illisible
 
-        // Les quatre délais proposés pour l'extinction de l'écran, en secondes (0 = jamais).
-        constexpr int kOffSeconds[4] = {5 * 60, 15 * 60, 60 * 60, 0};
-        const char* const kOffTexts[4] = {"5 min", "15 min", "1 h", "Jamais"};
+        // La mise en page, en points d'écran. Le panneau : un titre et le bouton « Terminé »,
+        // puis une carte qui contient les cinq lignes, séparées par un filet.
+        constexpr int kSettingsHeaderY = 10;
+        constexpr int kSettingsCardY = 60;
+        constexpr int kSettingsPad = 14;             // marge intérieure de la carte, à gauche et à droite
+        constexpr int kSettingsChip = 34;            // la pastille carrée qui porte l'icône
+        constexpr int kSettingsTextX = kSettingsPad + kSettingsChip + 10;   // où commencent les mots
+        constexpr int kSettingsSliderRow = 70;       // hauteur d'une ligne à curseur
+        constexpr int kSettingsValueRow = 58;        // hauteur d'une ligne à bouton ou à interrupteur
+        constexpr int kSettingsControlHeight = 36;   // hauteur d'un bouton de durée
+        constexpr int kSettingsDurationWidth = 84;   // sa largeur : de quoi écrire « Jamais » et la pointe
+        constexpr int kSettingsKnob = 18;            // diamètre du bouton rond d'un curseur
+        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 3 * kSettingsValueRow + 4;   // + 4 filets
+        constexpr uint32_t kColorDonePressed = 0xA9DAF7;   // le bouton « Terminé » sous le doigt
 
-        // La position verticale de chaque réglage (le mot ; sa commande est juste dessous).
-        constexpr int kSettingsVolumeY = 52;
-        constexpr int kSettingsBrightnessY = 118;
-        constexpr int kSettingsIdleY = 184;
-        constexpr int kSettingsStandbyY = 272;      // l'interrupteur « Veille automatique »
-        constexpr int kSettingsOffY = 314;
-        constexpr int kSettingsSliderGap = 36;      // du mot à son curseur
-        constexpr int kSettingsChoiceGap = 32;      // du mot à ses quatre cases
-        constexpr int kSettingsChoiceHeight = 40;
+        // Écrit une durée sur un libellé : « 5 min », « 1 h », ou « Jamais » pour zéro.
+        void SetDurationText(lv_obj_t* label, int seconds)
+        {
+            if (seconds <= 0)
+            {
+                lv_label_set_text(label, "Jamais");
+            }
+            else if (seconds < 3600)
+            {
+                lv_label_set_text_fmt(label, "%d min", seconds / 60);
+            }
+            else
+            {
+                lv_label_set_text_fmt(label, "%d h", seconds / 3600);
+            }
+        }
+
+        // La durée qui suit "current" dans la liste ; la première si "current" est la
+        // dernière, ou n'y figure pas.
+        int NextChoice(const int (&choices)[4], int current)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (choices[i] == current)
+                {
+                    return choices[(i + 1) % 4];
+                }
+            }
+            return choices[0];
+        }
 
         // Crée un curseur (≈ un TrackBar / Slider) à notre goût : une piste sombre, la
         // partie remplie en bleu, un bouton rond clair.
-        lv_obj_t* CreateSlider(lv_obj_t* parent, int y, int minimum, int maximum)
+        lv_obj_t* CreateSlider(lv_obj_t* parent, int x, int y, int width, int minimum, int maximum)
         {
             lv_obj_t* slider = lv_slider_create(parent);
             lv_obj_remove_style_all(slider);
-            lv_obj_set_size(slider, kContentWidth - 24, 10);
-            lv_obj_set_pos(slider, kMargin + 12, y);
+            lv_obj_set_size(slider, width, 6);
+            lv_obj_set_pos(slider, x, y);
             lv_slider_set_range(slider, minimum, maximum);
 
             // LV_PART_MAIN : la piste. LV_PART_INDICATOR : sa partie remplie. LV_PART_KNOB : le bouton.
@@ -1696,11 +1739,56 @@ namespace companion::ui {
             lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
             lv_obj_set_style_bg_color(slider, lv_color_hex(kColorText), LV_PART_KNOB);
             lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-            lv_obj_set_style_pad_all(slider, 8, LV_PART_KNOB);   // le bouton dépasse la piste de 8 points
+            // Le bouton dépasse la piste (6 points de haut) de 6 points de chaque côté.
+            lv_obj_set_style_pad_all(slider, (kSettingsKnob - 6) / 2, LV_PART_KNOB);
 
             // La zone sensible déborde largement : un doigt n'est pas une souris.
             lv_obj_set_ext_click_area(slider, 22);
             return slider;
+        }
+
+        // Pose en tête de ligne la pastille et son icône. "rowY" est le haut de la ligne
+        // dans la carte, "rowHeight" sa hauteur : la pastille est centrée dans la ligne.
+        void CreateChip(lv_obj_t* card, int rowY, int rowHeight, const lv_image_dsc_t& icon)
+        {
+            lv_obj_t* chip = CreateBox(card, kColorTile, 10);
+            lv_obj_set_size(chip, kSettingsChip, kSettingsChip);
+            lv_obj_set_pos(chip, kSettingsPad, rowY + (rowHeight - kSettingsChip) / 2);
+            lv_obj_center(CreateIcon(chip, icon, kColorAccent));
+        }
+
+        // Le filet entre deux lignes : il part des mots, pas du bord, comme dans une liste de téléphone.
+        void CreateDivider(lv_obj_t* card, int y)
+        {
+            lv_obj_t* divider = CreateBox(card, kColorGrid, 0);
+            lv_obj_set_size(divider, kContentWidth - kSettingsTextX, 1);
+            lv_obj_set_pos(divider, kSettingsTextX, y);
+        }
+
+        // Le mot d'une ligne à bouton ou à interrupteur, centré dans la hauteur de la ligne.
+        lv_obj_t* CreateRowLabel(lv_obj_t* card, int rowY, const char* text)
+        {
+            lv_obj_t* label = CreateLabel(card, fontLabel, kColorText, text);
+            lv_obj_set_pos(label, kSettingsTextX, rowY + (kSettingsValueRow - 18) / 2);
+            return label;
+        }
+
+        // Un bouton de durée : un rectangle arrondi, la durée à gauche, une pointe à droite.
+        // Rend le libellé de la durée par "value".
+        lv_obj_t* CreateDurationButton(lv_obj_t* card, int rowY, lv_obj_t*& value)
+        {
+            lv_obj_t* button = CreateBox(card, kColorTile, 10);
+            lv_obj_set_size(button, kSettingsDurationWidth, kSettingsControlHeight);
+            lv_obj_set_pos(button, kContentWidth - kSettingsPad - kSettingsDurationWidth,
+                           rowY + (kSettingsValueRow - kSettingsControlHeight) / 2);
+            lv_obj_set_style_bg_color(button, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_ext_click_area(button, 8);
+
+            value = CreateLabel(button, fontSmallBold, kColorText, "");
+            lv_obj_align(value, LV_ALIGN_LEFT_MID, 10, 0);
+            lv_obj_align(CreateIcon(button, iconChevron, kColorMuted), LV_ALIGN_RIGHT_MID, -7, 0);
+            return button;
         }
     }
 
@@ -1713,48 +1801,67 @@ namespace companion::ui {
         lv_obj_set_pos(settings_, 0, 0);
         lv_obj_add_flag(settings_, LV_OBJ_FLAG_CLICKABLE);
 
+        // --- L'en-tête : le titre à gauche, le bouton « Terminé » à droite ---
         lv_obj_t* title = CreateLabel(settings_, fontTitle, kColorText, "R\xC3\xA9glages");
-        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 14);
+        lv_obj_set_pos(title, kMargin + 4, kSettingsHeaderY + 9);
 
-        // --- Le volume ---
-        lv_obj_t* volumeText = CreateLabel(settings_, fontPhrase, kColorText, "Volume");
-        lv_obj_set_pos(volumeText, kMargin, kSettingsVolumeY);
-        volumeValue_ = CreateLabel(settings_, fontSmall, kColorMuted, "");
-        volumeSlider_ = CreateSlider(settings_, kSettingsVolumeY + kSettingsSliderGap, 0, 100);
+        lv_obj_t* done = lv_button_create(settings_);
+        lv_obj_remove_style_all(done);
+        lv_obj_set_size(done, 86, 36);
+        lv_obj_align(done, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsHeaderY + 2);
+        lv_obj_set_style_radius(done, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(done, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(done, lv_color_hex(kColorAccent), 0);
+        lv_obj_set_style_bg_color(done, lv_color_hex(kColorDonePressed), LV_STATE_PRESSED);
+        lv_obj_set_ext_click_area(done, 8);
+        lv_obj_center(CreateLabel(done, fontSmallBold, kColorBackground, "Termin\xC3\xA9"));
+        lv_obj_add_event_cb(done, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
+
+        // --- La carte : les cinq lignes. Tout ce qui suit se place par rapport à elle. ---
+        lv_obj_t* card = CreateBox(settings_, kColorCard, 16);
+        lv_obj_set_size(card, kContentWidth, kSettingsCardHeight);
+        lv_obj_set_pos(card, kMargin, kSettingsCardY);
+
+        // Un curseur commence et finit un demi-bouton en retrait : à zéro, le bouton rond
+        // reste ainsi aligné sur les mots au lieu de déborder à gauche.
+        const int sliderX = kSettingsTextX + kSettingsKnob / 2;
+        const int sliderWidth = kContentWidth - kSettingsPad - kSettingsKnob / 2 - sliderX;
+
+        // Ligne 1 : le volume.
+        int y = 0;
+        CreateChip(card, y, kSettingsSliderRow, iconSettings[0]);
+        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Volume"), kSettingsTextX, y + 12);
+        volumeValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
+        volumeSlider_ = CreateSlider(card, sliderX, y + 46, sliderWidth, 0, 100);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeChanged, LV_EVENT_VALUE_CHANGED, this);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeReleased, LV_EVENT_RELEASED, this);
+        y += kSettingsSliderRow;
+        CreateDivider(card, y++);
 
-        // --- La luminosité ---
-        lv_obj_t* brightnessText = CreateLabel(settings_, fontPhrase, kColorText, "Luminosit\xC3\xA9");
-        lv_obj_set_pos(brightnessText, kMargin, kSettingsBrightnessY);
-        brightnessValue_ = CreateLabel(settings_, fontSmall, kColorMuted, "");
-        brightnessSlider_ = CreateSlider(settings_, kSettingsBrightnessY + kSettingsSliderGap, kMinBrightness, 100);
+        // Ligne 2 : la luminosité.
+        CreateChip(card, y, kSettingsSliderRow, iconSettings[1]);
+        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Luminosit\xC3\xA9"), kSettingsTextX, y + 12);
+        brightnessValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
+        brightnessSlider_ = CreateSlider(card, sliderX, y + 46, sliderWidth, kMinBrightness, 100);
         lv_obj_add_event_cb(brightnessSlider_, OnBrightnessChanged, LV_EVENT_VALUE_CHANGED, this);
+        y += kSettingsSliderRow;
+        CreateDivider(card, y++);
 
-        // --- Le délai de l'horloge de veille : quatre cases, une seule allumée ---
-        lv_obj_t* idleText = CreateLabel(settings_, fontPhrase, kColorText, "Horloge de veille apr\xC3\xA8s");
-        lv_obj_set_pos(idleText, kMargin, kSettingsIdleY);
-        const int gap = 8;
-        const int width = (kContentWidth - (kIdleChoices - 1) * gap) / kIdleChoices;
-        for (int i = 0; i < kIdleChoices; i++)
-        {
-            lv_obj_t* button = CreateBox(settings_, kColorTile, 12);
-            lv_obj_set_size(button, width, kSettingsChoiceHeight);
-            lv_obj_set_pos(button, kMargin + i * (width + gap), kSettingsIdleY + kSettingsChoiceGap);
-            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(button, OnIdleChoiceClicked, LV_EVENT_CLICKED, this);
-            idleButtons_[i] = button;
-            idleLabels_[i] = CreateLabel(button, fontSmallBold, kColorMuted, kIdleTexts[i]);
-            lv_obj_center(idleLabels_[i]);
-        }
+        // Ligne 3 : le délai avant l'horloge de veille.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[2]);
+        CreateRowLabel(card, y, "Horloge de veille");
+        lv_obj_t* idleButton = CreateDurationButton(card, y, idleValue_);
+        lv_obj_add_event_cb(idleButton, OnIdleChoiceClicked, LV_EVENT_CLICKED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
 
-        // --- La veille automatique de l'écran : un interrupteur (≈ ToggleSwitch) ---
-        lv_obj_t* standbyText = CreateLabel(settings_, fontPhrase, kColorText, "Veille automatique");
-        lv_obj_set_pos(standbyText, kMargin, kSettingsStandbyY);
-        standbySwitch_ = lv_switch_create(settings_);
+        // Ligne 4 : la veille automatique de l'écran, un interrupteur (≈ ToggleSwitch).
+        CreateChip(card, y, kSettingsValueRow, iconSettings[3]);
+        CreateRowLabel(card, y, "Veille automatique");
+        standbySwitch_ = lv_switch_create(card);
         lv_obj_remove_style_all(standbySwitch_);
-        lv_obj_set_size(standbySwitch_, 52, 28);
-        lv_obj_align(standbySwitch_, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsStandbyY - 2);
+        lv_obj_set_size(standbySwitch_, 48, 28);
+        lv_obj_set_pos(standbySwitch_, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
         // La piste, sombre ; elle devient bleue quand l'interrupteur est sur « oui ».
         // Un style peut ne valoir que pour une partie de l'objet ET un état : on additionne les deux.
         const lv_style_selector_t checkedTrack =
@@ -1769,37 +1876,21 @@ namespace companion::ui {
         lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, LV_PART_KNOB);
         lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorText), LV_PART_KNOB);
         lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-        lv_obj_set_style_pad_all(standbySwitch_, -4, LV_PART_KNOB);
+        lv_obj_set_style_pad_all(standbySwitch_, -3, LV_PART_KNOB);
         lv_obj_set_ext_click_area(standbySwitch_, 12);
         lv_obj_add_event_cb(standbySwitch_, OnStandbySwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
 
-        // --- Le délai avant l'extinction de l'écran : quatre cases, une seule allumée ---
-        offText_ = CreateLabel(settings_, fontPhrase, kColorText, "\xC3\x89" "cran \xC3\xA9teint apr\xC3\xA8s");
-        lv_obj_set_pos(offText_, kMargin, kSettingsOffY);
-        for (int i = 0; i < kOffChoices; i++)
-        {
-            lv_obj_t* button = CreateBox(settings_, kColorTile, 12);
-            lv_obj_set_size(button, width, kSettingsChoiceHeight);
-            lv_obj_set_pos(button, kMargin + i * (width + gap), kSettingsOffY + kSettingsChoiceGap);
-            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(button, OnOffChoiceClicked, LV_EVENT_CLICKED, this);
-            offButtons_[i] = button;
-            offLabels_[i] = CreateLabel(button, fontSmallBold, kColorMuted, kOffTexts[i]);
-            lv_obj_center(offLabels_[i]);
-        }
+        // Ligne 5 : le délai avant l'extinction de l'écran.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[4]);
+        offText_ = CreateRowLabel(card, y, "\xC3\x89" "cran \xC3\xA9teint apr\xC3\xA8s");
+        offButton_ = CreateDurationButton(card, y, offValue_);
+        lv_obj_add_event_cb(offButton_, OnOffChoiceClicked, LV_EVENT_CLICKED, this);
 
-        // --- Le bouton « Fermer » ---
-        lv_obj_t* close = lv_button_create(settings_);
-        lv_obj_remove_style_all(close);
-        lv_obj_set_size(close, kContentWidth, 46);
-        lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -12);
-        lv_obj_set_style_radius(close, 14, 0);
-        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
-        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
-        lv_obj_t* closeText = CreateLabel(close, fontTitle, kColorText, "Fermer");
-        lv_obj_center(closeText);
-        lv_obj_add_event_cb(close, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
+        // --- Sous la carte : le mode d'emploi des boutons de durée ---
+        lv_obj_t* hint = CreateLabel(settings_, fontSmall, kColorMuted, "Touchez une dur\xC3\xA9" "e pour la changer.");
+        lv_obj_set_pos(hint, kMargin + 4, kSettingsCardY + kSettingsCardHeight + 12);
     }
 
     void CompanionScreen::RefreshSettings()
@@ -1816,46 +1907,32 @@ namespace companion::ui {
         }
 
         lv_label_set_text_fmt(brightnessValue_, "%d %%", settingBrightness_.load());
-        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsVolumeY + 6);
-        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsBrightnessY + 6);
 
-        // Le délai choisi : sa case en bleu, texte sombre ; les autres au repos.
-        for (int i = 0; i < kIdleChoices; i++)
-        {
-            const bool chosen = kIdleSeconds[i] == settingIdleSeconds_;
-            lv_obj_set_style_bg_color(idleButtons_[i], lv_color_hex(chosen ? kColorAccent : kColorTile), 0);
-            lv_obj_set_style_text_color(idleLabels_[i], lv_color_hex(chosen ? kColorBackground : kColorMuted), 0);
-        }
+        // Alignées à droite dans la carte ; à refaire à chaque fois, la largeur du texte change.
+        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, 14);
+        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, kSettingsSliderRow + 1 + 14);
 
-        // L'interrupteur, puis le délai d'extinction. Veille automatique coupée : la ligne
-        // du délai pâlit et ne répond plus au doigt, pour montrer qu'elle ne sert à rien.
+        // Les deux durées, écrites sur leur bouton.
+        SetDurationText(idleValue_, settingIdleSeconds_);
+        SetDurationText(offValue_, settingOffSeconds_);
+
+        // L'interrupteur. Veille automatique coupée : la ligne du délai d'extinction pâlit
+        // et ne répond plus au doigt, pour montrer qu'elle ne sert à rien.
         const bool automatic = settingAutoStandby_;
         if (automatic)
         {
             lv_obj_add_state(standbySwitch_, LV_STATE_CHECKED);
+            lv_obj_add_flag(offButton_, LV_OBJ_FLAG_CLICKABLE);
         }
         else
         {
             lv_obj_remove_state(standbySwitch_, LV_STATE_CHECKED);
+            lv_obj_remove_flag(offButton_, LV_OBJ_FLAG_CLICKABLE);
         }
 
         const lv_opa_t opacity = automatic ? LV_OPA_COVER : LV_OPA_40;
         lv_obj_set_style_opa(offText_, opacity, 0);
-        for (int i = 0; i < kOffChoices; i++)
-        {
-            const bool chosen = kOffSeconds[i] == settingOffSeconds_;
-            lv_obj_set_style_bg_color(offButtons_[i], lv_color_hex(chosen ? kColorAccent : kColorTile), 0);
-            lv_obj_set_style_text_color(offLabels_[i], lv_color_hex(chosen ? kColorBackground : kColorMuted), 0);
-            lv_obj_set_style_opa(offButtons_[i], opacity, 0);
-            if (automatic)
-            {
-                lv_obj_add_flag(offButtons_[i], LV_OBJ_FLAG_CLICKABLE);
-            }
-            else
-            {
-                lv_obj_remove_flag(offButtons_[i], LV_OBJ_FLAG_CLICKABLE);
-            }
-        }
+        lv_obj_set_style_opa(offButton_, opacity, 0);
     }
 
     void CompanionScreen::OnVolumeChanged(lv_event_t* event)
@@ -1887,17 +1964,9 @@ namespace companion::ui {
 
     void CompanionScreen::OnIdleChoiceClicked(lv_event_t* event)
     {
-        // Quelle case a-t-on touchée ? On compare l'objet de l'événement aux quatre cases.
+        // Un toucher sur le bouton de durée : on passe à la durée suivante.
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
-        const lv_obj_t* touched = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
-        for (int i = 0; i < kIdleChoices; i++)
-        {
-            if (screen->idleButtons_[i] == touched)
-            {
-                screen->settingIdleSeconds_ = kIdleSeconds[i];
-            }
-        }
-
+        screen->settingIdleSeconds_ = NextChoice(kIdleSeconds, screen->settingIdleSeconds_);
         screen->RefreshSettings();
     }
 
@@ -1912,15 +1981,7 @@ namespace companion::ui {
     void CompanionScreen::OnOffChoiceClicked(lv_event_t* event)
     {
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
-        const lv_obj_t* touched = static_cast<lv_obj_t*>(lv_event_get_current_target(event));
-        for (int i = 0; i < kOffChoices; i++)
-        {
-            if (screen->offButtons_[i] == touched)
-            {
-                screen->settingOffSeconds_ = kOffSeconds[i];
-            }
-        }
-
+        screen->settingOffSeconds_ = NextChoice(kOffSeconds, screen->settingOffSeconds_);
         screen->RefreshSettings();
     }
 

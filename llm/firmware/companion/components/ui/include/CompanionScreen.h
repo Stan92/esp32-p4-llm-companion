@@ -245,13 +245,17 @@ namespace companion::ui {
         // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
         using ValueHandler = void (*)(int value);
 
-        // Recouvre tout l'écran du panneau des réglages : deux curseurs (volume, luminosité),
-        // quatre choix pour l'horloge de veille, un interrupteur « Veille automatique » avec
-        // quatre choix pour l'extinction de l'écran, et un bouton « Fermer ».
+        // Recouvre tout l'écran du panneau des réglages : une liste de cinq lignes, chacune
+        // avec son icône (≈ les réglages d'un téléphone).
+        //   - Volume et Luminosité : un curseur ;
+        //   - Horloge de veille et Écran éteint après : un bouton qui montre la durée
+        //     choisie ; le toucher passe à la durée suivante ;
+        //   - Veille automatique : un interrupteur.
+        // Le bouton « Terminé », en haut à droite, referme le panneau.
         //   - la luminosité s'applique à l'écran pendant que le doigt glisse ;
         //   - onVolume(volume) est appelée quand le doigt lâche le curseur du volume (pour
         //     faire entendre le nouveau réglage) ;
-        //   - « Fermer » referme le panneau et appelle onClose(index).
+        //   - « Terminé » referme le panneau et appelle onClose(index).
         // Les valeurs choisies se lisent avec CurrentSettings().
         void ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index);
 
@@ -421,19 +425,16 @@ namespace companion::ui {
         void WakeBacklight();                   // remet la luminosité réglée (verrou déjà pris)
 
         // ---- Les réglages ----
-        static constexpr int kIdleChoices = 4;
-        static constexpr int kOffChoices = 4;
         lv_obj_t* settings_ = nullptr;          // le panneau
         lv_obj_t* volumeSlider_ = nullptr;
         lv_obj_t* volumeValue_ = nullptr;
         lv_obj_t* brightnessSlider_ = nullptr;
         lv_obj_t* brightnessValue_ = nullptr;
-        lv_obj_t* idleButtons_[kIdleChoices] = {};
-        lv_obj_t* idleLabels_[kIdleChoices] = {};
+        lv_obj_t* idleValue_ = nullptr;         // la durée écrite sur le bouton « Horloge de veille »
         lv_obj_t* standbySwitch_ = nullptr;     // l'interrupteur « Veille automatique »
         lv_obj_t* offText_ = nullptr;           // le mot « Écran éteint après »
-        lv_obj_t* offButtons_[kOffChoices] = {};
-        lv_obj_t* offLabels_[kOffChoices] = {};
+        lv_obj_t* offButton_ = nullptr;         // son bouton
+        lv_obj_t* offValue_ = nullptr;          // la durée écrite dessus
         // Les valeurs en cours : écrites par la tâche de LVGL, lues par celle du LLM.
         std::atomic<int> settingVolume_{60};
         std::atomic<int> settingBrightness_{80};
