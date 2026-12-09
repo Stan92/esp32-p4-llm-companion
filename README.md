@@ -42,9 +42,9 @@ Ce n'est pas un assistant généraliste : il ne connaît que les dix intentions 
 | Prévisions | Le code dessine 24 heures et 3 jours ; le modèle les commente (`get_forecast`, `get_rain`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité et gaz des dernières 24 heures |
-| Réglages | Volume, luminosité, délai de l'horloge de veille |
+| Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran |
 
-S'y ajoutent une horloge de veille (numérique ou analogique), une alerte spontanée quand l'air se dégrade, de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
+S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume), une alerte spontanée quand l'air se dégrade, de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 
 Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>get_weather()`, le code exécute l'outil et ajoute `<result>meteo=pluie;temp_ext=9>`, puis le modèle écrit la phrase : « Il pleut et il fait 9 degrés : prends un parapluie ! ». Environ 0,6 seconde sur la carte.
 

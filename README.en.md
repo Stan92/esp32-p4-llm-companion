@@ -44,9 +44,9 @@ It is not a general-purpose assistant: it only knows the ten intents it was trai
 | Forecast | The code draws 24 hours and 3 days; the model comments on them (`get_forecast`, `get_rain`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity and gas over the last 24 hours |
-| Settings | Volume, brightness, idle-clock delay |
+| Settings | Volume, brightness, idle-clock delay, automatic screen standby |
 
-On top of that: an idle clock (digital or analog), a spontaneous alert when the air gets worse, short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
+On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it), a spontaneous alert when the air gets worse, short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 
 A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get_weather()`, the code runs the tool and appends `<result>meteo=pluie;temp_ext=9>`, then the model writes the sentence: "Il pleut et il fait 9 degrés : prends un parapluie !" (it is raining and 9 degrees: take an umbrella). About 0.6 second on the board.
 

@@ -238,13 +238,16 @@ namespace companion::ui {
             int volume = 60;        // le son, de 0 (muet) à 100
             int brightness = 80;    // la luminosité de l'écran, de 10 à 100
             int idleSeconds = 60;   // délai avant l'horloge de veille ; 0 = jamais
+            bool autoStandby = true;   // la veille automatique de l'écran (atténuation, puis extinction)
+            int offSeconds = 15 * 60;  // délai avant l'extinction de l'écran ; 0 = jamais (il reste atténué)
         };
 
         // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
         using ValueHandler = void (*)(int value);
 
         // Recouvre tout l'écran du panneau des réglages : deux curseurs (volume, luminosité),
-        // quatre choix pour la veille, et un bouton « Fermer ».
+        // quatre choix pour l'horloge de veille, un interrupteur « Veille automatique » avec
+        // quatre choix pour l'extinction de l'écran, et un bouton « Fermer ».
         //   - la luminosité s'applique à l'écran pendant que le doigt glisse ;
         //   - onVolume(volume) est appelée quand le doigt lâche le curseur du volume (pour
         //     faire entendre le nouveau réglage) ;
@@ -260,6 +263,24 @@ namespace companion::ui {
 
         // Règle la luminosité de l'écran, de 10 à 100 (au démarrage, avec la valeur gardée).
         void SetBrightness(int percent);
+
+        // ---- L'économie d'écran ----
+        //
+        // Le rétroéclairage est ce qui consomme le plus sur un écran : on le baisse quand
+        // personne ne regarde. Deux niveaux :
+        //   - off = false : écran ATTÉNUÉ, ce qui est affiché reste lisible dans la pénombre ;
+        //   - off = true  : écran ÉTEINT, tout noir.
+        // Dans les deux cas un voile invisible recouvre l'écran et capte le doigt : le
+        // premier toucher ne fait que rallumer (il n'atteint ni tuile ni bouton), puis
+        // appelle onWake(index) (tâche LVGL : rester bref).
+        // On peut appeler EnterStandby une seconde fois pour passer d'un niveau à l'autre.
+        void EnterStandby(bool off, TileHandler onWake, int index);
+
+        // Rallume l'écran à la luminosité réglée et retire le voile (sans effet sinon).
+        void LeaveStandby();
+
+        // L'écran est-il atténué ou éteint ? Redevient false dès qu'un doigt l'a rallumé.
+        bool InStandby() const { return standby_; }
 
         // ---- Copie d'écran (outil de mise au point) ----
         // Photographie ce que l'écran montre et l'écrit dans les logs, pour que le PC en
@@ -359,6 +380,7 @@ namespace companion::ui {
         static void OnIdleHandsTimer(lv_timer_t* timer);
         static void OnIdleTapTimeout(lv_timer_t* timer);
         void ApplyIdleMode();                   // montre le bon aspect
+        void ApplyIdlePalette(bool vivid);      // couleurs normales, ou vives pour l'écran atténué
         void MoveHands();                       // place les trois aiguilles
 
         // ---- Les courbes ----
@@ -389,8 +411,18 @@ namespace companion::ui {
         static void OnForecastClicked(lv_event_t* event);
         void CreateForecast();
 
+        // ---- L'économie d'écran ----
+        lv_obj_t* standbyCover_ = nullptr;      // le voile invisible qui capte le doigt
+        std::atomic<bool> standby_{false};      // écran atténué ou éteint (lu aussi par la tâche du LLM)
+        TileHandler standbyHandler_ = nullptr;
+        int standbyIndex_ = 0;
+        static void OnStandbyPressed(lv_event_t* event);
+        static void OnStandbyClicked(lv_event_t* event);
+        void WakeBacklight();                   // remet la luminosité réglée (verrou déjà pris)
+
         // ---- Les réglages ----
         static constexpr int kIdleChoices = 4;
+        static constexpr int kOffChoices = 4;
         lv_obj_t* settings_ = nullptr;          // le panneau
         lv_obj_t* volumeSlider_ = nullptr;
         lv_obj_t* volumeValue_ = nullptr;
@@ -398,10 +430,16 @@ namespace companion::ui {
         lv_obj_t* brightnessValue_ = nullptr;
         lv_obj_t* idleButtons_[kIdleChoices] = {};
         lv_obj_t* idleLabels_[kIdleChoices] = {};
+        lv_obj_t* standbySwitch_ = nullptr;     // l'interrupteur « Veille automatique »
+        lv_obj_t* offText_ = nullptr;           // le mot « Écran éteint après »
+        lv_obj_t* offButtons_[kOffChoices] = {};
+        lv_obj_t* offLabels_[kOffChoices] = {};
         // Les valeurs en cours : écrites par la tâche de LVGL, lues par celle du LLM.
         std::atomic<int> settingVolume_{60};
         std::atomic<int> settingBrightness_{80};
         std::atomic<int> settingIdleSeconds_{60};
+        std::atomic<bool> settingAutoStandby_{true};
+        std::atomic<int> settingOffSeconds_{15 * 60};
         ValueHandler volumeHandler_ = nullptr;
         TileHandler settingsHandler_ = nullptr;
         int settingsIndex_ = 0;
@@ -409,6 +447,8 @@ namespace companion::ui {
         static void OnVolumeReleased(lv_event_t* event);
         static void OnBrightnessChanged(lv_event_t* event);
         static void OnIdleChoiceClicked(lv_event_t* event);
+        static void OnStandbySwitchChanged(lv_event_t* event);
+        static void OnOffChoiceClicked(lv_event_t* event);
         static void OnSettingsCloseClicked(lv_event_t* event);
         void CreateSettings();
         void RefreshSettings();                 // remet les libellés et les choix en accord avec les valeurs
