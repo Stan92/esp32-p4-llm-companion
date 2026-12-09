@@ -1635,12 +1635,13 @@ static void AfficherCourbes()
     // Le titre annonce la durée réellement couverte : « 24 heures » serait faux tant que
     // la carte n'a pas mesuré pendant une journée entière.
     char titrePanneau[40];
-    const int heures = minutes / 60;
+    // Arrondie à l'heure la plus proche : 1 h 58 s'annonce « 2 heures », pas « 1 heure ».
+    const int heures = (minutes + 30) / 60;
     if (nombre < 2)
     {
         snprintf(titrePanneau, sizeof(titrePanneau), "Courbes");
     }
-    else if (heures < 1)
+    else if (minutes < 60)
     {
         snprintf(titrePanneau, sizeof(titrePanneau), "Derni\xC3\xA8res %d minutes", std::max(minutes, 2));
     }
