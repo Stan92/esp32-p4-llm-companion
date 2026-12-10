@@ -103,10 +103,11 @@ namespace companion::ui {
 
         // ---- Les courbes ----
         constexpr int kCurveTop = 44;         // la première courbe commence sous le titre
-        constexpr int kCurveBlock = 132;      // hauteur d'un bloc : titre de la courbe + graphique
-        constexpr int kCurveHeight = 100;     // hauteur du graphique seul
+        constexpr int kCurveBlock = 100;      // hauteur d'un bloc : titre de la courbe + graphique
+        constexpr int kCurveHeight = 72;      // hauteur du graphique seul
+        constexpr uint32_t kColorPressure = 0xC9A0F5;   // la courbe de pression (violet)
         // Une couleur par courbe : température (ambre), humidité (bleu), air (vert).
-        constexpr uint32_t kCurveColors[3] = {kColorSelected, kColorAccent, kColorOk};
+        constexpr uint32_t kCurveColors[4] = {kColorSelected, kColorAccent, kColorOk, kColorPressure};
 
         constexpr const char* kThinkingText = "Je réfléchis...";
 
@@ -1482,7 +1483,7 @@ namespace companion::ui {
             lv_obj_set_style_bg_color(chart, lv_color_hex(kColorCard), 0);
             lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(chart, 10, 0);
-            lv_obj_set_style_pad_all(chart, 8, 0);                  // marge entre le bord et le tracé
+            lv_obj_set_style_pad_all(chart, 7, 0);                  // marge entre le bord et le tracé
             lv_obj_remove_flag(chart, LV_OBJ_FLAG_CLICKABLE);       // l'appui traverse jusqu'au panneau
             lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
             lv_chart_set_div_line_count(chart, 3, 0);               // trois lignes horizontales, aucune verticale

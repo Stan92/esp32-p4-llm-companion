@@ -11,8 +11,13 @@ namespace companion::sensors {
     // Fonctions et constantes internes à ce fichier (≈ membres « private static » en C#).
     namespace {
 
-        // La signature d'un en-tête de secteur : les lettres « HIS1 ».
-        constexpr uint8_t kMagic[4] = {'H', 'I', 'S', '1'};
+        // La signature d'un en-tête de secteur : les lettres « HIS », puis le numéro
+        // du format des cases (il change chaque fois qu'on ajoute un champ).
+        constexpr uint8_t kMagic[4] = {'H', 'I', 'S', '2'};
+
+        // Les octets d'une case couverts par la somme de contrôle : tous sauf les deux
+        // derniers, qui la contiennent.
+        constexpr int kCheckedBytes = static_cast<int>(HistoryStore::kRecordSize) - 2;
 
         // Écrit un entier de 16 ou 32 bits octet par octet, poids faible en premier.
         // On le fait à la main plutôt que de recopier la structure telle quelle : le
@@ -39,20 +44,20 @@ namespace companion::sensors {
             return static_cast<uint32_t>(Get16(bytes)) | (static_cast<uint32_t>(Get16(bytes + 2)) << 16);
         }
 
-        // La somme de contrôle d'une mesure : la somme de ses dix premiers octets,
+        // La somme de contrôle d'une mesure : la somme de ses douze premiers octets,
         // chacun multiplié par son rang (un octet déplacé change donc le résultat),
         // plus une constante. Elle sert à reconnaître une case à moitié écrite.
         uint16_t Checksum(const uint8_t* record)
         {
             uint32_t sum = 0x5A5A;
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < kCheckedBytes; i++)
             {
                 sum += static_cast<uint32_t>(record[i]) * static_cast<uint32_t>(i + 1);
             }
             return static_cast<uint16_t>(sum & 0xFFFF);
         }
 
-        // Une case jamais écrite depuis l'effacement de son secteur : douze octets à 0xFF.
+        // Une case jamais écrite depuis l'effacement de son secteur : tous ses octets à 0xFF.
         bool IsBlank(const uint8_t* record)
         {
             for (size_t i = 0; i < HistoryStore::kRecordSize; i++)
@@ -71,13 +76,14 @@ namespace companion::sensors {
             Put16(record + 4, static_cast<uint16_t>(sample.temperatureTenths));
             Put16(record + 6, static_cast<uint16_t>(sample.humidity));
             Put16(record + 8, static_cast<uint16_t>(sample.gasHundredOhms));
-            Put16(record + 10, Checksum(record));
+            Put16(record + 10, sample.pressureTenths);
+            Put16(record + kCheckedBytes, Checksum(record));
         }
 
         // false : la case est vierge ou abîmée.
         bool Decode(const uint8_t* record, HistorySample& sample)
         {
-            if (IsBlank(record) || Get16(record + 10) != Checksum(record))
+            if (IsBlank(record) || Get16(record + kCheckedBytes) != Checksum(record))
             {
                 return false;
             }
@@ -86,6 +92,7 @@ namespace companion::sensors {
             sample.temperatureTenths = static_cast<int16_t>(Get16(record + 4));
             sample.humidity = static_cast<int16_t>(Get16(record + 6));
             sample.gasHundredOhms = static_cast<int16_t>(Get16(record + 8));
+            sample.pressureTenths = Get16(record + 10);
             return true;
         }
 

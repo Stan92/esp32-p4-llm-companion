@@ -21,7 +21,7 @@
 <style>
   :root {
     --fond: #0E141B; --carte: #16202A; --tuile: #1D2B38; --texte: #EEF2F5; --gris: #9FB0BD;
-    --bleu: #7CC4F0; --ambre: #FFC857; --vert: #5BD08A; --rouge: #FF8A7A; --grille: #24323F;
+    --bleu: #7CC4F0; --ambre: #FFC857; --vert: #5BD08A; --rouge: #FF8A7A; --violet: #C9A0F5; --grille: #24323F;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }   /* un élément caché le reste, quelle que soit sa classe */
@@ -115,6 +115,7 @@
   <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--ambre)">Température</span><span class="discret" id="resume-0"></span></div><svg id="courbe-0" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de la température"></svg><div class="heures" id="heures-0"></div></div>
   <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--bleu)">Humidité</span><span class="discret" id="resume-1"></span></div><svg id="courbe-1" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de l'humidité"></svg><div class="heures" id="heures-1"></div></div>
   <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--vert)">Gaz</span><span class="discret" id="resume-2"></span></div><svg id="courbe-2" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de la mesure de gaz"></svg><div class="heures" id="heures-2"></div></div>
+  <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--violet)">Pression</span><span class="discret" id="resume-3"></span></div><svg id="courbe-3" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de la pression"></svg><div class="heures" id="heures-3"></div></div>
 
   </div>
 
@@ -122,7 +123,7 @@
   <div class="carte journal">
     <div>
       <b>Toutes les mesures gardées par la carte</b><br>
-      <span class="discret">Une mesure toutes les cinq minutes, sur 75 jours au plus, conservée même carte éteinte.</span>
+      <span class="discret">Une mesure toutes les cinq minutes, sur 65 jours au plus, conservée même carte éteinte.</span>
     </div>
     <a class="bouton" href="/journal.csv">Télécharger en CSV</a>
   </div>
@@ -238,13 +239,14 @@ async function lireEtat() {
 // Les courbes
 // ---------------------------------------------------------------------------
 // Chaque mesure reçue est un tableau [heure, température en dixièmes, humidité, gaz en
-// centaines d'ohms]. Une courbe est dessinée en SVG dans un cadre de 300 sur 80 ; le
+// centaines d'ohms, pression en dixièmes d'hectopascal]. Une courbe est dessinée en SVG dans un cadre de 300 sur 80 ; le
 // navigateur l'étire à la largeur de la carte. Une mesure absente (gaz à 0 pendant la
 // mise en chauffe du capteur) coupe le trait au lieu de le faire plonger.
 const courbes = [
   { colonne: 1, diviseur: 10, decimales: 1, unite: "°", couleur: "var(--ambre)" },
   { colonne: 2, diviseur: 1, decimales: 0, unite: " %", couleur: "var(--bleu)" },
   { colonne: 3, diviseur: 10, decimales: 0, unite: " kilo-ohms", couleur: "var(--vert)", absent: 0 },
+  { colonne: 4, diviseur: 10, decimales: 1, unite: " hPa", couleur: "var(--violet)", absent: 0 },
 ];
 
 function dessiner(numero, mesures) {
@@ -272,7 +274,7 @@ function dessiner(numero, mesures) {
 
   $("courbe-" + numero).innerHTML = grille + '<path d="' + trait + '" fill="none" stroke="' + c.couleur +
     '" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
-  $("resume-" + numero).textContent = "de " + virgule(bas, c.decimales) + c.unite.replace("kilo-ohms", "").trimEnd() +
+  $("resume-" + numero).textContent = "de " + virgule(bas, c.decimales) + c.unite.replace(/kilo-ohms|hPa/, "").trimEnd() +
     " à " + virgule(haut, c.decimales) + c.unite;
 }
 
