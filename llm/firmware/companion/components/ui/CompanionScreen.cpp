@@ -118,6 +118,7 @@ namespace companion::ui {
         const lv_font_t* fontComment = nullptr;   // Medium 17 : le commentaire des prévisions
         const lv_font_t* fontTitle = nullptr;     // SemiBold 18 : temps restant, boutons de la visée
         const lv_font_t* fontClock = nullptr;     // SemiBold 88 : l'heure de l'horloge de veille
+        const lv_font_t* fontDigits = nullptr;    // SemiBold 44 : l'heure du réveil, dans son panneau
 
         // La description de chaque icône pour LVGL (taille, format, adresse des points).
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
@@ -128,6 +129,7 @@ namespace companion::ui {
         lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
         lv_image_dsc_t iconBarometer = {};
         lv_image_dsc_t iconClose = {};        // la croix qui referme un panneau
+        lv_image_dsc_t iconBell = {};         // la cloche : le réveil est activé
         lv_image_dsc_t iconArrows[2] = {};    // la pression baisse, la pression monte
 
         // L'image de la caméra (écran de visée).
@@ -287,7 +289,8 @@ namespace companion::ui {
         DisplayLock lock;
 
         // Les polices. Un chemin par fichier, gardé pour toute la vie du programme ("static").
-        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock, pathLabel, pathComment;
+        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock, pathLabel, pathComment,
+            pathDigits;
         fontPhrase = LoadFont(pathPhrase, kMediumStart, kMediumEnd, 20);
         fontSmall = LoadFont(pathSmall, kRegularStart, kRegularEnd, 13);
         fontSmallBold = LoadFont(pathSmallBold, kSemiBoldStart, kSemiBoldEnd, 13);
@@ -295,6 +298,7 @@ namespace companion::ui {
         fontClock = LoadFont(pathClock, kSemiBoldStart, kSemiBoldEnd, 88);
         fontLabel = LoadFont(pathLabel, kMediumStart, kMediumEnd, 15);
         fontComment = LoadFont(pathComment, kMediumStart, kMediumEnd, 17);
+        fontDigits = LoadFont(pathDigits, kSemiBoldStart, kSemiBoldEnd, 44);
         if (fontPhrase == nullptr || fontSmall == nullptr || fontSmallBold == nullptr || fontTitle == nullptr ||
             fontClock == nullptr || fontLabel == nullptr)
         {
@@ -327,6 +331,7 @@ namespace companion::ui {
         DescribeIcon(iconWeather[5], icons::kDayFog, icons::kDayFogSize);
         DescribeIcon(iconBarometer, icons::kBarometer, icons::kBarometerSize);
         DescribeIcon(iconClose, icons::kClose, icons::kCloseSize);
+        DescribeIcon(iconBell, icons::kBell, icons::kBellSize);
         DescribeIcon(iconArrows[0], icons::kArrowDown, icons::kArrowDownSize);
         DescribeIcon(iconArrows[1], icons::kArrowUp, icons::kArrowUpSize);
 
@@ -362,6 +367,12 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_label_set_text(clockLabel_, text.c_str());
+        if (alarmBell_ != nullptr)
+        {
+            // La cloche du réveil reste collée à droite de l'heure, dont la largeur change.
+            lv_obj_update_layout(clockLabel_);
+            lv_obj_align_to(alarmBell_, clockLabel_, LV_ALIGN_OUT_RIGHT_MID, 8, 0);
+        }
     }
 
     void CompanionScreen::ShowWifiButton(TileHandler handler, int index)
@@ -469,7 +480,8 @@ namespace companion::ui {
         // de la veille de l'écran. Une scène animée sous un panneau ferait redessiner ce
         // panneau trente fois par seconde pour rien.
         bool covered = false;
-        for (lv_obj_t* cover : {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, standbyCover_})
+        for (lv_obj_t* cover :
+             {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, alarm_, ringing_, standbyCover_})
         {
             // Un panneau pas encore créé vaut nullptr.
             covered = covered || (cover != nullptr && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN));
@@ -2068,6 +2080,32 @@ namespace companion::ui {
             return label;
         }
 
+        // Un interrupteur (≈ ToggleSwitch) aux couleurs de l'écran, de 48 sur 28.
+        lv_obj_t* CreateSwitch(lv_obj_t* parent, int x, int y)
+        {
+            lv_obj_t* toggle = lv_switch_create(parent);
+            lv_obj_remove_style_all(toggle);
+            lv_obj_set_size(toggle, 48, 28);
+            lv_obj_set_pos(toggle, x, y);
+            // La piste, sombre ; elle devient bleue quand l'interrupteur est sur « oui ».
+            // Un style peut ne valoir que pour une partie de l'objet ET un état : on additionne les deux.
+            const lv_style_selector_t checkedTrack =
+                static_cast<lv_style_selector_t>(LV_PART_INDICATOR) | static_cast<lv_style_selector_t>(LV_STATE_CHECKED);
+            lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(toggle, lv_color_hex(kColorTile), LV_PART_MAIN);
+            lv_obj_set_style_radius(toggle, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, checkedTrack);
+            lv_obj_set_style_bg_color(toggle, lv_color_hex(kColorAccent), checkedTrack);
+            lv_obj_set_style_radius(toggle, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+            // Le bouton rond, un peu plus petit que la piste.
+            lv_obj_set_style_bg_opa(toggle, LV_OPA_COVER, LV_PART_KNOB);
+            lv_obj_set_style_bg_color(toggle, lv_color_hex(kColorText), LV_PART_KNOB);
+            lv_obj_set_style_radius(toggle, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+            lv_obj_set_style_pad_all(toggle, -3, LV_PART_KNOB);
+            lv_obj_set_ext_click_area(toggle, 12);
+            return toggle;
+        }
+
         // Un bouton de durée : un rectangle arrondi, la durée à gauche, une pointe à droite.
         // Rend le libellé de la durée par "value".
         lv_obj_t* CreateDurationButton(lv_obj_t* card, int rowY, lv_obj_t*& value)
@@ -2153,26 +2191,7 @@ namespace companion::ui {
         // Ligne 4 : la veille automatique de l'écran, un interrupteur (≈ ToggleSwitch).
         CreateChip(card, y, kSettingsValueRow, iconSettings[3]);
         CreateRowLabel(card, y, "Veille automatique");
-        standbySwitch_ = lv_switch_create(card);
-        lv_obj_remove_style_all(standbySwitch_);
-        lv_obj_set_size(standbySwitch_, 48, 28);
-        lv_obj_set_pos(standbySwitch_, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
-        // La piste, sombre ; elle devient bleue quand l'interrupteur est sur « oui ».
-        // Un style peut ne valoir que pour une partie de l'objet ET un état : on additionne les deux.
-        const lv_style_selector_t checkedTrack =
-            static_cast<lv_style_selector_t>(LV_PART_INDICATOR) | static_cast<lv_style_selector_t>(LV_STATE_CHECKED);
-        lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorTile), LV_PART_MAIN);
-        lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, checkedTrack);
-        lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorAccent), checkedTrack);
-        lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-        // Le bouton rond, un peu plus petit que la piste.
-        lv_obj_set_style_bg_opa(standbySwitch_, LV_OPA_COVER, LV_PART_KNOB);
-        lv_obj_set_style_bg_color(standbySwitch_, lv_color_hex(kColorText), LV_PART_KNOB);
-        lv_obj_set_style_radius(standbySwitch_, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-        lv_obj_set_style_pad_all(standbySwitch_, -3, LV_PART_KNOB);
-        lv_obj_set_ext_click_area(standbySwitch_, 12);
+        standbySwitch_ = CreateSwitch(card, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
         lv_obj_add_event_cb(standbySwitch_, OnStandbySwitchChanged, LV_EVENT_VALUE_CHANGED, this);
         y += kSettingsValueRow;
         CreateDivider(card, y++);
@@ -2444,8 +2463,13 @@ namespace companion::ui {
         lv_slider_set_value(brightnessSlider_, settingBrightness_, LV_ANIM_OFF);
         RefreshSettings();
 
-        lv_obj_move_foreground(settings_);
-        lv_obj_set_hidden(settings_, false);
+        // Déjà à l'écran (les valeurs viennent de changer par la page web) : une simple
+        // mise à jour, sans le repasser devant le panneau du code QR.
+        if (lv_obj_has_flag(settings_, LV_OBJ_FLAG_HIDDEN))
+        {
+            lv_obj_move_foreground(settings_);
+            lv_obj_set_hidden(settings_, false);
+        }
         UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
@@ -2474,6 +2498,439 @@ namespace companion::ui {
             lv_obj_set_hidden(webPanel_, true);   // le panneau du code QR se referme avec les réglages
         }
         UpdateScene();   // la scène météo se met en pause ou reprend
+    }
+
+    // -----------------------------------------------------------------------
+    // Le réveil : l'heure cliquable de la barre d'état, le panneau, la sonnerie
+    // -----------------------------------------------------------------------
+    namespace {
+        // Le panneau : deux cartes sous l'en-tête. Dans la première, les heures et les
+        // minutes, chacune dans une colonne (bouton +, deux chiffres, bouton -).
+        constexpr int kAlarmTimeCardHeight = 180;
+        constexpr int kAlarmColumnWidth = 72;
+        constexpr int kAlarmStepHeight = 40;      // hauteur d'un bouton + ou -
+        constexpr int kAlarmDigitsY = 16 + kAlarmStepHeight + 6;
+        constexpr int kAlarmDigitsHeight = 56;
+        constexpr int kAlarmColumnGap = 24;       // l'écart entre les deux colonnes, où se loge le « : »
+        constexpr int kAlarmMinuteStep = 5;       // les minutes avancent de cinq en cinq
+        constexpr int kAlarmOptionsY = kSettingsCardY + kAlarmTimeCardHeight + 10;
+        constexpr int kAlarmSwitchRow = 58;
+        constexpr int kAlarmDay = 32;             // diamètre d'une pastille de jour
+        constexpr int kAlarmDayPitch = 39;        // d'une pastille à la suivante
+        constexpr int kAlarmOptionsHeight = kAlarmSwitchRow + 1 + 36 + kAlarmDay + 14;
+
+        // Ce que fait un bouton + ou - : la colonne (heures ou minutes) et le sens. La valeur
+        // est rangée dans le « user data » du bouton, où le gestionnaire la retrouve.
+        enum AlarmStep : intptr_t { HourUp = 0, HourDown = 1, MinuteUp = 2, MinuteDown = 3 };
+
+        // Les lettres des jours, lundi en premier.
+        const char* const kDayLetters[7] = {"L", "M", "M", "J", "V", "S", "D"};
+    }
+
+    void CompanionScreen::ShowClockButton(TileHandler handler, int index)
+    {
+        if (!started_ || clockHandler_ != nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        clockHandler_ = handler;
+        clockIndex_ = index;
+
+        // Une boîte invisible sur la moitié gauche de la barre : plus facile à toucher que
+        // les lettres de l'heure.
+        lv_obj_t* zone = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(zone, 190, kBarHeight);
+        lv_obj_set_pos(zone, 0, 0);
+        lv_obj_add_flag(zone, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(zone, OnClockClicked, LV_EVENT_CLICKED, this);
+
+        // La cloche, cachée tant que le réveil n'est pas activé.
+        alarmBell_ = CreateIcon(lv_screen_active(), iconBell, kColorSelected);
+        lv_obj_set_hidden(alarmBell_, true);
+        lv_obj_align_to(alarmBell_, clockLabel_, LV_ALIGN_OUT_RIGHT_MID, 8, 0);
+    }
+
+    void CompanionScreen::OnClockClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris : seulement prévenir.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->clockHandler_ != nullptr)
+        {
+            screen->clockHandler_(screen->clockIndex_);
+        }
+    }
+
+    void CompanionScreen::SetAlarmArmed(bool armed)
+    {
+        if (!started_ || alarmBell_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(alarmBell_, !armed);
+        // L'heure a pu changer de largeur depuis la dernière fois : la cloche la suit.
+        lv_obj_update_layout(clockLabel_);
+        lv_obj_align_to(alarmBell_, clockLabel_, LV_ALIGN_OUT_RIGHT_MID, 8, 0);
+    }
+
+    void CompanionScreen::CreateAlarm()
+    {
+        // Un panneau plein écran, qui ne se referme que par son bouton.
+        alarm_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(alarm_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(alarm_, 0, 0);
+        lv_obj_add_flag(alarm_, LV_OBJ_FLAG_CLICKABLE);
+
+        // --- L'en-tête ---
+        lv_obj_t* title = CreateLabel(alarm_, fontTitle, kColorText, "R\xC3\xA9veil");
+        lv_obj_set_pos(title, kMargin + 4, kSettingsHeaderY + 9);
+
+        lv_obj_t* close = lv_button_create(alarm_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, 40, 40);
+        lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsHeaderY);
+        lv_obj_set_style_radius(close, 12, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_center(CreateIcon(close, iconClose, kColorText));
+        lv_obj_add_event_cb(close, OnAlarmCloseClicked, LV_EVENT_CLICKED, this);
+
+        // --- La carte de l'heure : deux colonnes de part et d'autre du « : » ---
+        lv_obj_t* timeCard = CreateBox(alarm_, kColorCard, 16);
+        lv_obj_set_size(timeCard, kContentWidth, kAlarmTimeCardHeight);
+        lv_obj_set_pos(timeCard, kMargin, kSettingsCardY);
+
+        const int hourX = kContentWidth / 2 - kAlarmColumnGap / 2 - kAlarmColumnWidth;
+        const int minuteX = kContentWidth / 2 + kAlarmColumnGap / 2;
+        const int downY = kAlarmDigitsY + kAlarmDigitsHeight + 6;
+
+        // Un bouton + ou - : "step" dit ce qu'il fait. Maintenu, il se répète.
+        auto createStep = [this, timeCard](int x, int y, const char* sign, AlarmStep step) {
+            lv_obj_t* button = CreateBox(timeCard, kColorTile, 12);
+            lv_obj_set_size(button, kAlarmColumnWidth, kAlarmStepHeight);
+            lv_obj_set_pos(button, x, y);
+            lv_obj_set_style_bg_color(button, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_ext_click_area(button, 6);
+            lv_obj_center(CreateLabel(button, fontTitle, kColorText, sign));
+            // Chaque objet LVGL peut porter une valeur libre (≈ la propriété Tag d'un contrôle).
+            lv_obj_set_user_data(button, reinterpret_cast<void*>(static_cast<intptr_t>(step)));
+            lv_obj_add_event_cb(button, OnAlarmStepClicked, LV_EVENT_SHORT_CLICKED, this);
+            lv_obj_add_event_cb(button, OnAlarmStepClicked, LV_EVENT_LONG_PRESSED_REPEAT, this);
+        };
+        createStep(hourX, 16, "+", HourUp);
+        createStep(hourX, downY, "-", HourDown);
+        createStep(minuteX, 16, "+", MinuteUp);
+        createStep(minuteX, downY, "-", MinuteDown);
+
+        // Les chiffres : chacun dans une boîte de la largeur de sa colonne, pour rester
+        // centré quel que soit le nombre affiché.
+        auto createDigits = [timeCard](int x) {
+            lv_obj_t* digits = CreateLabel(timeCard, fontDigits, kColorText, "00");
+            lv_obj_set_width(digits, kAlarmColumnWidth);
+            lv_obj_set_style_text_align(digits, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_pos(digits, x, kAlarmDigitsY);
+            return digits;
+        };
+        alarmHour_ = createDigits(hourX);
+        alarmMinute_ = createDigits(minuteX);
+        lv_obj_t* colon = CreateLabel(timeCard, fontDigits, kColorMuted, ":");
+        lv_obj_set_width(colon, kAlarmColumnGap);
+        lv_obj_set_style_text_align(colon, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(colon, hourX + kAlarmColumnWidth, kAlarmDigitsY - 3);
+
+        // --- La carte des options : l'interrupteur, puis les jours ---
+        lv_obj_t* options = CreateBox(alarm_, kColorCard, 16);
+        lv_obj_set_size(options, kContentWidth, kAlarmOptionsHeight);
+        lv_obj_set_pos(options, kMargin, kAlarmOptionsY);
+
+        lv_obj_set_pos(CreateLabel(options, fontLabel, kColorText, "R\xC3\xA9veil activ\xC3\xA9"), kSettingsPad,
+                       (kAlarmSwitchRow - 18) / 2);
+        alarmSwitch_ = CreateSwitch(options, kContentWidth - kSettingsPad - 48, (kAlarmSwitchRow - 28) / 2);
+        lv_obj_add_event_cb(alarmSwitch_, OnAlarmSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+
+        lv_obj_t* divider = CreateBox(options, kColorGrid, 0);
+        lv_obj_set_size(divider, kContentWidth - 2 * kSettingsPad, 1);
+        lv_obj_set_pos(divider, kSettingsPad, kAlarmSwitchRow);
+
+        lv_obj_set_pos(CreateLabel(options, fontSmall, kColorMuted, "Jours"), kSettingsPad, kAlarmSwitchRow + 12);
+        for (int day = 0; day < 7; day++)
+        {
+            lv_obj_t* chip = CreateBox(options, kColorTile, LV_RADIUS_CIRCLE);
+            lv_obj_set_size(chip, kAlarmDay, kAlarmDay);
+            lv_obj_set_pos(chip, kSettingsPad + day * kAlarmDayPitch, kAlarmSwitchRow + 1 + 36);
+            lv_obj_add_flag(chip, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_ext_click_area(chip, 3);
+            lv_obj_set_user_data(chip, reinterpret_cast<void*>(static_cast<intptr_t>(day)));
+            lv_obj_add_event_cb(chip, OnAlarmDayClicked, LV_EVENT_CLICKED, this);
+            alarmDays_[day] = chip;
+            alarmDayLetters_[day] = CreateLabel(chip, fontSmallBold, kColorMuted, kDayLetters[day]);
+            lv_obj_center(alarmDayLetters_[day]);
+        }
+
+        // --- Sous les cartes : la prochaine sonnerie ---
+        alarmHint_ = CreateLabel(alarm_, fontSmall, kColorMuted, "");
+        lv_obj_set_width(alarmHint_, kContentWidth);
+        lv_obj_set_style_text_align(alarmHint_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(alarmHint_, kMargin, kAlarmOptionsY + kAlarmOptionsHeight + 16);
+    }
+
+    void CompanionScreen::RefreshAlarm()
+    {
+        lv_label_set_text_fmt(alarmHour_, "%02d", alarmHourValue_.load());
+        lv_label_set_text_fmt(alarmMinute_, "%02d", alarmMinuteValue_.load());
+
+        if (alarmEnabled_)
+        {
+            lv_obj_add_state(alarmSwitch_, LV_STATE_CHECKED);
+        }
+        else
+        {
+            lv_obj_remove_state(alarmSwitch_, LV_STATE_CHECKED);
+        }
+
+        // Un jour coché : pastille bleue, lettre sombre. Un jour libre : l'inverse.
+        const int days = alarmDaysValue_;
+        for (int day = 0; day < 7; day++)
+        {
+            const bool chosen = (days & (1 << day)) != 0;
+            lv_obj_set_style_bg_color(alarmDays_[day], lv_color_hex(chosen ? kColorAccent : kColorTile), 0);
+            lv_obj_set_style_text_color(alarmDayLetters_[day], lv_color_hex(chosen ? kColorBackground : kColorMuted), 0);
+        }
+    }
+
+    void CompanionScreen::OnAlarmStepClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris. Les heures tournent de 23 à 0, les minutes de 55 à 0.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        auto* button = static_cast<lv_obj_t*>(lv_event_get_target(event));
+        switch (static_cast<AlarmStep>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(button))))
+        {
+            case HourUp:   screen->alarmHourValue_ = (screen->alarmHourValue_ + 1) % 24; break;
+            case HourDown: screen->alarmHourValue_ = (screen->alarmHourValue_ + 23) % 24; break;
+            case MinuteUp:
+                // Une minute réglée ailleurs à la minute près (07:03) rejoint d'abord le multiple de cinq.
+                screen->alarmMinuteValue_ = (screen->alarmMinuteValue_ / kAlarmMinuteStep * kAlarmMinuteStep + kAlarmMinuteStep) % 60;
+                break;
+            default:
+            {
+                const int minute = screen->alarmMinuteValue_;
+                const int rounded = minute % kAlarmMinuteStep == 0 ? minute - kAlarmMinuteStep : minute / kAlarmMinuteStep * kAlarmMinuteStep;
+                screen->alarmMinuteValue_ = (rounded + 60) % 60;
+                break;
+            }
+        }
+
+        screen->RefreshAlarm();
+        if (screen->alarmHandler_ != nullptr)
+        {
+            screen->alarmHandler_(screen->alarmChangeIndex_);
+        }
+    }
+
+    void CompanionScreen::OnAlarmSwitchChanged(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->alarmEnabled_ = lv_obj_has_state(screen->alarmSwitch_, LV_STATE_CHECKED);
+        if (screen->alarmHandler_ != nullptr)
+        {
+            screen->alarmHandler_(screen->alarmChangeIndex_);
+        }
+    }
+
+    void CompanionScreen::OnAlarmDayClicked(lv_event_t* event)
+    {
+        // Un toucher sur une pastille coche ou décoche ce jour (« ^ » inverse un bit).
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        auto* chip = static_cast<lv_obj_t*>(lv_event_get_target(event));
+        const int day = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(chip)));
+        screen->alarmDaysValue_ = screen->alarmDaysValue_ ^ (1 << day);
+        screen->RefreshAlarm();
+        if (screen->alarmHandler_ != nullptr)
+        {
+            screen->alarmHandler_(screen->alarmChangeIndex_);
+        }
+    }
+
+    void CompanionScreen::OnAlarmCloseClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->alarm_, true);
+        if (screen->alarmHandler_ != nullptr)
+        {
+            screen->alarmHandler_(screen->alarmCloseIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowAlarm(const Alarm& alarm, TileHandler handler, int changeIndex, int closeIndex)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        alarmHandler_ = handler;
+        alarmChangeIndex_ = changeIndex;
+        alarmCloseIndex_ = closeIndex;
+        if (alarm_ == nullptr)
+        {
+            CreateAlarm();
+        }
+
+        alarmEnabled_ = alarm.enabled;
+        alarmHourValue_ = std::clamp(alarm.hour, 0, 23);
+        alarmMinuteValue_ = std::clamp(alarm.minute, 0, 59);
+        alarmDaysValue_ = alarm.days & 0x7F;
+        RefreshAlarm();
+
+        // Déjà à l'écran : une simple mise à jour, sans le repasser devant le reste.
+        if (lv_obj_has_flag(alarm_, LV_OBJ_FLAG_HIDDEN))
+        {
+            lv_obj_move_foreground(alarm_);
+            lv_obj_set_hidden(alarm_, false);
+            UpdateScene();   // la scène météo se met en pause
+        }
+    }
+
+    CompanionScreen::Alarm CompanionScreen::CurrentAlarm() const
+    {
+        Alarm alarm;
+        alarm.enabled = alarmEnabled_;
+        alarm.hour = alarmHourValue_;
+        alarm.minute = alarmMinuteValue_;
+        alarm.days = static_cast<uint8_t>(alarmDaysValue_.load());
+        return alarm;
+    }
+
+    void CompanionScreen::SetAlarmHint(const std::string& text)
+    {
+        if (!started_ || alarm_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_label_set_text(alarmHint_, text.c_str());
+    }
+
+    void CompanionScreen::HideAlarm()
+    {
+        if (!started_ || alarm_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(alarm_, true);
+        UpdateScene();   // la scène météo reprend
+    }
+
+    bool CompanionScreen::AlarmShown() const
+    {
+        if (!started_ || alarm_ == nullptr)
+        {
+            return false;
+        }
+
+        DisplayLock lock;
+        return !lv_obj_has_flag(alarm_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void CompanionScreen::CreateRinging()
+    {
+        // L'écran de sonnerie : rien d'autre que l'heure et deux grands boutons, faciles à
+        // viser les yeux à moitié ouverts.
+        ringing_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(ringing_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(ringing_, 0, 0);
+        lv_obj_add_flag(ringing_, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_align(CreateLabel(ringing_, fontLabel, kColorSelected, "R\xC3\x89VEIL"), LV_ALIGN_TOP_MID, 0, 84);
+        ringingTime_ = CreateLabel(ringing_, fontClock, kColorText, "");
+        lv_obj_align(ringingTime_, LV_ALIGN_TOP_MID, 0, 108);
+        ringingDate_ = CreateLabel(ringing_, fontSmall, kColorMuted, "");
+        lv_obj_align(ringingDate_, LV_ALIGN_TOP_MID, 0, 218);
+
+        // Un grand bouton : "top" sa position, "background" sa couleur, "ink" celle du texte.
+        auto createButton = [this](int top, uint32_t background, uint32_t pressed, uint32_t ink, const char* text,
+                                   lv_event_cb_t handler) {
+            lv_obj_t* button = CreateBox(ringing_, background, 16);
+            lv_obj_set_size(button, kContentWidth, 56);
+            lv_obj_set_pos(button, kMargin, top);
+            lv_obj_set_style_bg_color(button, lv_color_hex(pressed), LV_STATE_PRESSED);
+            lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_center(CreateLabel(button, fontTitle, ink, text));
+            lv_obj_add_event_cb(button, handler, LV_EVENT_CLICKED, this);
+        };
+        createButton(kScreenHeight - 16 - 56 - 10 - 56, kColorAccent, kColorDonePressed, kColorBackground, "Arr\xC3\xAAter",
+                     OnRingingStopClicked);
+        createButton(kScreenHeight - 16 - 56, kColorTile, kColorTilePressed, kColorText, "Reporter de 10 minutes",
+                     OnRingingSnoozeClicked);
+    }
+
+    void CompanionScreen::OnRingingStopClicked(lv_event_t* event)
+    {
+        // L'écran se referme tout de suite ; la sonnerie, elle, est arrêtée par le programme.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->ringing_, true);
+        if (screen->ringingHandler_ != nullptr)
+        {
+            screen->ringingHandler_(screen->ringingStopIndex_);
+        }
+    }
+
+    void CompanionScreen::OnRingingSnoozeClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->ringing_, true);
+        if (screen->ringingHandler_ != nullptr)
+        {
+            screen->ringingHandler_(screen->ringingSnoozeIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowRinging(const std::string& time, const std::string& date, TileHandler handler, int stopIndex,
+                                      int snoozeIndex)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        ringingHandler_ = handler;
+        ringingStopIndex_ = stopIndex;
+        ringingSnoozeIndex_ = snoozeIndex;
+        if (ringing_ == nullptr)
+        {
+            CreateRinging();
+        }
+
+        lv_label_set_text(ringingTime_, time.c_str());
+        lv_label_set_text(ringingDate_, date.c_str());
+        lv_obj_align(ringingTime_, LV_ALIGN_TOP_MID, 0, 108);
+        lv_obj_align(ringingDate_, LV_ALIGN_TOP_MID, 0, 218);
+        lv_obj_move_foreground(ringing_);   // devant tout : panneaux, horloge de veille
+        lv_obj_set_hidden(ringing_, false);
+        UpdateScene();
+    }
+
+    void CompanionScreen::HideRinging()
+    {
+        if (!started_ || ringing_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(ringing_, true);
+        UpdateScene();
     }
 
     void CompanionScreen::SetBrightness(int percent)

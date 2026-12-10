@@ -137,6 +137,13 @@ def arrow_down(c):
     c.line(6, 14, 12, 20, 18, 14)
 
 
+def bell(c):
+    # Une cloche : le dôme, les flancs, le rebord et le battant. Le réveil est activé.
+    c.arc(12, 11, 6, 180, 360)
+    c.line(6, 11, 6, 16, 4, 18.5, 20, 18.5, 18, 16, 18, 11)
+    c.dot(12, 21.5)
+
+
 def arrow_up(c):
     # Une flèche vers le haut : la pression monte.
     c.line(12, 20, 12, 4)
@@ -266,6 +273,7 @@ ICONS = [
     ('Close', close, 18),
     ('ArrowDown', arrow_down, 14),
     ('ArrowUp', arrow_up, 14),
+    ('Bell', bell, 14),
 ]
 
 

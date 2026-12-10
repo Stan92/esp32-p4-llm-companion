@@ -2,14 +2,18 @@
 // WebServer.h — La page web de la carte
 // ============================================================================
 // La carte sert une petite page à tout navigateur du même réseau Wi-Fi :
-// les mesures du moment, les courbes des dernières 24 heures, et le journal des
-// mesures à télécharger. Quatre adresses :
+// les mesures du moment, les courbes des dernières 24 heures, le journal des
+// mesures à télécharger, et les réglages de la carte. Cinq adresses :
 //
 //   /              la page elle-même (un seul fichier, page.html, rangé dans le
 //                  firmware avec ses styles et son programme) ;
 //   /api/etat      les mesures du moment, en JSON ;
 //   /api/courbes   les mesures des dernières 24 heures, en JSON ;
-//   /journal.csv   tout le journal gardé en flash, au format CSV (tableur).
+//   /journal.csv   tout le journal gardé en flash, au format CSV (tableur) ;
+//   /api/reglages  lue (GET), elle rend les réglages et le réveil en JSON ;
+//                  écrite (POST), elle en change un ou plusieurs. Le corps de la
+//                  requête est une liste « clé=valeur&clé=valeur », comme celle
+//                  d'un formulaire ; seules les clés présentes changent.
 //
 // La page ne contient aucune valeur : son programme (JavaScript) demande
 // /api/etat toutes les dix secondes et remplit les cases. Comparaison C# : une
@@ -21,8 +25,8 @@
 // tâche, et c'est à la source de rendre des copies cohérentes de données que
 // d'autres tâches modifient.
 //
-// Aucun mot de passe : la page ne fait que MONTRER des mesures, à qui est déjà
-// sur le réseau de la maison.
+// Aucun mot de passe : tout appareil du réseau de la maison peut lire les mesures
+// et changer les réglages (volume, luminosité, veille, réveil, nom de la carte).
 // ============================================================================
 #pragma once
 
@@ -51,8 +55,23 @@ namespace companion::web {
         int utcOffsetSeconds = 0;      // le décalage du lieu, pour écrire l'heure locale
     };
 
-    // Ce que le serveur demande au reste du programme. Les trois méthodes sont
-    // appelées depuis la tâche du serveur web : elles doivent rendre des copies.
+    // Les réglages que la page peut lire et changer.
+    struct WebSettings
+    {
+        std::string name;            // le nom de la carte, qui est aussi son adresse (nom.local)
+        int volume = 60;             // 0 (muet) à 100
+        int brightness = 80;         // 10 à 100
+        int idleSeconds = 60;        // délai avant l'horloge de veille ; 0 = jamais
+        bool autoStandby = true;     // veille automatique de l'écran
+        int offSeconds = 15 * 60;    // délai avant l'extinction de l'écran ; 0 = jamais
+        bool alarmEnabled = false;   // le réveil
+        int alarmHour = 7;           // 0 à 23
+        int alarmMinute = 0;         // 0 à 59
+        int alarmDays = 0b0011111;   // un bit par jour coché : bit 0 = lundi … bit 6 = dimanche
+    };
+
+    // Ce que le serveur demande au reste du programme. Les méthodes sont appelées
+    // depuis la tâche du serveur web : elles doivent rendre des copies.
     class IWebSource
     {
     public:
@@ -71,6 +90,15 @@ namespace companion::web {
 
         // Le nombre de mesures que le journal peut contenir (pour réserver la place).
         virtual int JournalCapacity() const = 0;
+
+        // Les réglages en vigueur, et la phrase qui annonce la prochaine sonnerie du
+        // réveil (« Prochaine sonnerie : demain à 07:00 »).
+        virtual void Settings(WebSettings& settings, std::string& alarmHint) = 0;
+
+        // Demande à appliquer ces réglages. Les valeurs sont déjà contrôlées par le
+        // serveur (bornes, nom acceptable). L'application peut être différée d'une
+        // seconde : Settings() doit rendre dès maintenant les nouvelles valeurs.
+        virtual void Change(const WebSettings& settings) = 0;
     };
 
     class WebServer

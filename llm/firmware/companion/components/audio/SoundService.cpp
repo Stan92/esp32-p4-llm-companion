@@ -29,9 +29,13 @@ namespace companion::audio {
         constexpr Note kPomodoroDone[] = {{0, 60}, {523, 160}, {659, 160}, {784, 160}, {1047, 420}};
         constexpr Note kAirAlert[] = {{0, 60}, {698, 180}, {0, 40}, {523, 300}};
         constexpr Note kFeedback[] = {{0, 60}, {784, 140}};
+        // Le réveil : l'accord de do majeur monte (mi5, sol5, do6, mi6), une respiration,
+        // puis la phrase redescend et se pose sur le do6 (ré6 = 1175, mi6 = 1319).
+        constexpr Note kAlarm[] = {{0, 60},     {659, 170},  {784, 170}, {1047, 170}, {1319, 340},
+                                   {0, 110},    {1175, 170}, {1047, 170}, {784, 170}, {1047, 480}};
 
-        // La plus longue mélodie dure environ une seconde : on prévoit deux secondes.
-        constexpr size_t kBufferSamples = 2 * ToneSynth::kSampleRate;
+        // La plus longue mélodie (le réveil) dure un peu plus de deux secondes : on en prévoit trois.
+        constexpr size_t kBufferSamples = 3 * ToneSynth::kSampleRate;
 
         // Deux sons en attente au plus.
         constexpr int kQueueLength = 2;
@@ -42,6 +46,7 @@ namespace companion::audio {
             {
             case Sound::PomodoroDone: return kPomodoroDone;
             case Sound::AirAlert:     return kAirAlert;
+            case Sound::Alarm:        return kAlarm;
             default:                  return kFeedback;   // Sound::Feedback
             }
         }
@@ -52,6 +57,7 @@ namespace companion::audio {
             {
             case Sound::PomodoroDone: return "pomodoro";
             case Sound::AirAlert:     return "alerte air";
+            case Sound::Alarm:        return "reveil";
             default:                  return "essai du volume";   // Sound::Feedback
             }
         }

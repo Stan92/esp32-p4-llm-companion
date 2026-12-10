@@ -57,6 +57,7 @@
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
 #include "WebServer.h"          // Composant "web" : la page web de la carte
+#include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
 #include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
@@ -142,6 +143,14 @@ static constexpr int kDemandeReveil = -5;
 
 // Le bouton « Fermer » du panneau des réglages.
 static constexpr int kDemandeReglages = -6;
+
+// Le réveil : on a touché l'heure de la barre d'état (ouvrir le panneau), changé une valeur
+// du panneau, refermé le panneau ; puis les deux boutons de l'écran de sonnerie.
+static constexpr int kDemandeAlarmeOuvrir = -7;
+static constexpr int kDemandeAlarmeChange = -8;
+static constexpr int kDemandeAlarmeFermer = -9;
+static constexpr int kDemandeAlarmeArret = -10;
+static constexpr int kDemandeAlarmeReport = -11;
 
 // Un cas du contrôle de démarrage : la demande à donner au modèle, et ce que les FAUX outils
 // rendront s'il les appelle. (Les tuiles, elles, n'utilisent que de vrais outils.)
@@ -319,17 +328,48 @@ static bool journalOuvert = false;
 static std::mutex verrouEtat;
 static std::mutex verrouJournal;
 static companion::web::WebStatus etatWeb;   // les mesures du moment, recopiées pour la page
+static companion::web::WebSettings reglagesWeb;   // les réglages en vigueur, recopiés pour la page
+// Un changement de réglages demandé par la page, en attente d'être appliqué par la tâche
+// principale (std::optional ≈ un type « nullable » : vide tant qu'il n'y a rien à faire).
+static std::optional<companion::web::WebSettings> changementWeb;
 
-// Le nom de la carte : « compagnon- » suivi de la fin de son identifiant matériel, écrit
-// en usine et différent pour chaque carte. Deux cartes sur le même réseau portent ainsi
-// deux noms différents, toujours les mêmes.
+// Le nom de la carte, qui est aussi son adresse sur le réseau (nom.local). On peut le
+// choisir depuis la page web ; il est alors gardé en mémoire permanente. Vide = le nom
+// d'origine.
+static std::string nomCarte;
+
+// Le nom d'origine : « compagnon- » suivi de la fin de l'identifiant matériel de la
+// carte, écrit en usine et différent pour chacune. Deux cartes sur le même réseau portent
+// ainsi deux noms différents, toujours les mêmes.
 static std::string NomCarte()
 {
+    if (!nomCarte.empty())
+    {
+        return nomCarte;
+    }
+
     uint8_t identifiant[6] = {};
     esp_efuse_mac_get_default(identifiant);
     char nom[24];
     snprintf(nom, sizeof(nom), "compagnon-%02x%02x", identifiant[4], identifiant[5]);
     return nom;
+}
+
+// Au démarrage : relit le nom choisi, s'il y en a un.
+static void ChargerNomCarte()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+    {
+        char nom[40] = "";
+        size_t taille = sizeof(nom);
+        if (nvs_get_str(memoire, "web_name", nom, &taille) == ESP_OK)
+        {
+            nomCarte = nom;
+        }
+
+        nvs_close(memoire);
+    }
 }
 
 // Ce que le serveur web demande au programme : des COPIES, prises sous verrou.
@@ -363,6 +403,11 @@ public:
     }
 
     int JournalCapacity() const override { return journalMesures.Capacity(); }
+
+    // Les réglages et le réveil : ces deux méthodes sont écrites plus bas, après les
+    // objets dont elles ont besoin.
+    void Settings(companion::web::WebSettings& settings, std::string& alarmHint) override;
+    void Change(const companion::web::WebSettings& settings) override;
 };
 
 static SourceWeb sourceWeb;
@@ -1447,6 +1492,27 @@ static bool SurReglagesFermes(int /*numero*/)
     return DeposerDemande(kDemandeReglages);
 }
 
+// Écrit les réglages en mémoire permanente et met à jour la copie que lit la page web.
+static void PublierReglagesWeb();   // écrite plus bas, avec le réveil
+static void EnregistrerReglages()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_i32(memoire, "set_vol", reglages.volume);
+        nvs_set_i32(memoire, "set_bri", reglages.brightness);
+        nvs_set_i32(memoire, "set_idle", reglages.idleSeconds);
+        nvs_set_i32(memoire, "set_auto", reglages.autoStandby ? 1 : 0);
+        nvs_set_i32(memoire, "set_off", reglages.offSeconds);
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+
+    PublierReglagesWeb();
+    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s\n", reglages.volume,
+           reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0, reglages.offSeconds);
+}
+
 static void OuvrirReglages()
 {
     reglagesOuverts = true;
@@ -1480,20 +1546,7 @@ static void FermerReglages()
         return;
     }
 
-    nvs_handle_t memoire;
-    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
-    {
-        nvs_set_i32(memoire, "set_vol", reglages.volume);
-        nvs_set_i32(memoire, "set_bri", reglages.brightness);
-        nvs_set_i32(memoire, "set_idle", reglages.idleSeconds);
-        nvs_set_i32(memoire, "set_auto", reglages.autoStandby ? 1 : 0);
-        nvs_set_i32(memoire, "set_off", reglages.offSeconds);
-        nvs_commit(memoire);
-        nvs_close(memoire);
-    }
-
-    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s\n", reglages.volume,
-           reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0, reglages.offSeconds);
+    EnregistrerReglages();
 }
 
 // ---------------------------------------------------------------------------
@@ -1894,6 +1947,395 @@ static void AfficherRappelFenetre()
 // Appelée environ une fois par seconde par la tâche du LLM quand elle n'a rien à
 // faire : surveille le Pomodoro et tient l'écran à jour (tuiles, heure, légende, météo).
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Le réveil
+// ---------------------------------------------------------------------------
+// AlarmClock décide quand sonner ; ici on lui donne l'heure chaque seconde, on joue la
+// mélodie, on montre l'écran de sonnerie et on garde le réglage en mémoire permanente.
+// Le réglage se change à deux endroits : le panneau de la carte (un appui sur l'heure de
+// la barre d'état) et la page web.
+static companion::tools::AlarmClock alarme;
+static bool alarmeEnReglage = false;   // true : le panneau du réveil a été ouvert, son contenu reste à relire
+static bool alarmeASauver = false;     // true : le réglage a changé depuis sa dernière écriture en mémoire
+
+// L'heure locale, en secondes depuis 1970 : l'heure universelle plus le décalage du lieu
+// (voir AlarmClock.h). false tant que la carte ne connaît pas l'heure : elle n'a pas de
+// pile, l'heure et le décalage lui viennent du Wi-Fi.
+static bool HeureLocale(int64_t& secondes)
+{
+    if (!horloge.IsSet() || !meteo.UtcOffsetKnown())
+    {
+        return false;
+    }
+
+    secondes = static_cast<int64_t>(time(nullptr)) + meteo.UtcOffsetSeconds();
+    return true;
+}
+
+// La phrase qui annonce la prochaine sonnerie d'un réglage : « Prochaine sonnerie : demain
+// à 07:00 ». Sert au panneau de la carte et à la page web (qui peut l'appeler depuis sa
+// propre tâche : la fonction ne modifie rien).
+static std::string TexteProchaineSonnerie(const companion::tools::AlarmSettings& reglage)
+{
+    if (!reglage.enabled)
+    {
+        return "R\xC3\xA9veil d\xC3\xA9sactiv\xC3\xA9";
+    }
+    if ((reglage.days & 0x7F) == 0)
+    {
+        return "Aucun jour choisi";
+    }
+
+    int64_t maintenant = 0;
+    if (!HeureLocale(maintenant))
+    {
+        return "Heure inconnue : le r\xC3\xA9veil attend le Wi-Fi";
+    }
+
+    // Un réveil de passage, pour lui poser la question sans toucher au vrai.
+    companion::tools::AlarmClock essai;
+    essai.Set(reglage);
+    int64_t prochaine = 0;
+    if (!essai.Next(maintenant, prochaine))
+    {
+        return "";
+    }
+
+    static const char* const kJours[7] = {"lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"};
+    const int64_t dansJours = prochaine / 86400 - maintenant / 86400;
+    const char* jour = dansJours == 0 ? "aujourd'hui" : dansJours == 1 ? "demain" :
+                       kJours[companion::tools::AlarmClock::Weekday(prochaine)];
+    char texte[64];
+    snprintf(texte, sizeof(texte), "Prochaine sonnerie : %s \xC3\xA0 %02d:%02d", jour, reglage.hour, reglage.minute);
+    return texte;
+}
+
+// Recopie les réglages en vigueur pour la page web (qui les lit depuis sa propre tâche).
+static void PublierReglagesWeb()
+{
+    companion::web::WebSettings copie;
+    copie.name = NomCarte();
+    copie.volume = reglages.volume;
+    copie.brightness = reglages.brightness;
+    copie.idleSeconds = reglages.idleSeconds;
+    copie.autoStandby = reglages.autoStandby;
+    copie.offSeconds = reglages.offSeconds;
+    copie.alarmEnabled = alarme.Settings().enabled;
+    copie.alarmHour = alarme.Settings().hour;
+    copie.alarmMinute = alarme.Settings().minute;
+    copie.alarmDays = alarme.Settings().days;
+
+    std::lock_guard<std::mutex> verrou(verrouEtat);
+    reglagesWeb = copie;
+}
+
+void SourceWeb::Settings(companion::web::WebSettings& settings, std::string& alarmHint)
+{
+    {
+        // Un changement demandé par la page et pas encore appliqué compte déjà : la page
+        // doit voir ce qu'elle vient d'envoyer.
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        settings = changementWeb.has_value() ? *changementWeb : reglagesWeb;
+    }
+
+    companion::tools::AlarmSettings reglage;
+    reglage.enabled = settings.alarmEnabled;
+    reglage.hour = settings.alarmHour;
+    reglage.minute = settings.alarmMinute;
+    reglage.days = static_cast<uint8_t>(settings.alarmDays);
+    alarmHint = TexteProchaineSonnerie(reglage);
+}
+
+void SourceWeb::Change(const companion::web::WebSettings& settings)
+{
+    // La tâche du serveur web ne touche ni à l'écran ni au réveil : elle dépose sa demande,
+    // que la tâche principale appliquera à son prochain passage (moins d'une seconde).
+    std::lock_guard<std::mutex> verrou(verrouEtat);
+    changementWeb = settings;
+}
+
+// Le réglage du réveil en mémoire permanente.
+static void ChargerAlarme()
+{
+    companion::tools::AlarmSettings reglage;
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+    {
+        int32_t valeur = 0;
+        if (nvs_get_i32(memoire, "alm_on", &valeur) == ESP_OK)
+        {
+            reglage.enabled = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "alm_h", &valeur) == ESP_OK)
+        {
+            reglage.hour = valeur;
+        }
+        if (nvs_get_i32(memoire, "alm_m", &valeur) == ESP_OK)
+        {
+            reglage.minute = valeur;
+        }
+        if (nvs_get_i32(memoire, "alm_days", &valeur) == ESP_OK)
+        {
+            reglage.days = static_cast<uint8_t>(valeur);
+        }
+
+        nvs_close(memoire);
+    }
+
+    alarme.Set(reglage);   // ramène l'heure et la minute dans leurs bornes
+    printf("REVEIL|charge|%s|%02d:%02d|jours %d\n", alarme.Settings().enabled ? "actif" : "coupe", alarme.Settings().hour,
+           alarme.Settings().minute, alarme.Settings().days);
+}
+
+static void EnregistrerAlarme()
+{
+    alarmeASauver = false;
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_i32(memoire, "alm_on", alarme.Settings().enabled ? 1 : 0);
+        nvs_set_i32(memoire, "alm_h", alarme.Settings().hour);
+        nvs_set_i32(memoire, "alm_m", alarme.Settings().minute);
+        nvs_set_i32(memoire, "alm_days", alarme.Settings().days);
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+
+    printf("REVEIL|enregistre|%s|%02d:%02d|jours %d\n", alarme.Settings().enabled ? "actif" : "coupe",
+           alarme.Settings().hour, alarme.Settings().minute, alarme.Settings().days);
+}
+
+static bool MemeAlarme(const companion::tools::AlarmSettings& a, const companion::tools::AlarmSettings& b)
+{
+    return a.enabled == b.enabled && a.hour == b.hour && a.minute == b.minute && a.days == b.days;
+}
+
+// Met un réglage en vigueur : le réveil, la cloche de la barre d'état, la copie pour la
+// page web. Sans effet si rien ne change (une sonnerie en cours n'est alors pas coupée).
+static void AppliquerAlarme(const companion::tools::AlarmSettings& reglage)
+{
+    if (MemeAlarme(reglage, alarme.Settings()))
+    {
+        return;
+    }
+
+    alarme.Set(reglage);
+    alarmeASauver = true;
+    ecran.HideRinging();   // Set() fait taire une sonnerie en cours : son écran s'en va avec
+    ecran.SetAlarmArmed(alarme.Settings().enabled && alarme.Settings().days != 0);
+    PublierReglagesWeb();
+}
+
+// Tâche LVGL : un bouton du panneau du réveil ou de l'écran de sonnerie. Comme pour une
+// tuile, on ne fait que déposer une demande ; "numero" dit laquelle.
+static bool SurAlarme(int numero)
+{
+    return DeposerDemande(numero);
+}
+
+static companion::ui::CompanionScreen::Alarm AlarmePourEcran()
+{
+    companion::ui::CompanionScreen::Alarm vue;
+    vue.enabled = alarme.Settings().enabled;
+    vue.hour = alarme.Settings().hour;
+    vue.minute = alarme.Settings().minute;
+    vue.days = alarme.Settings().days;
+    return vue;
+}
+
+// On a touché l'heure de la barre d'état : le panneau du réveil s'ouvre sur le réglage en vigueur.
+static void OuvrirAlarme()
+{
+    alarmeEnReglage = true;
+    ecran.ShowAlarm(AlarmePourEcran(), SurAlarme, kDemandeAlarmeChange, kDemandeAlarmeFermer);
+    ecran.SetAlarmHint(TexteProchaineSonnerie(alarme.Settings()));
+    printf("REVEIL|panneau ouvert\n");
+}
+
+// Relit ce que montre le panneau du réveil et le met en vigueur. Appelée à chaque
+// changement, à la fermeture, et une fois par seconde tant que le panneau est ouvert (une
+// demande peut se perdre si la file est pleine : ce passage régulier la rattrape).
+// Le réglage n'est écrit en mémoire permanente qu'une fois le panneau refermé.
+static void SynchroniserAlarme()
+{
+    if (!alarmeEnReglage)
+    {
+        return;
+    }
+
+    const companion::ui::CompanionScreen::Alarm vue = ecran.CurrentAlarm();
+    companion::tools::AlarmSettings reglage;
+    reglage.enabled = vue.enabled;
+    reglage.hour = vue.hour;
+    reglage.minute = vue.minute;
+    reglage.days = vue.days;
+    AppliquerAlarme(reglage);
+    ecran.SetAlarmHint(TexteProchaineSonnerie(alarme.Settings()));
+
+    if (!ecran.AlarmShown())
+    {
+        alarmeEnReglage = false;
+        if (alarmeASauver)
+        {
+            EnregistrerAlarme();
+        }
+    }
+}
+
+// Une fois par seconde : donne l'heure au réveil et fait ce qu'il dit.
+static void SuivreAlarme()
+{
+    int64_t maintenant = 0;
+    if (!HeureLocale(maintenant))
+    {
+        return;   // pas d'heure, pas de réveil
+    }
+
+    static int64_t dernierSon = 0;   // quand la mélodie a été lancée pour la dernière fois
+    using companion::tools::AlarmEvent;
+    const AlarmEvent evenement = alarme.Update(maintenant);
+    if (evenement == AlarmEvent::Ring)
+    {
+        // L'écran se rallume s'il dormait, et l'écran de sonnerie passe devant tout.
+        QuitterVeille();
+        ecran.ShowRinging(horloge.FormatTime(meteo.UtcOffsetSeconds()), horloge.FormatDate(meteo.UtcOffsetSeconds()),
+                          SurAlarme, kDemandeAlarmeArret, kDemandeAlarmeReport);
+        dernierSon = 0;
+        printf("REVEIL|sonne|%s\n", horloge.FormatTime(meteo.UtcOffsetSeconds()).c_str());
+    }
+    else if (evenement == AlarmEvent::Timeout)
+    {
+        ecran.HideRinging();
+        printf("REVEIL|arret sans reponse\n");
+    }
+
+    if (alarme.Ringing())
+    {
+        // La mélodie dure un peu plus de deux secondes : on la relance toutes les trois
+        // secondes. Tant que le réveil sonne, l'écran ne retourne pas en veille.
+        secondesSansDemande = 0;
+        if (maintenant - dernierSon >= 3)
+        {
+            dernierSon = maintenant;
+            sons.Play(companion::audio::Sound::Alarm);
+        }
+    }
+}
+
+// On a touché « Arrêter » ou « Reporter de 10 minutes » sur l'écran de sonnerie.
+static void RepondreAlarme(bool reporter)
+{
+    int64_t maintenant = 0;
+    if (reporter && HeureLocale(maintenant))
+    {
+        alarme.Snooze(maintenant);
+    }
+    else
+    {
+        alarme.Stop();
+    }
+
+    ecran.HideRinging();
+    printf("REVEIL|%s\n", reporter ? "reporte de 10 min" : "arrete");
+}
+
+// Le nom de la carte vient de changer : on le garde, et la carte répond tout de suite à sa
+// nouvelle adresse (nom.local).
+static void RenommerCarte(const std::string& nom)
+{
+    nomCarte = nom;
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_str(memoire, "web_name", nom.c_str());
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+
+    const bool pris = nomReseauPret && mdns_hostname_set(nom.c_str()) == ESP_OK;
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        etatWeb.name = nom;
+    }
+
+    printf("WEB|renommee|%s|nom en .local %s\n", nom.c_str(), pris ? "oui" : "non");
+}
+
+// Une fois par seconde : la page web a-t-elle demandé un changement de réglage ? Si oui,
+// on l'applique ici, dans la tâche principale, comme si on l'avait fait sur la carte.
+static void AppliquerChangementWeb()
+{
+    companion::web::WebSettings voulu;
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        if (!changementWeb.has_value())
+        {
+            return;
+        }
+
+        voulu = *changementWeb;
+    }
+
+    // Les réglages du panneau Réglages.
+    const bool reglagesChanges = voulu.volume != reglages.volume || voulu.brightness != reglages.brightness ||
+                                 voulu.idleSeconds != reglages.idleSeconds || voulu.autoStandby != reglages.autoStandby ||
+                                 voulu.offSeconds != reglages.offSeconds;
+    if (reglagesChanges)
+    {
+        const bool volumeChange = voulu.volume != reglages.volume;
+        reglages.volume = voulu.volume;
+        reglages.brightness = voulu.brightness;
+        reglages.idleSeconds = voulu.idleSeconds;
+        reglages.autoStandby = voulu.autoStandby;
+        reglages.offSeconds = voulu.offSeconds;
+        AppliquerReglages();
+        EnregistrerReglages();
+        if (volumeChange)
+        {
+            sons.Play(companion::audio::Sound::Feedback);   // une note, pour entendre le nouveau volume
+        }
+    }
+
+    // Le réveil.
+    companion::tools::AlarmSettings reglage;
+    reglage.enabled = voulu.alarmEnabled;
+    reglage.hour = voulu.alarmHour;
+    reglage.minute = voulu.alarmMinute;
+    reglage.days = static_cast<uint8_t>(voulu.alarmDays);
+    AppliquerAlarme(reglage);
+    if (alarmeASauver)
+    {
+        EnregistrerAlarme();
+    }
+
+    // Le nom de la carte.
+    if (voulu.name != NomCarte())
+    {
+        RenommerCarte(voulu.name);
+    }
+
+    // La copie pour la page est remise à jour, puis la demande est effacée : entre les
+    // deux, la page voit toujours les valeurs qu'elle a envoyées.
+    PublierReglagesWeb();
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        changementWeb.reset();
+    }
+
+    // Un panneau ouvert sur la carte montre les nouvelles valeurs.
+    if (reglagesChanges && reglagesOuverts)
+    {
+        const std::string adresse = reseau.IsConnected() ? reseau.IpAddress() : "";
+        const std::string nom = nomReseauPret ? NomCarte() + ".local" : "";
+        ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages, adresse.c_str(), nom.c_str());
+    }
+    if (ecran.AlarmShown())
+    {
+        ecran.ShowAlarm(AlarmePourEcran(), SurAlarme, kDemandeAlarmeChange, kDemandeAlarmeFermer);
+        ecran.SetAlarmHint(TexteProchaineSonnerie(alarme.Settings()));
+    }
+}
+
 // Recopie les mesures du moment pour la page web. Appelée à chaque nouvelle mesure, par
 // la tâche principale ; le serveur web lira cette copie quand un navigateur la demandera.
 static void ActualiserEtatWeb()
@@ -1925,6 +2367,12 @@ static void ActualiserEtatWeb()
 
 static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
 {
+    // Avant tout : les réglages venus de la page web, le panneau du réveil s'il est ouvert,
+    // puis le réveil lui-même, qui reçoit l'heure.
+    AppliquerChangementWeb();
+    SynchroniserAlarme();
+    SuivreAlarme();
+
     // 0. Le capteur d'ambiance : Tick() lance une mesure toutes les 10 secondes et lit son
     //    résultat au passage suivant, sans jamais bloquer.
     SuivreCapteur();
@@ -2284,6 +2732,24 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
     {
         OuvrirReglages();
         ecran.SetBusy(false);
+        return;
+    }
+
+    if (demande.tuile == kDemandeAlarmeOuvrir)
+    {
+        OuvrirAlarme();
+        return;
+    }
+
+    if (demande.tuile == kDemandeAlarmeChange || demande.tuile == kDemandeAlarmeFermer)
+    {
+        SynchroniserAlarme();   // relit le panneau ; l'enregistre s'il vient d'être refermé
+        return;
+    }
+
+    if (demande.tuile == kDemandeAlarmeArret || demande.tuile == kDemandeAlarmeReport)
+    {
+        RepondreAlarme(demande.tuile == kDemandeAlarmeReport);
         return;
     }
 
@@ -2735,6 +3201,8 @@ static void TacheLlm(void* /*parametre inutilise*/)
     // Le compagnon est prêt : les tuiles apparaissent.
     ecran.ShowTiles(kTuiles, SurTuile);
     ecran.ShowWifiButton(SurBoutonWifi, kDemandeWifi);
+    ecran.ShowClockButton(SurAlarme, kDemandeAlarmeOuvrir);   // un appui sur l'heure : le réveil
+    ecran.SetAlarmArmed(alarme.Settings().enabled && alarme.Settings().days != 0);
 
     // La boucle de la tâche : attendre une demande, la traiter, recommencer. Pour toujours.
     // Pendant l'attente, la tâche DORT : elle ne consomme rien, et le cœur 1 est libre.
@@ -2856,6 +3324,9 @@ extern "C" void app_main(void)
     ChargerAspectHorloge();   // numérique ou analogique : le choix du dernier double appui
     sons.Init();              // le haut-parleur ; sans lui, la carte marche en silence
     ChargerReglages();        // volume, luminosité, délai de veille : les derniers choisis
+    ChargerNomCarte();        // le nom choisi depuis la page web, s'il y en a un
+    ChargerAlarme();          // le réveil
+    PublierReglagesWeb();     // la page web pourra les lire
 
     // La file de demandes : kTailleFile éléments de la taille d'une Demande.
     // Elle est créée AVANT la tâche du LLM, qui s'en sert dès son démarrage.
