@@ -817,6 +817,9 @@ static Face VisagePour(const std::string& echange)
     // Air chargé ou orage : inquiet. (Ces valeurs viennent maintenant des outils.)
     if (contient("cov=haut") || contient("meteo=orage")) { return Face::Worried; }
 
+    // La pression chute : le temps va se gâter, inquiet aussi.
+    if (contient("tendance=chute")) { return Face::Worried; }
+
     // On se met au travail : concentré.
     if (contient("intent=pomodoro_start")) { return Face::Focused; }
 
@@ -1166,6 +1169,10 @@ static constexpr int kAttenuationSansHorloge = 120;
 static companion::sensors::AirAlertPolicy alertes(
     kEssaiCapteur ? companion::sensors::AirAlertPolicy::Settings{3, 60, 120, 0}
                   : companion::sensors::AirAlertPolicy::Settings{});
+
+// La politique d'alerte du baromètre : prévient une fois quand la pression a vraiment
+// beaucoup baissé (voir PressureTrend.h).
+static companion::sensors::PressureAlertPolicy alerteBarometre;
 static std::string texteVeille;      // ce que l'horloge montre en ce moment (pour ne redessiner qu'au changement)
 
 // L'aspect de l'horloge (numérique ou analogique) se change par un double appui, dans la
@@ -1783,6 +1790,23 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             secondesSansDemande = 0;   // la phrase reste une minute à l'écran avant le retour de l'horloge
             tuileAffichee = kTuileAir;
             demandeAffichee = "<intent=air_conseil>";
+            TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+        }
+        else if (alerteBarometre.Update(ambiance.Barometer(), secondes))
+        {
+            // 0 ter. L'alerte du baromètre, sur le même principe : la pression a beaucoup
+            //    baissé, la carte se pose la demande « baromètre ». Le modèle appelle
+            //    get_pressure, lit « chute » et formule l'avertissement. Le « else » évite
+            //    deux alertes dans la même seconde : celle-ci attendra la mesure suivante.
+            float variation = 0.0f;
+            ambiance.Barometer().ObservedChange(variation);
+            printf("ALERTE|barometre|%.1f hPa|%.1f hPa en %d min\n", ambiance.Barometer().CurrentHpa(), variation,
+                   ambiance.Barometer().SpanMinutes());
+            sons.Play(companion::audio::Sound::AirAlert);
+            QuitterVeille();
+            secondesSansDemande = 0;
+            tuileAffichee = kTuilePrevisions;
+            demandeAffichee = "<intent=barometre>";
             TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
         }
     }
