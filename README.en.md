@@ -187,6 +187,7 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 
 ## Limitations
 
+- Without the BME680 sensor the board still works: the Air and Charts tiles are greyed out, the web page says so, and there is no barometer and no air alert. The sensor is only looked for at startup.
 - The model only speaks French, and only about the eleven topics it was trained on.
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
 - The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.

@@ -43,6 +43,7 @@ namespace companion::web {
     {
         std::string name;              // le nom de la carte (« compagnon-3fa2 »)
         std::string city;              // le lieu, s'il est connu
+        bool sensor = true;            // faux : le capteur d'ambiance n'est pas branché
         bool measured = false;         // faux tant que le capteur n'a rien donné
         int temperatureTenths = 0;     // dixièmes de degré : 231 = 23,1 degrés
         int humidity = 0;              // pour cent

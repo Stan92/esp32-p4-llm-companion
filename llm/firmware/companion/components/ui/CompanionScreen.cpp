@@ -752,14 +752,17 @@ namespace companion::ui {
     // cours » ou non et que le compagnon est occupé ou non. Verrou déjà pris.
     void CompanionScreen::StyleTile(TileSlot& slot)
     {
-        const uint32_t background = busy_ ? kColorTileBusy : (slot.inProgress ? kColorTileActive : kColorTile);
-        const uint32_t text = busy_ ? kColorDisabled : kColorText;
+        // Une tuile est « éteinte » pendant un calcul (toutes le sont alors), ou pour de bon
+        // si elle est hors service.
+        const bool off = busy_ || slot.disabled;
+        const uint32_t background = off ? kColorTileBusy : (slot.inProgress ? kColorTileActive : kColorTile);
+        const uint32_t text = off ? kColorDisabled : kColorText;
 
         lv_obj_set_style_bg_color(slot.button, lv_color_hex(background), 0);
         lv_obj_set_style_text_color(slot.label, lv_color_hex(text), 0);
         lv_obj_set_style_text_color(slot.bigText, lv_color_hex(text), 0);
         // L'icône : grise pendant un calcul, ambre pour la tuile active, bleue sinon.
-        const uint32_t icon = busy_ ? kColorDisabled : (slot.index == selectedTile_ ? kColorSelected : kColorAccent);
+        const uint32_t icon = off ? kColorDisabled : (slot.index == selectedTile_ ? kColorSelected : kColorAccent);
         lv_obj_set_style_image_recolor(slot.icon, lv_color_hex(icon), 0);
 
         lv_obj_set_hidden(slot.icon, slot.inProgress);
@@ -769,7 +772,7 @@ namespace companion::ui {
         // Le mot remonte un peu en mode « en cours », pour laisser la place à la barre.
         lv_obj_align(slot.label, LV_ALIGN_TOP_MID, 0, slot.inProgress ? 36 : 47);
 
-        if (busy_)
+        if (off)
         {
             lv_obj_add_state(slot.button, LV_STATE_DISABLED);   // ne répond plus au doigt
         }
@@ -827,6 +830,18 @@ namespace companion::ui {
             slot.inProgress = false;
             StyleTile(slot);
         }
+    }
+
+    void CompanionScreen::SetTileEnabled(int tileIndex, bool enabled)
+    {
+        if (!started_ || tileIndex < 0 || tileIndex >= tileCount_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        tiles_[tileIndex].disabled = !enabled;
+        StyleTile(tiles_[tileIndex]);
     }
 
     void CompanionScreen::SetSelectedTile(int tileIndex)

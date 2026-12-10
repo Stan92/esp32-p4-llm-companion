@@ -73,11 +73,12 @@ namespace companion::web {
             WebStatus status;
             source->Status(status);
 
-            char numbers[220];
+            char numbers[240];
             snprintf(numbers, sizeof(numbers),
-                     "\"mesure\":%s,\"temperature\":%d,\"humidite\":%d,\"pression\":%.1f,\"sens\":%d,"
+                     "\"capteur\":%s,\"mesure\":%s,\"temperature\":%d,\"humidite\":%d,\"pression\":%.1f,\"sens\":%d,"
                      "\"fenetre\":%s,\"heure\":%lu,\"decalage\":%d",
-                     status.measured ? "true" : "false", status.temperatureTenths, status.humidity,
+                     status.sensor ? "true" : "false", status.measured ? "true" : "false", status.temperatureTenths,
+                     status.humidity,
                      static_cast<double>(status.pressureHpa), status.trendDirection, status.windowOpen ? "true" : "false",
                      static_cast<unsigned long>(status.epochSeconds), status.utcOffsetSeconds);
 

@@ -129,6 +129,11 @@ namespace companion::ui {
         // Remet une tuile dans son état normal (icône et mot).
         void ClearTileProgress(int tileIndex);
 
+        // Met une tuile hors service (false) ou la remet en service (true). Hors service,
+        // elle reste à sa place mais pâlit et ne répond plus au doigt : c'est la manière de
+        // dire qu'il lui manque quelque chose (un capteur qui n'est pas branché).
+        void SetTileEnabled(int tileIndex, bool enabled);
+
         // Désigne la tuile « active » : celle dont la réponse est à l'écran. Son icône prend
         // une autre couleur. Une seule tuile à la fois ; un numéro hors plage (-1) : aucune.
         void SetSelectedTile(int tileIndex);
@@ -452,6 +457,7 @@ namespace companion::ui {
             lv_obj_t* barBack = nullptr;    // mode « en cours » : le fond de la barre
             lv_obj_t* barFill = nullptr;    //                     et sa partie remplie
             bool inProgress = false;
+            bool disabled = false;          // hors service : pâle, sourde au toucher
         };
         TileSlot tiles_[kMaxTiles];
         int tileCount_ = 0;
