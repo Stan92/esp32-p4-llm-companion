@@ -15,8 +15,8 @@
 // du capteur et oublier un pic isolé.
 //
 // LIMITES, à connaître :
-//   - les seuils (kMediumBelow, kHighBelow) sont des choix de départ, PAS des
-//     valeurs validées : à ajuster en observant le capteur dans la pièce ;
+//   - les seuils (kMediumBelow, kHighBelow) viennent d'une seule journée de mesures
+//     dans une seule pièce : à ajuster en observant le capteur plus longtemps ;
 //   - si le capteur n'a jamais connu d'air propre, sa référence est fausse et il
 //     annonce « bas » à tort. Aérer une fois en grand la règle.
 //
@@ -41,8 +41,14 @@ namespace companion::sensors {
     {
     public:
         // Sous ce rapport mesure / référence, l'air est « moyen », puis « haut ».
-        static constexpr float kMediumBelow = 0.70f;
-        static constexpr float kHighBelow = 0.45f;
+        // Relevés qui ont servi à les placer (un capteur, une pièce, une journée) :
+        //   - pièce vide toute une nuit : rapport de 0,96 à 1 ;
+        //   - préparation d'un repas puis dîner dans la pièce : rapport descendu à 0,79 ;
+        //   - pièce restée fermée des heures : de 0,57 à 0,64, remonté de 45 % en aérant ;
+        //   - retour à l'air de la pièce après une aération : 0,83. Un seuil « moyen » plus
+        //     haut que 0,80 classerait donc « moyen » toute pièce fermée, même saine.
+        static constexpr float kMediumBelow = 0.80f;
+        static constexpr float kHighBelow = 0.55f;
 
         // Nombre de mesures ignorées après la mise sous tension : le capteur de gaz met
         // quelques minutes à se stabiliser, et ses premières valeurs sont trop basses.
