@@ -15,6 +15,7 @@
 
 idf_component_register(
     SRCS "CompanionScreen.cpp"
+         "WeatherScene.cpp"
          "display_start.c"
     INCLUDE_DIRS "include"
     EMBED_FILES "fonts/Inter-400.ttf"

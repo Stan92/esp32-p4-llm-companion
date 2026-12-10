@@ -372,9 +372,10 @@ namespace companion::wifi {
     {
         // Deux décimales suffisent (un kilomètre environ).
         // « timezone=auto » : le service ajoute le décalage horaire du lieu à sa réponse.
-        char url[176];
+        // « is_day » : 1 s'il fait jour à cet endroit, 0 s'il fait nuit.
+        char url[184];
         snprintf(url, sizeof(url),
-                 "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code&timezone=auto",
+                 "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code,is_day&timezone=auto",
                  latitude_, longitude_);
 
         std::string body;
@@ -411,6 +412,11 @@ namespace companion::wifi {
 
         weather_.kind = WeatherKindFromWmoCode(static_cast<int>(code));
         weather_.temperature = static_cast<int>(std::lround(temperature));
+
+        // Jour ou nuit. Si le service ne le dit pas, on garde « jour ».
+        double day = 1;
+        JsonNumber(values, "is_day", day);
+        weather_.isDay = day != 0;
         weatherMicros_ = esp_timer_get_time();
         hasWeather_ = true;
         ESP_LOGI(TAG, "Meteo obtenue : %s, %d degres (code %d)", weather_.kind.c_str(), weather_.temperature,

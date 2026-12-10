@@ -40,7 +40,7 @@ It is not a general-purpose assistant: it only knows the ten intents it was trai
 | Tile | What happens |
 |---|---|
 | Air | The model calls `read_environment` (BME680 sensor) and describes the air in the room, or advises airing it |
-| Weather | The model calls `get_weather` and reports the weather, or gives advice before going out |
+| Weather | The model calls `get_weather` and reports the weather, or gives advice before going out; an animated scene replaces the face (sun, clouds, rain, snow, storm, fog, by day or by night, with the moon in its current phase) |
 | Forecast | The code draws 24 hours and 3 days; the model comments on them (`get_forecast`, `get_rain`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity and gas over the last 24 hours |
