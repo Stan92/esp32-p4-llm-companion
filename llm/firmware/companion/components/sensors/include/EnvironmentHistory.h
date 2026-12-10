@@ -31,6 +31,7 @@ namespace companion::sensors {
         int16_t temperatureTenths = 0;   // dixièmes de degré : 235 = 23,5 degrés
         int16_t humidity = 0;            // pour cent
         int16_t gasHundredOhms = 0;      // centaines d'ohms : 230 = 23 kilo-ohms ; 0 = mesure absente
+        uint16_t pressureTenths = 0;     // dixièmes d'hectopascal : 10132 = 1013,2 hPa ; 0 = mesure absente
     };
 
     class EnvironmentHistory

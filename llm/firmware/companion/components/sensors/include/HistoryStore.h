@@ -9,7 +9,7 @@
 // Principe : un JOURNAL, on n'écrit qu'à la suite.
 //
 //   La zone est découpée en secteurs de 4 096 octets. Chaque secteur commence par
-//   un en-tête de 8 octets, suivi de 340 cases de 12 octets (une mesure par case).
+//   un en-tête de 8 octets, suivi de 292 cases de 14 octets (une mesure par case).
 //
 //     secteur 0            secteur 1            secteur 2
 //     [en-tête n° 7][...]  [en-tête n° 8][...]  [en-tête n° 6][...]
@@ -25,13 +25,13 @@
 //
 // Pourquoi pas un simple fichier réécrit à chaque mesure ? Parce qu'une flash
 // s'efface par secteurs entiers et s'use à chaque effacement (voir
-// IHistoryStorage.h). Ici, un secteur n'est effacé qu'une fois toutes les 340
+// IHistoryStorage.h). Ici, un secteur n'est effacé qu'une fois toutes les 292
 // mesures, soit une fois par jour environ : l'usure est négligeable.
 //
 // Coupure de courant : chaque mesure porte une somme de contrôle. Une case à moitié
 // écrite est reconnue comme abîmée et simplement ignorée à la lecture.
 //
-// Format d'une case (12 octets, entiers « petit-boutistes » : octet de poids faible
+// Format d'une case (14 octets, entiers « petit-boutistes » : octet de poids faible
 // en premier). L'outil tools/historique.py, côté PC, lit le même format : toute
 // modification se fait des deux côtés.
 //
@@ -40,10 +40,16 @@
 //     octets 4 et 5  température, en dixièmes de degré
 //     octets 6 et 7  humidité, en pour cent
 //     octets 8 et 9  mesure de gaz, en centaines d'ohms (0 = absente)
-//     octets 10, 11  somme de contrôle des dix octets précédents
+//     octets 10, 11  pression, en dixièmes d'hectopascal (0 = absente)
+//     octets 12, 13  somme de contrôle des douze octets précédents
 //
-// Format de l'en-tête d'un secteur (8 octets) : la signature « HIS1 », puis le
+// Format de l'en-tête d'un secteur (8 octets) : la signature « HIS2 », puis le
 // numéro d'ordre sur 4 octets.
+//
+// Le chiffre de la signature est celui du format. Un secteur écrit dans un format
+// plus ancien porte une autre signature : il n'est pas reconnu, donc jamais relu de
+// travers. La zone est alors traitée comme vierge, et ces vieux secteurs sont
+// effacés un à un à mesure que le journal avance.
 //
 // Classe sans matériel : elle ne connaît que l'interface IHistoryStorage.
 // ============================================================================
@@ -63,8 +69,8 @@ namespace companion::sensors {
     public:
         static constexpr size_t kSectorSize = 4096;   // la taille d'un secteur de la flash
         static constexpr size_t kHeaderSize = 8;      // l'en-tête d'un secteur
-        static constexpr size_t kRecordSize = 12;     // une mesure
-        static constexpr int kRecordsPerSector = static_cast<int>((kSectorSize - kHeaderSize) / kRecordSize);   // 340
+        static constexpr size_t kRecordSize = 14;     // une mesure
+        static constexpr int kRecordsPerSector = static_cast<int>((kSectorSize - kHeaderSize) / kRecordSize);   // 292
 
         // "storage" doit vivre aussi longtemps que le journal (on garde une référence).
         explicit HistoryStore(IHistoryStorage& storage) : storage_(storage) {}

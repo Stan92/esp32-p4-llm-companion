@@ -1231,6 +1231,12 @@ static void SuivreCapteur()
         {
             releve.gasHundredOhms = 0;
         }
+        // La pression, en dixièmes d'hectopascal. Hors de ce qu'on rencontre sur Terre
+        // (300 hPa au sommet de l'Everest, 1 085 au record), la mesure est notée absente.
+        if (mesure.pressureHpa >= 300.0f && mesure.pressureHpa <= 1100.0f)
+        {
+            releve.pressureTenths = static_cast<uint16_t>(lroundf(mesure.pressureHpa * 10.0f));
+        }
         // La date, si la carte la connaît (elle ne l'a qu'une fois connectée au Wi-Fi).
         releve.epochSeconds = horloge.IsSet() ? static_cast<uint32_t>(time(nullptr)) : 0;
         {
@@ -1795,6 +1801,7 @@ static void AfficherCourbes()
     static int32_t temperatures[EnvironmentHistory::kCapacity];
     static int32_t humidites[EnvironmentHistory::kCapacity];
     static int32_t gaz[EnvironmentHistory::kCapacity];
+    static int32_t pressions[EnvironmentHistory::kCapacity];
 
     // L'historique peut contenir des mesures relues dans le journal après un redémarrage,
     // donc plus vieilles que 24 heures si la carte est restée éteinte longtemps : on les
@@ -1824,6 +1831,7 @@ static void AfficherCourbes()
         humidites[nombre] = releve.humidity;
         // 0 = pas de mesure de gaz à ce moment-là : un trou dans la courbe.
         gaz[nombre] = releve.gasHundredOhms > 0 ? releve.gasHundredOhms : CompanionScreen::kNoValue;
+        pressions[nombre] = releve.pressureTenths > 0 ? releve.pressureTenths : CompanionScreen::kNoValue;
         nombre++;
     }
 
@@ -1844,7 +1852,7 @@ static void AfficherCourbes()
 
     // Les titres : la dernière valeur, puis l'étendue. snprintf écrit dans un tableau de
     // caractères sans jamais le déborder. « ° » = C2 B0, « · » = C2 B7, « à » = C3 A0.
-    char titre[3][80] = {"Temp\xC3\xA9rature", "Humidit\xC3\xA9", "Air"};
+    char titre[4][80] = {"Temp\xC3\xA9rature", "Humidit\xC3\xA9", "Air", "Pression"};
     int32_t mini = 0;
     int32_t maxi = 0;
     if (nombre > 0 && bornes(temperatures, mini, maxi))
@@ -1867,6 +1875,24 @@ static void AfficherCourbes()
         // « kilo-ohms » en toutes lettres : la police de l'écran n'a pas le symbole oméga.
         snprintf(titre[2], sizeof(titre[2]), "Air \xC2\xB7 de %d \xC3\xA0 %d kilo-ohms (haut = propre)",
                  static_cast<int>(mini / 10), static_cast<int>(maxi / 10));
+    }
+
+    if (nombre > 0 && bornes(pressions, mini, maxi))
+    {
+        // En hectopascals entiers (dixièmes arrondis). La dernière valeur connue est
+        // cherchée en remontant : la toute dernière mesure peut être absente.
+        int32_t derniere = maxi;
+        for (int i = nombre - 1; i >= 0; i--)
+        {
+            if (pressions[i] != CompanionScreen::kNoValue)
+            {
+                derniere = pressions[i];
+                break;
+            }
+        }
+        snprintf(titre[3], sizeof(titre[3]), "Pression \xC2\xB7 %d hPa (de %d \xC3\xA0 %d)",
+                 static_cast<int>((derniere + 5) / 10), static_cast<int>((mini + 5) / 10),
+                 static_cast<int>((maxi + 5) / 10));
     }
 
     // La durée couverte par les courbes. Si la première et la dernière mesure ont une
@@ -1897,6 +1923,7 @@ static void AfficherCourbes()
         {titre[0], std::span<const int32_t>(temperatures, n)},
         {titre[1], std::span<const int32_t>(humidites, n)},
         {titre[2], std::span<const int32_t>(gaz, n)},
+        {titre[3], std::span<const int32_t>(pressions, n)},
     };
     // Le titre annonce la durée réellement couverte : « 24 heures » serait faux tant que
     // la carte n'a pas mesuré pendant une journée entière.
@@ -1921,7 +1948,7 @@ static void AfficherCourbes()
     }
 
     ecran.ShowCurves(titrePanneau, courbes, pied, SurReveil, kDemandeReveil);
-    printf("COURBES|%d mesure(s)|%s|%s|%s\n", nombre, titre[0], titre[1], titre[2]);
+    printf("COURBES|%d mesure(s)|%s|%s|%s|%s\n", nombre, titre[0], titre[1], titre[2], titre[3]);
 }
 
 // ---------------------------------------------------------------------------

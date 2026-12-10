@@ -203,9 +203,9 @@ namespace companion::ui {
             std::span<const int32_t> values;
         };
         static constexpr int32_t kNoValue = INT32_MAX;
-        static constexpr int kCurves = 3;
+        static constexpr int kCurves = 4;
 
-        // Recouvre tout l'écran de trois courbes empilées, chacune à son échelle (du plus
+        // Recouvre tout l'écran de quatre courbes empilées, chacune à son échelle (du plus
         // petit au plus grand de ses points). Les valeurs sont recopiées. Toucher l'écran
         // referme le panneau et appelle handler(index) (tâche LVGL).
         //   title    : le titre du panneau ;

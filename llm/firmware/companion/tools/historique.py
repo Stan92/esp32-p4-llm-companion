@@ -13,11 +13,12 @@ Le format lu ici est celui qu'écrit la carte (components/sensors/HistoryStore) 
 modification se fait des deux côtés.
 
   La partition est une suite de secteurs de 4 096 octets. Chaque secteur :
-    - un en-tête de 8 octets : la signature « HIS1 », puis un numéro d'ordre (le
+    - un en-tête de 8 octets : la signature « HIS2 », puis un numéro d'ordre (le
       secteur au plus grand numéro est le plus récent) ;
-    - 340 cases de 12 octets, une mesure par case :
+    - 292 cases de 14 octets, une mesure par case :
         date (secondes depuis 1970, UTC ; 0 = inconnue), température en dixièmes de
-        degré, humidité en pour cent, gaz en centaines d'ohms, somme de contrôle.
+        degré, humidité en pour cent, gaz en centaines d'ohms, pression en dixièmes
+        d'hectopascal, somme de contrôle.
   Une case jamais écrite ne contient que des octets 0xFF.
 """
 import csv
@@ -34,15 +35,15 @@ PARTITION_SIZE = 0x40000
 
 SECTOR_SIZE = 4096
 HEADER_SIZE = 8
-RECORD_SIZE = 12
+RECORD_SIZE = 14
 RECORDS_PER_SECTOR = (SECTOR_SIZE - HEADER_SIZE) // RECORD_SIZE
-MAGIC = b"HIS1"
+MAGIC = b"HIS2"
 
 
 def checksum(record: bytes) -> int:
     """La somme de contrôle d'une mesure : la même que HistoryStore.cpp."""
     total = 0x5A5A
-    for rank, byte in enumerate(record[:10], start=1):
+    for rank, byte in enumerate(record[:RECORD_SIZE - 2], start=1):
         total += byte * rank
     return total & 0xFFFF
 
@@ -78,13 +79,13 @@ def decode(image: bytes):
             record = image[position:position + RECORD_SIZE]
             if record == b"\xFF" * RECORD_SIZE:
                 continue   # case jamais écrite
-            # "<IhhhH" : petit-boutiste, un entier de 32 bits sans signe, trois de 16 bits
-            # avec signe, un de 16 bits sans signe.
-            epoch, temperature, humidity, gas, check = struct.unpack("<IhhhH", record)
+            # "<IhhhHH" : petit-boutiste, un entier de 32 bits sans signe, trois de 16 bits
+            # avec signe, deux de 16 bits sans signe.
+            epoch, temperature, humidity, gas, pressure, check = struct.unpack("<IhhhHH", record)
             if check != checksum(record):
                 damaged += 1   # écriture interrompue par une coupure de courant
                 continue
-            samples.append((epoch, temperature, humidity, gas))
+            samples.append((epoch, temperature, humidity, gas, pressure))
     return samples, damaged
 
 
@@ -106,8 +107,8 @@ def main() -> int:
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
         writer.writerow(["date (heure du PC)", "secondes depuis 1970", "température (°C)",
-                         "humidité (%)", "gaz (kilo-ohms)"])
-        for epoch, temperature, humidity, gas in samples:
+                         "humidité (%)", "gaz (kilo-ohms)", "pression (hPa)"])
+        for epoch, temperature, humidity, gas, pressure in samples:
             # fromtimestamp convertit l'heure universelle en heure locale du PC.
             date = datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M:%S") if epoch else ""
             writer.writerow([
@@ -116,6 +117,7 @@ def main() -> int:
                 f"{temperature / 10:.1f}".replace(".", ","),
                 humidity,
                 f"{gas / 10:.1f}".replace(".", ",") if gas > 0 else "",
+                f"{pressure / 10:.1f}".replace(".", ",") if pressure > 0 else "",
             ])
 
     print(f"{len(samples)} mesure(s) ecrite(s) dans {out}"

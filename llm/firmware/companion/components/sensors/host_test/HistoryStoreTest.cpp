@@ -106,13 +106,15 @@ static HistorySample Mesure(int n)
     mesure.temperatureTenths = static_cast<int16_t>(200 + n % 100);
     mesure.humidity = static_cast<int16_t>(30 + n % 50);
     mesure.gasHundredOhms = static_cast<int16_t>(100 + n % 1000);
+    mesure.pressureTenths = static_cast<uint16_t>(9800 + n % 600);
     return mesure;
 }
 
 static bool Egales(const HistorySample& a, const HistorySample& b)
 {
     return a.epochSeconds == b.epochSeconds && a.temperatureTenths == b.temperatureTenths &&
-           a.humidity == b.humidity && a.gasHundredOhms == b.gasHundredOhms;
+           a.humidity == b.humidity && a.gasHundredOhms == b.gasHundredOhms &&
+           a.pressureTenths == b.pressureTenths;
 }
 
 // Les "nombre" dernières mesures lues sont-elles exactement premiere, premiere + 1… ?

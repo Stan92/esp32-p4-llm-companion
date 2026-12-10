@@ -91,8 +91,8 @@ namespace companion::web {
         }
 
         // « /api/courbes » : les dernières 24 heures. Chaque mesure est un petit tableau
-        // [heure, température en dixièmes, humidité, gaz en centaines d'ohms] : quatre
-        // nombres plutôt que quatre noms répétés 288 fois.
+        // [heure, température en dixièmes, humidité, gaz en centaines d'ohms, pression en
+        // dixièmes d'hectopascal] : cinq nombres plutôt que cinq noms répétés 288 fois.
         esp_err_t OnCurves(httpd_req_t* request)
         {
             auto* source = static_cast<IWebSource*>(request->user_ctx);
@@ -112,10 +112,11 @@ namespace companion::web {
             std::string chunk = "{\"mesures\":[";
             for (int i = 0; i < count; i++)
             {
-                char one[48];
-                snprintf(one, sizeof(one), "%s[%lu,%d,%d,%d]", i == 0 ? "" : ",",
+                char one[56];
+                snprintf(one, sizeof(one), "%s[%lu,%d,%d,%d,%u]", i == 0 ? "" : ",",
                          static_cast<unsigned long>(samples[i].epochSeconds), samples[i].temperatureTenths,
-                         samples[i].humidity, samples[i].gasHundredOhms);
+                         samples[i].humidity, samples[i].gasHundredOhms,
+                         static_cast<unsigned>(samples[i].pressureTenths));
                 chunk += one;
                 if (chunk.size() > 1000)
                 {
@@ -145,7 +146,7 @@ namespace companion::web {
             WebStatus status;
             source->Status(status);   // pour le décalage horaire du lieu
 
-            // Jusqu'à 75 jours de mesures : 260 Ko, pris en PSRAM le temps de la réponse.
+            // Jusqu'à 65 jours de mesures : 220 Ko, pris en PSRAM le temps de la réponse.
             const int capacity = source->JournalCapacity();
             auto* samples = static_cast<sensors::HistorySample*>(
                 heap_caps_malloc(static_cast<size_t>(capacity) * sizeof(sensors::HistorySample), MALLOC_CAP_SPIRAM));
@@ -164,7 +165,7 @@ namespace companion::web {
 
             // Les trois premiers octets (« BOM ») disent au tableur que le texte est en UTF-8.
             std::string chunk = "\xEF\xBB\xBF" "date (heure locale);secondes depuis 1970;temp\xC3\xA9rature (\xC2\xB0" "C);"
-                                "humidit\xC3\xA9 (%);gaz (kilo-ohms)\r\n";
+                                "humidit\xC3\xA9 (%);gaz (kilo-ohms);pression (hPa)\r\n";
             esp_err_t result = ESP_OK;
             for (int i = 0; i < count && result == ESP_OK; i++)
             {
@@ -189,9 +190,15 @@ namespace companion::web {
                     Tenths(gas, sizeof(gas), sample.gasHundredOhms);   // centaines d'ohms = dixièmes de kilo-ohm
                 }
 
-                char line[96];
-                snprintf(line, sizeof(line), "%s;%lu;%s;%d;%s\r\n", date, static_cast<unsigned long>(sample.epochSeconds),
-                         temperature, sample.humidity, gas);
+                char pressure[12] = "";   // pression absente : case vide
+                if (sample.pressureTenths > 0)
+                {
+                    Tenths(pressure, sizeof(pressure), sample.pressureTenths);
+                }
+
+                char line[112];
+                snprintf(line, sizeof(line), "%s;%lu;%s;%d;%s;%s\r\n", date,
+                         static_cast<unsigned long>(sample.epochSeconds), temperature, sample.humidity, gas, pressure);
                 chunk += line;
                 if (chunk.size() > 1400)
                 {
