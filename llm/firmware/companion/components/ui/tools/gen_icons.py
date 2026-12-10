@@ -78,16 +78,69 @@ def air(c):
     c.line(3, 16, 10, 16)
 
 
-def cloud(c):
+def cloud(c, dy=0):
     # Un nuage = le contour de trois disques et d'un socle réunis. On dessine la forme
     # pleine, puis la même forme un peu plus petite en noir : il reste le contour.
+    # dy remonte le nuage (valeur négative) pour laisser de la place à ce qui en tombe.
     def shape(grow, fill):
         for (x, y, r) in ((8, 14.5, 4), (12.5, 11, 5.5), (17, 14.5, 3.5)):
-            c.dot(x, y, r=r + grow, fill=fill)
+            c.dot(x, y + dy, r=r + grow, fill=fill)
         k = c.k
-        c.draw.rectangle([8 * k, (14.5 - grow) * k, 17 * k, (18.5 + grow) * k], fill=fill)
+        c.draw.rectangle([8 * k, (14.5 + dy - grow) * k, 17 * k, (18.5 + dy + grow) * k], fill=fill)
     shape(STROKE / 2, 255)
     shape(-STROKE / 2, 0)
+
+
+def rain(c):
+    # La pluie : un nuage remonté et trois gouttes obliques.
+    cloud(c, -3.5)
+    for x in (8.5, 12.5, 16.5):
+        c.line(x, 19.5, x - 1, 22)
+
+
+def snow(c):
+    # La neige : un nuage remonté et trois flocons (des points).
+    cloud(c, -3.5)
+    for x in (8, 12.5, 17):
+        c.dot(x, 21, r=1.3)
+
+
+def storm(c):
+    # L'orage : un nuage remonté et un éclair.
+    cloud(c, -3.5)
+    c.line(13.5, 18, 10.5, 20.5, 14, 20.5, 11.5, 23)
+
+
+def fog(c):
+    # Le brouillard : trois traits horizontaux de longueurs inégales.
+    c.line(5, 8, 19, 8)
+    c.line(3, 12.5, 21, 12.5)
+    c.line(6, 17, 18, 17)
+
+
+def barometer(c):
+    # Un baromètre : un cadran ouvert vers le bas et son aiguille.
+    c.arc(12, 13, 8.5, 150, 30)
+    c.line(12, 13, 15.5, 8)
+    c.dot(12, 13, r=1.6)
+
+
+def close(c):
+    # Une croix : fermer le panneau.
+    c.line(6, 6, 18, 18)
+    c.line(18, 6, 6, 18)
+
+
+def arrow_down(c):
+    # Une flèche vers le bas : la pression baisse.
+    c.line(12, 4, 12, 20)
+    c.line(6, 14, 12, 20, 18, 14)
+
+
+def arrow_up(c):
+    # Une flèche vers le haut : la pression monte.
+    c.line(12, 20, 12, 4)
+    c.line(6, 10, 12, 4, 18, 10)
 
 
 def timer(c):
@@ -191,6 +244,18 @@ ICONS = [
     ('Moon', moon, 18),
     ('Screen', screen, 18),
     ('Chevron', chevron, 12),
+    # Le panneau des prévisions : le temps de chaque jour, dans l'ordre des six mots
+    # de météo (soleil, nuages, pluie, neige, orage, brouillard), puis le baromètre.
+    ('DaySun', sun, 20),
+    ('DayCloud', cloud, 20),
+    ('DayRain', rain, 20),
+    ('DaySnow', snow, 20),
+    ('DayStorm', storm, 20),
+    ('DayFog', fog, 20),
+    ('Barometer', barometer, 20),
+    ('Close', close, 18),
+    ('ArrowDown', arrow_down, 14),
+    ('ArrowUp', arrow_up, 14),
 ]
 
 

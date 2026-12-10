@@ -213,29 +213,44 @@ namespace companion::ui {
 
         // ---- Les prévisions ----
 
-        // Une ligne du tableau des jours : « Demain », « Pluie », « 4° / 11° · 80 % ».
+        // Une ligne du tableau des jours : une icône pour le temps, « Demain », la température
+        // la plus basse, une barre qui montre l'écart, la plus haute, et le risque de pluie.
         struct ForecastRow
         {
-            std::string day;
-            std::string summary;
-            std::string values;
+            std::string day;        // « Aujourd'hui », « Demain », « Ven » ; vide = ligne vide
+            std::string kind;       // l'un des six mots de météo : il choisit l'icône
+            int low = 0;            // température minimale, en degrés
+            int high = 0;           // température maximale, en degrés
+            int rainPercent = 0;    // risque de pluie, de 0 à 100
+        };
+
+        // La ligne du baromètre, sous le tableau des jours.
+        struct ForecastBarometer
+        {
+            std::string pressure;   // « 1012 hPa » ; vide = pas de ligne (pas de capteur)
+            std::string trend;      // « forte baisse », « stable »… ; vide = tendance inconnue
+            int direction = 0;      // -1 la pression baisse, 0 stable ou inconnue, +1 elle monte
         };
 
         static constexpr int kForecastRows = 3;    // aujourd'hui, demain, après-demain
         static constexpr int kForecastTicks = 4;   // heures écrites sous les graphiques
 
-        // Recouvre tout l'écran du panneau des prévisions : la température des prochaines
-        // heures (une courbe), la probabilité de pluie (des barres), puis une ligne par jour.
-        // Toucher l'écran le referme et appelle handler(index) (tâche LVGL).
+        // Recouvre tout l'écran du panneau des prévisions. De haut en bas : un en-tête (le
+        // titre, le lieu, un bouton pour fermer), une carte pour les prochaines heures (la
+        // température en courbe, le risque de pluie en barres), une carte d'une ligne par
+        // jour, la ligne du baromètre, puis le commentaire du modèle.
+        // Toucher le bouton, ou l'écran ailleurs, le referme et appelle handler(index)
+        // (tâche LVGL).
+        //   city         : le lieu, écrit à côté du titre ; vide = rien ;
         //   temperatures : une valeur par heure (l'unité importe peu : l'échelle s'adapte) ;
         //   rain         : une valeur par heure, de 0 à 100 ;
         //   hours        : les heures à écrire sous les graphiques, de gauche à droite ;
         //   footnote     : le texte du bas, sur trois lignes au plus (le commentaire du modèle).
-        void ShowForecast(const std::string& title, const std::string& temperatureCaption,
+        void ShowForecast(const std::string& city, const std::string& temperatureCaption,
                           std::span<const int32_t> temperatures, const std::string& rainCaption,
                           std::span<const int32_t> rain, std::span<const std::string, kForecastTicks> hours,
-                          std::span<const ForecastRow, kForecastRows> rows, const std::string& footnote,
-                          TileHandler handler, int index);
+                          std::span<const ForecastRow, kForecastRows> rows, const ForecastBarometer& barometer,
+                          const std::string& footnote, TileHandler handler, int index);
 
         // Referme le panneau des prévisions (sans effet s'il n'est pas affiché).
         void HideForecast();
@@ -418,15 +433,26 @@ namespace companion::ui {
 
         // ---- Les prévisions ----
         lv_obj_t* forecast_ = nullptr;          // le panneau
-        lv_obj_t* forecastTitle_ = nullptr;
+        lv_obj_t* forecastCity_ = nullptr;      // le lieu, à côté du titre
         lv_obj_t* forecastFootnote_ = nullptr;
         lv_obj_t* forecastCaptions_[2] = {};    // température, pluie
         lv_obj_t* forecastCharts_[2] = {};
         void* forecastSeries_[2] = {};          // lv_chart_series_t*
         lv_obj_t* forecastHours_[kForecastTicks] = {};
+        // Une ligne par jour : l'icône du temps, le nom du jour, la température la plus
+        // basse, la barre de l'écart (son fond et sa partie colorée), la plus haute, la pluie.
+        lv_obj_t* forecastIcons_[kForecastRows] = {};
         lv_obj_t* forecastDays_[kForecastRows] = {};
-        lv_obj_t* forecastSummaries_[kForecastRows] = {};
-        lv_obj_t* forecastValues_[kForecastRows] = {};
+        lv_obj_t* forecastLows_[kForecastRows] = {};
+        lv_obj_t* forecastTracks_[kForecastRows] = {};
+        lv_obj_t* forecastRanges_[kForecastRows] = {};
+        lv_obj_t* forecastHighs_[kForecastRows] = {};
+        lv_obj_t* forecastRains_[kForecastRows] = {};
+        // La ligne du baromètre : sa carte, la pression, la flèche et le mot de la tendance.
+        lv_obj_t* forecastBarometer_ = nullptr;
+        lv_obj_t* forecastPressure_ = nullptr;
+        lv_obj_t* forecastTrendIcon_ = nullptr;
+        lv_obj_t* forecastTrend_ = nullptr;
         TileHandler forecastHandler_ = nullptr;
         int forecastIndex_ = 0;
         static void OnForecastClicked(lv_event_t* event);
