@@ -317,6 +317,21 @@ namespace companion::ui {
         // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
         using ValueHandler = void (*)(int value);
 
+        // Comment joindre la page web de la carte : ce que montrent la ligne « Page web »
+        // des réglages et le panneau du code QR. Deux cas :
+        //   - la carte est sur le Wi-Fi de la maison : le code est l'adresse de la page ;
+        //   - la carte a créé son propre réseau : le code est celui de CE réseau (nom et
+        //     mot de passe), que le téléphone rejoint en le scannant.
+        struct WebAccess
+        {
+            std::string address;   // écrit sur la ligne des réglages (« 192.168.1.57 ») ; vide =
+                                   // pas de page : la ligne dit « Sans Wi-Fi » et ne répond pas
+            std::string title;     // en grand sous le code ; vide = l'adresse
+            std::string detail;    // en petit dessous (« ou compagnon-3fa2.local ») ; vide = rien
+            std::string qrText;    // le contenu du code ; vide = « http://adresse/ »
+            std::string hint;      // le mode d'emploi sous la carte ; vide = celui du Wi-Fi de la maison
+        };
+
         // Recouvre tout l'écran du panneau des réglages : une liste de six lignes, chacune
         // avec son icône (≈ les réglages d'un téléphone).
         //   - Volume et Luminosité : un curseur ;
@@ -324,10 +339,7 @@ namespace companion::ui {
         //     choisie ; le toucher passe à la durée suivante ;
         //   - Veille automatique : un interrupteur ;
         //   - Page web : l'adresse de la page que sert la carte ; le toucher ouvre un
-        //     panneau qui montre cette adresse en code QR, à scanner avec un téléphone.
-        //     "webAddress" est l'adresse sans « http:// » (« 192.168.1.57 ») ; vide = pas
-        //     de Wi-Fi, la ligne le dit et ne répond pas au doigt. "webName" est un second
-        //     nom par lequel la page répond aussi, écrit sous le code ; vide = aucun.
+        //     panneau qui montre un code QR à scanner avec un téléphone (voir WebAccess).
         // Le bouton « Terminé », en haut à droite, referme le panneau.
         //   - la luminosité s'applique à l'écran pendant que le doigt glisse ;
         //   - onVolume(volume) est appelée quand le doigt lâche le curseur du volume (pour
@@ -335,7 +347,7 @@ namespace companion::ui {
         //   - « Terminé » referme le panneau et appelle onClose(index).
         // Les valeurs choisies se lisent avec CurrentSettings().
         void ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index,
-                          const char* webAddress = "", const char* webName = "");
+                          const WebAccess& web = {});
 
         // Les réglages tels que l'écran les montre en ce moment.
         Settings CurrentSettings() const;
@@ -595,8 +607,8 @@ namespace companion::ui {
         lv_obj_t* webQr_ = nullptr;             // le code
         lv_obj_t* webAddressLabel_ = nullptr;   // l'adresse en clair, sous le code
         lv_obj_t* webNameLabel_ = nullptr;      // le second nom, plus petit
-        std::string webAddress_;
-        std::string webName_;
+        lv_obj_t* webHint_ = nullptr;           // le mode d'emploi, sous la carte
+        WebAccess web_;                         // ce que le panneau doit montrer
         static void OnWebRowClicked(lv_event_t* event);
         static void OnWebCloseClicked(lv_event_t* event);
         void CreateWebPanel();

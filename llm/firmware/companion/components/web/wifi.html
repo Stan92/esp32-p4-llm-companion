@@ -1,0 +1,415 @@
+<!doctype html>
+<!--
+  La page « Wi-Fi » de la carte : donner à la carte le réseau de la maison.
+
+  Elle sert quand la carte n'a aucun réseau où se connecter. La carte crée alors le sien ;
+  le téléphone qui le rejoint ouvre cette page. On y avance par étapes, une seule visible
+  à la fois :
+
+    liste        choisir un réseau parmi ceux que la carte voit
+    motdepasse   donner son mot de passe
+    attente      la carte tente la connexion (jusqu'à vingt secondes)
+    reussi       elle est connectée : où la retrouver
+    echec        elle n'a pas pu : pourquoi, et un bouton pour recommencer
+    perdu        la page ne joint plus la carte : en général parce qu'elle a quitté son
+                 propre réseau pour rejoindre celui de la maison, avant d'avoir pu le dire
+    inutile      la carte est déjà connectée : rien à faire ici
+
+  Les adresses de la carte utilisées :
+
+    /api/wifi      lue pour connaître l'état ; écrite pour donner le réseau à rejoindre
+    /api/wifi/vu   écrite quand la réussite est affichée : la carte ferme alors son réseau
+    /api/reseaux   les réseaux à portée de la carte
+    /api/etat      lue une fois, pour savoir si la carte a l'heure
+    /api/heure     écrite si elle ne l'a pas
+
+  Les couleurs sont celles de l'écran de la carte.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wi-Fi de la carte</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --fond: #0E141B; --carte: #16202A; --tuile: #1D2B38; --texte: #EEF2F5; --gris: #9FB0BD;
+    --bleu: #7CC4F0; --ambre: #FFC857; --vert: #5BD08A; --rouge: #FF8A7A; --grille: #24323F;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--fond); color: var(--texte);
+         font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 24px 16px 32px; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  p { margin: 0; font-size: 15px; line-height: 22px; color: var(--gris); }
+  p b { color: var(--texte); font-weight: 600; }
+  a { color: var(--bleu); }
+  .carte { background: var(--carte); border-radius: 16px; padding: 4px 16px; display: flex; flex-direction: column; }
+
+  /* La liste des réseaux : une ligne à toucher par réseau. */
+  .reseau { min-height: 56px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 0; border: 0;
+            border-bottom: 1px solid var(--grille); background: none; color: var(--texte); font: inherit;
+            font-size: 16px; text-align: left; cursor: pointer; }
+  .reseau:last-child { border-bottom: 0; }
+  .reseau span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reseau svg { flex-shrink: 0; }
+  .vide { padding: 18px 0; text-align: center; }
+
+  /* La force du signal : quatre barres de hauteur croissante, allumées ou non. */
+  .barres { display: flex; align-items: flex-end; gap: 2px; height: 16px; flex-shrink: 0; }
+  .barres i { width: 4px; border-radius: 1px; background: var(--tuile); }
+  .barres i.oui { background: var(--bleu); }
+
+  .bouton { height: 48px; padding: 0 20px; border: 0; border-radius: 24px; background: var(--bleu); color: var(--fond);
+            font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; text-decoration: none;
+            display: flex; align-items: center; justify-content: center; }
+  .bouton:disabled { background: var(--tuile); color: var(--gris); cursor: default; }
+  .bouton.discret { background: var(--tuile); color: var(--texte); }
+
+  .champ { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--tuile);
+          color: var(--texte); font: inherit; font-size: 17px; color-scheme: dark; }
+  .champ button { width: 88px; height: 48px; border: 0; border-radius: 12px; background: var(--tuile); color: var(--gris);
+                  font: inherit; font-size: 14px; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--bleu); outline-offset: 2px; }
+
+  /* Les écrans de résultat : un grand rond de couleur, un titre, une explication. */
+  .resultat { align-items: center; text-align: center; padding-top: 28px; }
+  .rond { width: 84px; height: 84px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .rond.vert { background: rgba(91, 208, 138, 0.16); color: var(--vert); }
+  .rond.rouge { background: rgba(255, 138, 122, 0.16); color: var(--rouge); }
+  .rond.ambre { background: rgba(255, 200, 87, 0.16); color: var(--ambre); }
+  .resultat .bouton { align-self: stretch; }
+  .adresse { font-size: 17px; font-weight: 600; word-break: break-all; }
+
+  /* L'indicateur d'attente : un anneau dont un quart est bleu, qui tourne. */
+  .anneau { width: 64px; height: 64px; border-radius: 50%; border: 6px solid var(--tuile); border-top-color: var(--bleu);
+            animation: tourne 1s linear infinite; margin: 10px 0; }
+  @keyframes tourne { to { transform: rotate(360deg); } }
+  /* Celui qui a demandé à son appareil de réduire les animations garde un anneau fixe. */
+  @media (prefers-reduced-motion: reduce) { .anneau { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <!-- 1. Choisir le réseau -->
+  <section id="liste" hidden>
+    <h1>Connecter la carte au Wi-Fi</h1>
+    <p>La carte <b id="nom-carte"></b> n'a pas de réseau. Choisis celui de la maison : elle s'y connectera.</p>
+    <div class="carte" id="reseaux"></div>
+    <button class="bouton discret" id="actualiser">Chercher à nouveau</button>
+    <p>Seuls les réseaux en 2,4 GHz sont visibles : la carte ne connaît pas le 5 GHz.</p>
+  </section>
+
+  <!-- 2. Le mot de passe -->
+  <section id="motdepasse" hidden>
+    <h1 id="titre-mdp"></h1>
+    <p id="texte-mdp">Donne le mot de passe de ce réseau.</p>
+    <div class="champ" id="champ-mdp">
+      <input type="password" id="mdp" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"
+             aria-label="Mot de passe du réseau">
+      <button id="voir" aria-pressed="false">Afficher</button>
+    </div>
+    <button class="bouton" id="connecter">Connecter</button>
+    <button class="bouton discret" id="autre">Choisir un autre réseau</button>
+  </section>
+
+  <!-- 3. La tentative -->
+  <section id="attente" class="resultat" hidden>
+    <div class="anneau" role="status" aria-label="Connexion en cours"></div>
+    <h1 id="titre-attente"></h1>
+    <p>La carte essaie de se connecter. Cela prend jusqu'à vingt secondes.<br>Son écran annonce aussi le résultat.</p>
+  </section>
+
+  <!-- 4. Les résultats -->
+  <section id="reussi" class="resultat" hidden>
+    <div class="rond vert"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    <h1>La carte est connectée</h1>
+    <p>Elle a rejoint <b class="nom-reseau"></b> et ferme son propre réseau dans quelques secondes.</p>
+    <p>Pour la retrouver, reconnecte ton téléphone à <b class="nom-reseau"></b>, puis ouvre :</p>
+    <a class="adresse" id="lien-adresse"></a>
+    <p id="ou-nom">ou <a id="lien-nom"></a></p>
+  </section>
+
+  <section id="echec" class="resultat" hidden>
+    <div class="rond rouge"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></div>
+    <h1 id="titre-echec"></h1>
+    <p id="texte-echec"></p>
+    <button class="bouton" id="reessayer">Réessayer</button>
+  </section>
+
+  <section id="perdu" class="resultat" hidden>
+    <div class="rond ambre"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 6v8M12 18v.5"/></svg></div>
+    <h1>Je ne joins plus la carte</h1>
+    <p>C'est normal si elle vient de rejoindre <b class="nom-reseau"></b> : elle a quitté son propre réseau. <b>Regarde son écran.</b></p>
+    <p><b>« Je suis connecté… »</b> : c'est réussi. Reconnecte ton téléphone à <b class="nom-reseau"></b>, puis ouvre <a id="lien-nom-perdu"></a>, ou scanne le code de Réglages, Page web sur la carte.</p>
+    <p><b>« Mot de passe refusé »</b> ou autre échec : rejoins de nouveau le réseau de la carte, puis recommence.</p>
+    <button class="bouton" id="recommencer">Recommencer</button>
+  </section>
+
+  <!-- La carte est déjà connectée : cette page n'a rien à proposer. -->
+  <section id="inutile" class="resultat" hidden>
+    <div class="rond vert"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+    <h1>La carte a déjà son Wi-Fi</h1>
+    <p>Elle est connectée à <b class="nom-reseau"></b>. Pour lui faire changer de réseau, touche le bouton Wi-Fi de son écran, puis « Oublier » : elle créera son propre réseau et cette page servira.</p>
+    <a class="bouton" href="/">Voir les mesures</a>
+  </section>
+</main>
+
+<script>
+// ---------------------------------------------------------------------------
+// Petites aides
+// ---------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const ETAPES = ["liste", "motdepasse", "attente", "reussi", "echec", "perdu", "inutile"];
+
+// Montre une étape et cache les autres.
+function montrer(etape) {
+  for (const nom of ETAPES) $(nom).hidden = nom !== etape;
+  window.scrollTo(0, 0);
+}
+
+// Une demande à la carte qui abandonne au bout de quatre secondes : sans cela, une carte
+// qui a quitté le réseau laisserait la page attendre très longtemps.
+async function demander(adresse, options) {
+  const garde = new AbortController();
+  const minuterie = setTimeout(() => garde.abort(), 4000);
+  try {
+    return await fetch(adresse, { ...options, signal: garde.signal });
+  } finally {
+    clearTimeout(minuterie);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// L'état de la page
+// ---------------------------------------------------------------------------
+let carte = "";       // le nom de la carte, pour l'adresse « nom.local »
+let reseau = null;    // le réseau choisi : { nom, ferme }
+let suivi = null;     // la minuterie qui interroge la carte pendant une tentative
+
+// Écrit le nom du réseau choisi partout où la page en parle.
+function nommerReseau(nom) {
+  for (const element of document.querySelectorAll(".nom-reseau")) element.textContent = nom;
+}
+
+// ---------------------------------------------------------------------------
+// 1. La liste des réseaux
+// ---------------------------------------------------------------------------
+// La force du signal arrive en dBm, un nombre négatif : -50 est très bon, -85 faible.
+function barres(signal) {
+  const niveau = signal >= -60 ? 4 : signal >= -70 ? 3 : signal >= -80 ? 2 : 1;
+  const boite = document.createElement("div");
+  boite.className = "barres";
+  boite.setAttribute("aria-label", "signal " + niveau + " sur 4");
+  for (let i = 1; i <= 4; i++) {
+    const barre = document.createElement("i");
+    barre.style.height = (i * 4) + "px";
+    if (i <= niveau) barre.className = "oui";
+    boite.appendChild(barre);
+  }
+  return boite;
+}
+
+const CADENAS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9FB0BD" stroke-width="2" ' +
+                'stroke-linecap="round" aria-label="protégé par mot de passe"><rect x="5" y="11" width="14" height="9" rx="2"/>' +
+                '<path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+function message(texte) {
+  $("reseaux").innerHTML = "";
+  const ligne = document.createElement("p");
+  ligne.className = "vide";
+  ligne.textContent = texte;
+  $("reseaux").appendChild(ligne);
+}
+
+async function chercher() {
+  $("actualiser").disabled = true;
+  message("Recherche des réseaux…");
+  try {
+    const reponse = await (await fetch("/api/reseaux")).json();   // deux à trois secondes : pas de garde ici
+    if (!reponse.reseaux.length) {
+      message("Aucun réseau trouvé. Rapproche la carte de ta box, puis cherche à nouveau.");
+    } else {
+      $("reseaux").innerHTML = "";
+      for (const r of reponse.reseaux) {
+        const ligne = document.createElement("button");
+        ligne.className = "reseau";
+        const nom = document.createElement("span");
+        nom.textContent = r.nom;   // textContent : un nom de réseau n'est jamais lu comme du HTML
+        ligne.appendChild(nom);
+        if (r.ferme) ligne.insertAdjacentHTML("beforeend", CADENAS);
+        ligne.appendChild(barres(r.signal));
+        ligne.onclick = () => choisir(r);
+        $("reseaux").appendChild(ligne);
+      }
+    }
+  } catch (erreur) {
+    message("La carte n'a pas répondu. Vérifie que ton téléphone est toujours sur son réseau, puis cherche à nouveau.");
+  }
+  $("actualiser").disabled = false;
+}
+$("actualiser").onclick = chercher;
+
+// ---------------------------------------------------------------------------
+// 2. Le mot de passe
+// ---------------------------------------------------------------------------
+function choisir(r) {
+  reseau = r;
+  nommerReseau(r.nom);
+  $("titre-mdp").textContent = r.nom;
+  // Un réseau ouvert n'a pas de mot de passe : on passe tout de suite au bouton.
+  $("champ-mdp").hidden = !r.ferme;
+  $("texte-mdp").textContent = r.ferme ? "Donne le mot de passe de ce réseau."
+                                       : "Ce réseau est ouvert : aucun mot de passe à donner.";
+  $("mdp").value = "";
+  verifier();
+  montrer("motdepasse");
+  if (r.ferme) $("mdp").focus();
+}
+
+// Un mot de passe Wi-Fi fait au moins huit caractères : le bouton attend qu'ils y soient.
+function verifier() {
+  $("connecter").disabled = reseau.ferme && $("mdp").value.length < 8;
+}
+$("mdp").oninput = verifier;
+$("mdp").onkeydown = (e) => { if (e.key === "Enter" && !$("connecter").disabled) $("connecter").click(); };
+
+$("voir").onclick = () => {
+  const visible = $("mdp").type === "password";
+  $("mdp").type = visible ? "text" : "password";
+  $("voir").textContent = visible ? "Masquer" : "Afficher";
+  $("voir").setAttribute("aria-pressed", visible);
+};
+$("autre").onclick = () => montrer("liste");
+
+// ---------------------------------------------------------------------------
+// 3. La tentative, puis 4. le résultat
+// ---------------------------------------------------------------------------
+$("connecter").onclick = async () => {
+  $("titre-attente").textContent = "Connexion à " + reseau.nom;
+  montrer("attente");
+  try {
+    const reponse = await demander("/api/wifi", { method: "POST",
+      body: new URLSearchParams({ nom: reseau.nom, motdepasse: reseau.ferme ? $("mdp").value : "" }) });
+    if (!reponse.ok) {
+      echec("La carte a refusé", "Elle n'a pas accepté ce réseau ou ce mot de passe.", "motdepasse");
+      return;
+    }
+  } catch (erreur) {
+    montrer("perdu");
+    return;
+  }
+  suivre();
+};
+
+// Interroge la carte toutes les secondes et demie jusqu'à connaître le résultat. Trois
+// demandes sans réponse de suite : la carte n'est plus sur ce réseau.
+function suivre() {
+  let silences = 0;
+  let occupe = false;
+  clearInterval(suivi);
+  suivi = setInterval(async () => {
+    if (occupe) return;   // la demande précédente n'est pas revenue
+    occupe = true;
+    try {
+      const w = await (await demander("/api/wifi")).json();
+      silences = 0;
+      if (w.essai !== "en cours") {
+        clearInterval(suivi);
+        conclure(w);
+      }
+    } catch (erreur) {
+      if (++silences >= 3) {
+        clearInterval(suivi);
+        montrer("perdu");
+      }
+    }
+    occupe = false;
+  }, 1500);
+}
+
+function echec(titre, texte, retour) {
+  $("titre-echec").textContent = titre;
+  $("texte-echec").textContent = texte;
+  $("reessayer").onclick = () => { montrer(retour); if (retour === "liste") chercher(); };
+  montrer("echec");
+}
+
+function conclure(w) {
+  if (w.essai === "connecte" || w.connecte) {
+    $("lien-adresse").href = "http://" + w.adresse + "/";
+    $("lien-adresse").textContent = "http://" + w.adresse + "/";
+    montrer("reussi");
+    // Le résultat est à l'écran : on le dit à la carte, qui ferme son réseau quelques
+    // secondes plus tard au lieu d'attendre. Le téléphone retourne alors de lui-même
+    // sur son réseau habituel.
+    fetch("/api/wifi/vu", { method: "POST" }).catch(() => {});
+  } else if (w.essai === "mot_de_passe") {
+    echec("Mot de passe refusé", "Le réseau " + reseau.nom + " n'a pas accepté ce mot de passe. Vérifie les majuscules et les caractères qui se ressemblent.", "motdepasse");
+  } else if (w.essai === "introuvable") {
+    echec("Réseau introuvable", "La carte ne voit plus " + reseau.nom + ". Il est peut-être trop loin, ou éteint.", "liste");
+  } else {
+    echec("Connexion impossible", "La carte n'a pas réussi à rejoindre " + reseau.nom + ". Réessaie dans un instant.", "motdepasse");
+  }
+}
+
+$("recommencer").onclick = () => location.reload();
+
+// ---------------------------------------------------------------------------
+// Au chargement
+// ---------------------------------------------------------------------------
+async function demarrer() {
+  let w;
+  try {
+    w = await (await demander("/api/wifi")).json();
+  } catch (erreur) {
+    $("nom-carte").textContent = "";
+    montrer("liste");
+    message("La carte ne répond pas. Vérifie que ton téléphone est sur son réseau, puis recharge la page.");
+    return;
+  }
+
+  // Le nom de la carte donne son adresse « nom.local » sur le réseau de la maison.
+  carte = w.carte;
+  $("nom-carte").textContent = carte;
+  for (const id of ["lien-nom", "lien-nom-perdu"]) {
+    $(id).href = "http://" + carte + ".local/";
+    $(id).textContent = "http://" + carte + ".local/";
+  }
+
+  if (!w.point_acces) {
+    nommerReseau(w.reseau);
+    montrer("inutile");
+    return;
+  }
+
+  // Une tentative est déjà en cours (page rechargée) : on reprend son suivi.
+  if (w.essai === "en cours") {
+    reseau = { nom: w.reseau || "ton réseau", ferme: true };
+    nommerReseau(reseau.nom);
+    $("titre-attente").textContent = "Connexion en cours";
+    montrer("attente");
+    suivre();
+    return;
+  }
+
+  montrer("liste");
+  chercher();
+}
+demarrer();
+
+// Une carte sans Internet ne connaît pas l'heure (elle n'a pas de pile) : on lui donne
+// celle de ce téléphone. getTimezoneOffset rend le décalage en minutes, avec le signe
+// inverse du nôtre (-60 à Paris en hiver).
+fetch("/api/etat").then((reponse) => reponse.json()).then((etat) => {
+  if (!etat.horloge) {
+    fetch("/api/heure", { method: "POST", body: new URLSearchParams({
+      secondes: Math.floor(Date.now() / 1000), decalage: -new Date().getTimezoneOffset() * 60 }) });
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>

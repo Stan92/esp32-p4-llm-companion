@@ -146,6 +146,8 @@ Le frein qui reste est le débit de la PSRAM.
 4. Compiler et flasher (section suivante).
 5. Au premier démarrage, toucher « Wi-Fi » en haut de l'écran et montrer à la caméra le code QR de partage Wi-Fi d'un téléphone. Le réseau est retenu ; l'heure et la météo arrivent ensuite toutes seules.
 
+   Autre façon, sans caméra : tant qu'elle n'a pas de Wi-Fi, la carte crée son propre réseau. Ouvrir Réglages, puis Page web, et scanner le code QR affiché : le téléphone rejoint ce réseau et ouvre une page où l'on choisit le Wi-Fi de la maison et tape son mot de passe. La carte s'y connecte et ferme son réseau.
+
 ### Afficher le code QR du Wi-Fi sur un téléphone
 
 Le téléphone doit être connecté au réseau à partager (en 2,4 GHz).
@@ -190,7 +192,8 @@ Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llam
 - Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.
 - Les seuils de qualité de l'air sont des réglages de départ, pas encore validés sur la durée ; un BME680 neuf demande plusieurs jours de rodage.
 - Les mesures du capteur sont gardées en flash (une toutes les 5 minutes, environ 65 jours) : les courbes survivent à un redémarrage, et la page web de la carte (ou `tools/historique.py`, par le câble) exporte le tout en CSV. Sans Wi-Fi, les mesures n'ont pas de date.
-- Le Wi-Fi fonctionne en 2,4 GHz seulement, et sans Wi-Fi la carte n'a ni heure ni météo.
+- Le Wi-Fi fonctionne en 2,4 GHz seulement. Sans Wi-Fi, la carte n'a pas de météo ; elle crée alors son propre réseau (nom de la carte, mot de passe tiré au hasard et affiché à l'écran), par lequel un téléphone ouvre sa page web et lui donne l'heure.
+- Si le Wi-Fi de la maison disparaît en cours de route, la carte réessaie sans fin et ne crée son propre réseau qu'au redémarrage suivant.
 - Le contournement du défaut de l'ESP32-P4 (voir plus haut) coûte environ 11 % de vitesse.
 
 ## Suite prévue

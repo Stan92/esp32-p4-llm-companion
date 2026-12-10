@@ -2282,8 +2282,8 @@ namespace companion::ui {
         lv_obj_set_style_opa(offButton_, opacity, 0);
 
         // La page web : son adresse, ou « Sans Wi-Fi » (la ligne ne répond alors plus au doigt).
-        const bool online = !webAddress_.empty();
-        lv_label_set_text(webValue_, online ? webAddress_.c_str() : "Sans Wi-Fi");
+        const bool online = !web_.address.empty();
+        lv_label_set_text(webValue_, online ? web_.address.c_str() : "Sans Wi-Fi");
         const int webRowY = 2 * kSettingsSliderRow + 3 * kSettingsValueRow + 5;   // sous cinq lignes et cinq filets
         lv_obj_align(webValue_, LV_ALIGN_TOP_RIGHT, -(kSettingsPad + 12 + 6), webRowY + (kSettingsValueRow - 16) / 2);
         if (online)
@@ -2341,19 +2341,20 @@ namespace companion::ui {
         webAddressLabel_ = CreateLabel(card, fontComment, kColorText, "");
         webNameLabel_ = CreateLabel(card, fontSmall, kColorMuted, "");
 
-        // --- Sous la carte : le mode d'emploi, sur deux lignes centrées ---
-        lv_obj_t* hint = CreateLabel(webPanel_, fontSmall, kColorMuted,
-                                     "Scanne ce code avec ton t\xC3\xA9l\xC3\xA9phone, connect\xC3\xA9 au m\xC3\xAAme Wi-Fi.");
-        lv_obj_set_width(hint, kContentWidth - 48);
-        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, kSettingsCardY + kWebCardHeight + 18);
+        // --- Sous la carte : le mode d'emploi, sur quelques lignes centrées. Son texte
+        //     est posé à chaque ouverture : il dépend du réseau où se trouve la carte. ---
+        webHint_ = CreateLabel(webPanel_, fontSmall, kColorMuted, "");
+        lv_obj_set_width(webHint_, kContentWidth - 48);
+        lv_obj_set_style_text_align(webHint_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(webHint_, LV_ALIGN_TOP_MID, 0, kSettingsCardY + kWebCardHeight + 18);
     }
 
     void CompanionScreen::OnWebRowClicked(lv_event_t* event)
     {
         // Tâche LVGL, verrou déjà pris. Tout se passe dans l'écran : pas de demande à déposer.
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
-        if (screen->webAddress_.empty())
+        const WebAccess& web = screen->web_;
+        if (web.address.empty())
         {
             return;
         }
@@ -2364,14 +2365,19 @@ namespace companion::ui {
         }
 
         // Le code est redessiné à chaque ouverture : l'adresse a pu changer entre-temps.
-        const std::string url = "http://" + screen->webAddress_ + "/";
-        lv_qrcode_update(screen->webQr_, url.c_str(), static_cast<uint32_t>(url.size()));
+        // Par défaut il contient l'adresse de la page ; sinon ce qu'on nous a donné (le
+        // code d'un réseau Wi-Fi, que le téléphone rejoint en le scannant).
+        const std::string code = web.qrText.empty() ? "http://" + web.address + "/" : web.qrText;
+        lv_qrcode_update(screen->webQr_, code.c_str(), static_cast<uint32_t>(code.size()));
 
         // L'adresse, puis le second nom s'il y en a un (sinon l'adresse descend un peu,
         // pour rester au milieu de la place libre).
-        const bool named = !screen->webName_.empty();
-        lv_label_set_text(screen->webAddressLabel_, screen->webAddress_.c_str());
-        lv_label_set_text(screen->webNameLabel_, named ? ("ou " + screen->webName_).c_str() : "");
+        const bool named = !web.detail.empty();
+        lv_label_set_text(screen->webAddressLabel_, web.title.empty() ? web.address.c_str() : web.title.c_str());
+        lv_label_set_text(screen->webNameLabel_, web.detail.c_str());
+        lv_label_set_text(screen->webHint_, web.hint.empty()
+                                                ? "Scanne ce code avec ton t\xC3\xA9l\xC3\xA9phone, connect\xC3\xA9 au m\xC3\xAAme Wi-Fi."
+                                                : web.hint.c_str());
         lv_obj_align(screen->webAddressLabel_, LV_ALIGN_TOP_MID, 0, 16 + kWebQrBox + (named ? 12 : 24));
         lv_obj_align(screen->webNameLabel_, LV_ALIGN_TOP_MID, 0, 16 + kWebQrBox + 38);
 
@@ -2451,7 +2457,7 @@ namespace companion::ui {
     }
 
     void CompanionScreen::ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index,
-                                       const char* webAddress, const char* webName)
+                                       const WebAccess& web)
     {
         if (!started_)
         {
@@ -2462,8 +2468,7 @@ namespace companion::ui {
         volumeHandler_ = onVolume;
         settingsHandler_ = onClose;
         settingsIndex_ = index;
-        webAddress_ = webAddress;
-        webName_ = webName;
+        web_ = web;
         if (settings_ == nullptr)
         {
             CreateSettings();

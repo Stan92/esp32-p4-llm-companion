@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "EnvironmentHistory.h"   // HistorySample : une mesure datée
 
@@ -54,6 +55,27 @@ namespace companion::web {
         bool windowOpen = false;       // la carte voit une fenêtre ouverte
         uint32_t epochSeconds = 0;     // l'heure de la mesure (secondes depuis 1970, UTC) ; 0 = inconnue
         int utcOffsetSeconds = 0;      // le décalage du lieu, pour écrire l'heure locale
+        bool clockSet = false;         // faux : la carte ne connaît pas l'heure (pas d'Internet)
+    };
+
+    // Où en est le Wi-Fi de la carte, pour la section « Wi-Fi » de la page.
+    struct WebWifi
+    {
+        bool accessPoint = false;   // la carte a créé son propre réseau (elle n'en a pas d'autre)
+        bool connected = false;     // elle est connectée à un réseau
+        std::string network;        // le nom de ce réseau
+        std::string address;        // l'adresse de la carte sur ce réseau
+        std::string attempt;        // la dernière tentative demandée par la page, sous la forme
+                                    // d'un mot que la page sait lire : « en cours », « connecte »,
+                                    // « mot_de_passe », « introuvable », « echec » ; vide = aucune
+    };
+
+    // Un réseau à portée de la carte, proposé par la page.
+    struct WebNetwork
+    {
+        std::string name;
+        int signal = 0;         // en dBm : -50 = très bon, -85 = faible
+        bool secured = false;   // il demande un mot de passe
     };
 
     // Les réglages que la page peut lire et changer.
@@ -100,6 +122,24 @@ namespace companion::web {
         // serveur (bornes, nom acceptable). L'application peut être différée d'une
         // seconde : Settings() doit rendre dès maintenant les nouvelles valeurs.
         virtual void Change(const WebSettings& settings) = 0;
+
+        // Où en est le Wi-Fi.
+        virtual void Wifi(WebWifi& wifi) = 0;
+
+        // Les réseaux à portée. La recherche dure deux à trois secondes.
+        virtual void Networks(std::vector<WebNetwork>& networks) = 0;
+
+        // Demande à la carte de rejoindre ce réseau. Le résultat se lit ensuite dans
+        // Wifi().attempt. LE MOT DE PASSE NE DOIT JAMAIS ÊTRE ÉCRIT DANS UN LOG.
+        virtual void Connect(const std::string& network, const std::string& password) = 0;
+
+        // La page a montré à l'utilisateur que la connexion a réussi : la carte peut
+        // fermer son propre réseau sans attendre davantage.
+        virtual void ResultSeen() = 0;
+
+        // Donne à la carte l'heure du navigateur : secondes depuis 1970 (heure
+        // universelle) et décalage du lieu. Elle ne s'en sert que si elle n'a pas l'heure.
+        virtual void SetTime(uint32_t epochSeconds, int utcOffsetSeconds) = 0;
     };
 
     class WebServer
@@ -110,6 +150,12 @@ namespace companion::web {
         bool Start(IWebSource& source);
 
         bool Running() const { return server_ != nullptr; }
+
+        // true : la carte est le seul point de passage de son réseau (elle l'a créé).
+        // Toute adresse inconnue est alors renvoyée vers la page : c'est ce qui la fait
+        // s'ouvrir toute seule sur le téléphone qui rejoint ce réseau. false : une
+        // adresse inconnue reçoit l'erreur habituelle.
+        void SetCaptive(bool captive);
 
     private:
         void* server_ = nullptr;         // httpd_handle_t, gardé opaque pour ne pas imposer son en-tête

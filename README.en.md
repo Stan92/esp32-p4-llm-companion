@@ -148,6 +148,8 @@ The remaining bottleneck is PSRAM throughput.
 4. Build and flash (next section).
 5. On first boot, tap "Wi-Fi" at the top of the screen and show the camera the Wi-Fi sharing QR code from a phone. The network is remembered; time and weather then arrive on their own.
 
+   Another way, without the camera: as long as it has no Wi-Fi, the board creates its own network. Open "Réglages" (settings), then "Page web", and scan the QR code shown: the phone joins that network and opens a page where you pick your home Wi-Fi and type its password. The board connects to it and closes its own network.
+
 ### Showing the Wi-Fi QR code on a phone
 
 The phone must be connected to the network you want to share (2.4 GHz).
@@ -192,7 +194,8 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
 - The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.
 - Sensor readings are kept in flash (one every 5 minutes, about 65 days): the charts survive a reboot, and the board's web page (or `tools/historique.py`, over the cable) exports everything as CSV. Without Wi-Fi, readings carry no date.
-- Wi-Fi is 2.4 GHz only, and without Wi-Fi the board has neither time nor weather.
+- Wi-Fi is 2.4 GHz only. Without Wi-Fi the board has no weather; it then creates its own network (named after the board, with a random password shown on screen), through which a phone opens its web page and gives it the time.
+- If the home Wi-Fi disappears along the way, the board retries forever and only creates its own network at the next restart.
 - The workaround for the ESP32-P4 issue (see above) costs about 11% of speed.
 
 ## Roadmap

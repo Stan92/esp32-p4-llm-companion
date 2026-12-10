@@ -13,6 +13,7 @@
 // ============================================================================
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace companion::wifi {
@@ -23,6 +24,12 @@ namespace companion::wifi {
         // Lance la synchronisation en arrière-plan. À appeler une fois le Wi-Fi connecté ;
         // les appels suivants sont sans effet. L'heure arrive une à deux secondes plus tard.
         void Start();
+
+        // Règle l'horloge à la main, quand il n'y a pas d'Internet pour le faire : l'heure
+        // est alors donnée par le téléphone qui ouvre la page web de la carte.
+        //   epochSeconds : secondes écoulées depuis le 1er janvier 1970, heure universelle.
+        // Une heure venue plus tard d'Internet la remplacera.
+        void SetManually(uint32_t epochSeconds);
 
         // L'horloge a-t-elle été réglée ? (Avant, la carte se croit en 1970.)
         bool IsSet() const;

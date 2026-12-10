@@ -4,6 +4,8 @@
 #include "WebServer.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -20,11 +22,17 @@ namespace companion::web {
     namespace {
         const char* TAG = "web";
 
+        // true : toute adresse inconnue est renvoyée vers la page (voir SetCaptive).
+        // Écrit par la tâche principale, lu par celle du serveur : d'où std::atomic.
+        std::atomic<bool> captive{false};
+
         // La page, rangée dans le firmware par l'éditeur de liens (EMBED_TXTFILES dans
         // CMakeLists.txt). Ces deux noms marquent son premier octet et celui qui suit le
         // dernier (un zéro final est ajouté : on ne l'envoie pas).
         extern const char kPageStart[] asm("_binary_page_html_start");
         extern const char kPageEnd[] asm("_binary_page_html_end");
+        extern const char kWifiPageStart[] asm("_binary_wifi_html_start");
+        extern const char kWifiPageEnd[] asm("_binary_wifi_html_end");
 
         // Le navigateur ne doit rien garder en mémoire : les mesures changent sans cesse.
         void NoCache(httpd_req_t* request)
@@ -66,6 +74,14 @@ namespace companion::web {
             return httpd_resp_send(request, kPageStart, kPageEnd - kPageStart - 1);
         }
 
+        // « /wifi » : la page par laquelle on donne à la carte le réseau de la maison.
+        esp_err_t OnWifiPage(httpd_req_t* request)
+        {
+            httpd_resp_set_type(request, "text/html; charset=utf-8");
+            NoCache(request);
+            return httpd_resp_send(request, kWifiPageStart, kWifiPageEnd - kWifiPageStart - 1);
+        }
+
         // « /api/etat » : les mesures du moment.
         esp_err_t OnStatus(httpd_req_t* request)
         {
@@ -73,14 +89,15 @@ namespace companion::web {
             WebStatus status;
             source->Status(status);
 
-            char numbers[240];
+            char numbers[264];
             snprintf(numbers, sizeof(numbers),
                      "\"capteur\":%s,\"mesure\":%s,\"temperature\":%d,\"humidite\":%d,\"pression\":%.1f,\"sens\":%d,"
-                     "\"fenetre\":%s,\"heure\":%lu,\"decalage\":%d",
+                     "\"fenetre\":%s,\"heure\":%lu,\"decalage\":%d,\"horloge\":%s",
                      status.sensor ? "true" : "false", status.measured ? "true" : "false", status.temperatureTenths,
                      status.humidity,
                      static_cast<double>(status.pressureHpa), status.trendDirection, status.windowOpen ? "true" : "false",
-                     static_cast<unsigned long>(status.epochSeconds), status.utcOffsetSeconds);
+                     static_cast<unsigned long>(status.epochSeconds), status.utcOffsetSeconds,
+                     status.clockSet ? "true" : "false");
 
             const std::string json = "{\"nom\":" + JsonText(status.name) + ",\"lieu\":" + JsonText(status.city) +
                                      ",\"air\":" + JsonText(status.air) + ",\"tendance\":" + JsonText(status.trend) + "," +
@@ -334,6 +351,221 @@ namespace companion::web {
             source->Change(settings);
             return SendSettings(request, source);
         }
+
+        // Lit le corps d'une requête dans "body" et le termine par un zéro. false : le
+        // corps ne tient pas (la réponse d'erreur est alors déjà partie) ou la connexion
+        // s'est coupée.
+        bool ReadBody(httpd_req_t* request, char* body, size_t size)
+        {
+            if (request->content_len >= size)
+            {
+                httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "requete trop longue");
+                return false;
+            }
+
+            size_t received = 0;
+            while (received < request->content_len)
+            {
+                const int count = httpd_req_recv(request, body + received, request->content_len - received);
+                if (count <= 0)
+                {
+                    return false;
+                }
+
+                received += static_cast<size_t>(count);
+            }
+
+            body[received] = '\0';
+            return true;
+        }
+
+        // Cherche "key" dans un corps « clé=valeur&clé=valeur » et rend sa valeur en
+        // clair. Un navigateur y écrit une espace « + » et tout caractère spécial « %XX »
+        // (son code en hexadécimal) : on défait les deux. false si la clé est absente ou
+        // la valeur trop longue.
+        bool FormValue(const char* body, const char* key, std::string& value)
+        {
+            char raw[200];
+            if (httpd_query_key_value(body, key, raw, sizeof(raw)) != ESP_OK)
+            {
+                return false;
+            }
+
+            value.clear();
+            for (size_t i = 0; raw[i] != '\0'; i++)
+            {
+                const auto hex = [](char c) { return isxdigit(static_cast<unsigned char>(c)) != 0; };
+                if (raw[i] == '+')
+                {
+                    value += ' ';
+                }
+                else if (raw[i] == '%' && hex(raw[i + 1]) && hex(raw[i + 2]))
+                {
+                    const char code[3] = {raw[i + 1], raw[i + 2], '\0'};
+                    value += static_cast<char>(strtol(code, nullptr, 16));
+                    i += 2;
+                }
+                else
+                {
+                    value += raw[i];
+                }
+            }
+
+            return true;
+        }
+
+        // L'état du Wi-Fi en JSON : la réponse de /api/wifi, lue ou écrite.
+        esp_err_t SendWifi(httpd_req_t* request, IWebSource* source)
+        {
+            WebWifi wifi;
+            source->Wifi(wifi);
+            WebStatus status;
+            source->Status(status);   // pour le nom de la carte, qui donne son adresse « nom.local »
+            const std::string json = std::string("{\"carte\":") + JsonText(status.name) +
+                                     ",\"point_acces\":" + (wifi.accessPoint ? "true" : "false") +
+                                     ",\"connecte\":" + (wifi.connected ? "true" : "false") +
+                                     ",\"reseau\":" + JsonText(wifi.network) + ",\"adresse\":" + JsonText(wifi.address) +
+                                     ",\"essai\":" + JsonText(wifi.attempt) + "}";
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+            return httpd_resp_send(request, json.c_str(), json.size());
+        }
+
+        // « /api/wifi », en lecture.
+        esp_err_t OnWifiRead(httpd_req_t* request)
+        {
+            return SendWifi(request, static_cast<IWebSource*>(request->user_ctx));
+        }
+
+        // « /api/reseaux » : les réseaux à portée de la carte. Seulement quand la carte a
+        // créé son propre réseau : c'est le seul moment où la page propose d'en changer.
+        esp_err_t OnNetworks(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            WebWifi wifi;
+            source->Wifi(wifi);
+            std::vector<WebNetwork> networks;
+            if (wifi.accessPoint)
+            {
+                source->Networks(networks);
+            }
+
+            std::string json = "{\"reseaux\":[";
+            for (size_t i = 0; i < networks.size(); i++)
+            {
+                json += (i == 0 ? "{\"nom\":" : ",{\"nom\":") + JsonText(networks[i].name) +
+                        ",\"signal\":" + std::to_string(networks[i].signal) +
+                        ",\"ferme\":" + (networks[i].secured ? "true" : "false") + "}";
+            }
+
+            json += "]}";
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+            return httpd_resp_send(request, json.c_str(), json.size());
+        }
+
+        // « /api/wifi », en écriture : la page donne le réseau à rejoindre. Rien de ce
+        // corps ne va dans un log : il contient un mot de passe.
+        esp_err_t OnWifiWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            char body[384];
+            if (!ReadBody(request, body, sizeof(body)))
+            {
+                return ESP_FAIL;
+            }
+
+            // Changer de réseau n'est permis que depuis le réseau créé par la carte, donc
+            // avec son mot de passe, affiché sur son écran. Une fois la carte sur le réseau
+            // de la maison, cette porte est fermée.
+            WebWifi wifi;
+            source->Wifi(wifi);
+            if (!wifi.accessPoint)
+            {
+                return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN, "seulement depuis le reseau de la carte");
+            }
+
+            // Un nom de réseau fait 1 à 32 octets ; un mot de passe 8 à 64, ou aucun pour
+            // un réseau ouvert.
+            std::string network;
+            std::string password;
+            FormValue(body, "motdepasse", password);
+            if (!FormValue(body, "nom", network) || network.empty() || network.size() > 32 || password.size() > 64 ||
+                (!password.empty() && password.size() < 8))
+            {
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "reseau ou mot de passe refuse");
+            }
+
+            source->Connect(network, password);
+            return SendWifi(request, source);
+        }
+
+        // « /api/wifi/vu » : la page vient d'afficher « La carte est connectée ».
+        esp_err_t OnResultSeen(httpd_req_t* request)
+        {
+            static_cast<IWebSource*>(request->user_ctx)->ResultSeen();
+            httpd_resp_set_type(request, "application/json");
+            return httpd_resp_send(request, "{}", 2);
+        }
+
+        // « /api/heure » : la page donne l'heure du navigateur. Une carte sans Internet
+        // n'a aucun autre moyen de la connaître.
+        esp_err_t OnTime(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            char body[96];
+            if (!ReadBody(request, body, sizeof(body)))
+            {
+                return ESP_FAIL;
+            }
+
+            char text[16];
+            if (httpd_query_key_value(body, "secondes", text, sizeof(text)) != ESP_OK)
+            {
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "heure absente");
+            }
+
+            // Une date d'avant 2024 est celle d'un appareil lui-même déréglé : refusée.
+            const unsigned long seconds = strtoul(text, nullptr, 10);
+            if (seconds < 1704067200UL || seconds > 0xFFFFFFFFUL)
+            {
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "heure refusee");
+            }
+
+            // Le décalage du lieu : de -12 à +14 heures sur Terre.
+            int offset = 0;
+            ReadNumber(body, "decalage", -12 * 3600, 14 * 3600, offset);
+            source->SetTime(static_cast<uint32_t>(seconds), offset);
+
+            httpd_resp_set_type(request, "application/json");
+            return httpd_resp_send(request, "{}", 2);
+        }
+
+        // Une adresse que le serveur ne connaît pas. En temps normal : l'erreur 404.
+        // Quand la carte a créé son propre réseau, un téléphone qui le rejoint teste
+        // l'accès à Internet en demandant une page connue de son fabricant ; grâce au
+        // serveur de noms de la carte (CaptiveDns), cette demande arrive ici. On répond
+        // « va voir à cette adresse » : le téléphone comprend que le réseau a une page
+        // d'accueil, et l'ouvre. Cette page d'accueil est la page « Wi-Fi » : sur ce
+        // réseau, c'est pour elle qu'on vient.
+        esp_err_t OnNotFound(httpd_req_t* request, httpd_err_code_t /*erreur*/)
+        {
+            if (!captive.load())
+            {
+                return httpd_resp_send_err(request, HTTPD_404_NOT_FOUND, "page inconnue");
+            }
+
+            httpd_resp_set_status(request, "302 Found");
+            httpd_resp_set_hdr(request, "Location", "http://192.168.4.1/wifi");
+            NoCache(request);
+            // Certains téléphones veulent un contenu, même court, pour reconnaître le renvoi.
+            return httpd_resp_send(request, "La page de la carte : http://192.168.4.1/wifi", HTTPD_RESP_USE_STRLEN);
+        }
+    }
+
+    void WebServer::SetCaptive(bool on)
+    {
+        captive.store(on);
     }
 
     bool WebServer::Start(IWebSource& source)
@@ -348,6 +580,7 @@ namespace companion::web {
         config.stack_size = 8192;          // les réponses se construisent sur le tas, pas sur la pile
         config.max_open_sockets = 4;       // un téléphone et un PC à la fois suffisent
         config.lru_purge_enable = true;    // connexions toutes prises : la plus ancienne cède sa place
+        config.max_uri_handlers = 16;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
 
         httpd_handle_t server = nullptr;
         if (httpd_start(&server, &config) != ESP_OK)
@@ -365,11 +598,20 @@ namespace companion::web {
             {.uri = "/journal.csv", .method = HTTP_GET, .handler = OnJournal, .user_ctx = source_},
             {.uri = "/api/reglages", .method = HTTP_GET, .handler = OnSettingsRead, .user_ctx = source_},
             {.uri = "/api/reglages", .method = HTTP_POST, .handler = OnSettingsWrite, .user_ctx = source_},
+            {.uri = "/wifi", .method = HTTP_GET, .handler = OnWifiPage, .user_ctx = source_},
+            {.uri = "/api/wifi", .method = HTTP_GET, .handler = OnWifiRead, .user_ctx = source_},
+            {.uri = "/api/wifi", .method = HTTP_POST, .handler = OnWifiWrite, .user_ctx = source_},
+            {.uri = "/api/wifi/vu", .method = HTTP_POST, .handler = OnResultSeen, .user_ctx = source_},
+            {.uri = "/api/reseaux", .method = HTTP_GET, .handler = OnNetworks, .user_ctx = source_},
+            {.uri = "/api/heure", .method = HTTP_POST, .handler = OnTime, .user_ctx = source_},
         };
         for (const httpd_uri_t& route : routes)
         {
             httpd_register_uri_handler(server, &route);
         }
+
+        // Toute autre adresse passe par OnNotFound.
+        httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, OnNotFound);
 
         server_ = server;
         ESP_LOGI(TAG, "Serveur web demarre");
