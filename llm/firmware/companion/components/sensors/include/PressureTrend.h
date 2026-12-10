@@ -88,6 +88,11 @@ namespace companion::sensors {
         // La tendance, d'après ChangePerThreeHours et les deux seuils.
         PressureTendency Tendency() const;
 
+        // Variation réellement mesurée entre la plus ancienne et la plus récente des
+        // moyennes gardées, en hectopascals (négative = baisse), SANS la prolonger à trois
+        // heures. Renvoie false tant que kMinimumMinutes ne sont pas écoulées.
+        bool ObservedChange(float& hpa) const;
+
     private:
         // Les moyennes des tranches terminées, de la plus ancienne à la plus récente,
         // dans un tableau circulaire (≈ une file de taille fixe).
@@ -108,5 +113,36 @@ namespace companion::sensors {
     // "hausse", "bond" (hausse rapide) ; "" pour Unknown. Un seul mot à chaque fois, sans
     // tiret bas : le format des demandes ne l'accepte pas dans une valeur.
     const char* ToCorpusWord(PressureTendency tendency);
+
+    // ------------------------------------------------------------------------
+    // Quand la carte doit-elle prévenir d'elle-même que la pression chute ?
+    // ------------------------------------------------------------------------
+    // Une baisse rapide annonce souvent une dégradation du temps : la carte le dit sans
+    // qu'on le lui demande. Deux précautions pour ne pas déranger à tort :
+    //   - l'alerte attend que la baisse MESURÉE atteigne le seuil. La tendance affichée,
+    //     elle, prolonge à trois heures ce qui a été vu en une heure : une baisse brève
+    //     peut donc s'y lire « rapide » sans que la pression ait vraiment beaucoup baissé ;
+    //   - une seule alerte par épisode : pas de seconde avant plusieurs heures.
+    // Classe sans matériel et sans horloge : on lui donne le baromètre et l'heure.
+    class PressureAlertPolicy
+    {
+    public:
+        struct Settings
+        {
+            float dropHpa = PressureTrend::kFastFrom;   // baisse mesurée qui déclenche l'alerte
+            int gapSeconds = 6 * 3600;                  // écart minimal entre deux alertes
+        };
+
+        PressureAlertPolicy() = default;
+        explicit PressureAlertPolicy(const Settings& settings) : settings_(settings) {}
+
+        // Regarde l'état du baromètre. Renvoie true s'il faut donner l'alerte MAINTENANT.
+        //   nowSeconds : secondes écoulées depuis le démarrage de la carte.
+        bool Update(const PressureTrend& trend, int64_t nowSeconds);
+
+    private:
+        Settings settings_;
+        int64_t lastAlertAt_ = -1;   // -1 : aucune alerte encore
+    };
 
 } // namespace companion::sensors

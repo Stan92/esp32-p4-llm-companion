@@ -168,11 +168,43 @@ static void TestTrend()
           std::strcmp(ToCorpusWord(PressureTendency::Unknown), "") == 0, "barometre : mots du corpus");
 }
 
+// ----------------------------------------------------------------------------
+// L'alerte de baisse rapide
+// ----------------------------------------------------------------------------
+static void TestAlert()
+{
+    using companion::sensors::PressureAlertPolicy;
+    const int64_t hour = 3600;
+
+    // 90 minutes à -5 hPa par trois heures : la tendance dit déjà « chute », mais la
+    // pression n'a perdu que 2,5 hPa. Pas d'alerte.
+    PressureTrend early = Fill(95, -5.0f);
+    float change = 0.0f;
+    Check(early.Tendency() == PressureTendency::FallingFast && early.ObservedChange(change) && Near(change, -2.5f, 0.15f),
+          "alerte : baisse mesuree, sans prolongation");
+    PressureAlertPolicy quiet;
+    Check(!quiet.Update(early, 2 * hour), "alerte : pas d'alerte sur une baisse encore faible");
+
+    // Trois heures à ce rythme : 5 hPa perdus. Une alerte, une seule, puis de nouveau
+    // possible une fois l'écart minimal passé.
+    PressureTrend falling = Fill(200, -5.0f);
+    PressureAlertPolicy policy;
+    Check(policy.Update(falling, 4 * hour), "alerte : baisse rapide mesuree");
+    Check(!policy.Update(falling, 5 * hour), "alerte : pas de repetition dans les six heures");
+    Check(policy.Update(falling, 11 * hour), "alerte : de nouveau possible ensuite");
+
+    // Ni une hausse rapide, ni un baromètre sans mesures ne donnent l'alerte.
+    PressureAlertPolicy other;
+    Check(!other.Update(Fill(200, 5.0f), 4 * hour), "alerte : une hausse ne previent pas");
+    Check(!other.Update(PressureTrend{}, 4 * hour), "alerte : rien sans mesures");
+}
+
 int main()
 {
     TestCalibration();
     TestFormula();
     TestTrend();
+    TestAlert();
     std::printf("%s (%d echec(s))\n", failures == 0 ? "TOUT EST JUSTE" : "DES ESSAIS ECHOUENT", failures);
     return failures == 0 ? 0 : 1;
 }

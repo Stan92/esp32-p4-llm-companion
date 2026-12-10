@@ -107,6 +107,17 @@ namespace companion::sensors {
         return true;
     }
 
+    bool PressureTrend::ObservedChange(float& hpa) const
+    {
+        if (SpanMinutes() < kMinimumMinutes)
+        {
+            return false;
+        }
+
+        hpa = (SlotAt(count_ - 1) - SlotAt(0)) / kPascalsPerHpa;
+        return true;
+    }
+
     PressureTendency PressureTrend::Tendency() const
     {
         float change = 0.0f;
@@ -140,6 +151,23 @@ namespace companion::sensors {
             case PressureTendency::RisingFast:  return "bond";
             default:                            return "";
         }
+    }
+
+    bool PressureAlertPolicy::Update(const PressureTrend& trend, int64_t nowSeconds)
+    {
+        float change = 0.0f;
+        if (!trend.ObservedChange(change) || change > -settings_.dropHpa)
+        {
+            return false;   // pas encore assez de mesures, ou pas assez de baisse
+        }
+
+        if (lastAlertAt_ >= 0 && nowSeconds - lastAlertAt_ < settings_.gapSeconds)
+        {
+            return false;   // déjà dit pour cet épisode
+        }
+
+        lastAlertAt_ = nowSeconds;
+        return true;
     }
 
 } // namespace companion::sensors
