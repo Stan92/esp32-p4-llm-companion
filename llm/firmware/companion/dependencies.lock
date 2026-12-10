@@ -204,7 +204,7 @@ dependencies:
       type: service
     version: 1.0.1
   espressif/esp_lvgl_adapter:
-    component_hash: cec2919528b4d7409c00298ab254b21140df288abcd1aa2f6a82e7082bc61ed4
+    component_hash: d847dad12740c7537d65043171843d70ec490c492c7df9cf3a6915d85f761c37
     dependencies:
     - name: espressif/button
       registry_url: https://components.espressif.com
@@ -240,7 +240,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 0.8.0
+    version: 0.8.0~1
   espressif/esp_mmap_assets:
     component_hash: 42310c362596de2a37248c2937b1754bc29cd0356b9839e2a77cf791e6bcdde1
     dependencies:
@@ -275,7 +275,7 @@ dependencies:
     - esp32h4
     version: 1.0.2
   espressif/esp_sccb_intf:
-    component_hash: fcf118cd29a1caaf3b09bacd99975bc035c996b470474dfb950202c16e06d7b5
+    component_hash: 19581168165db9033bf1ff273c7ce5d37d1a861fc0975c38a06ae65123c084a8
     dependencies:
     - name: idf
       require: private
@@ -283,7 +283,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.0.0
+    version: 1.0.1
   espressif/esp_video:
     component_hash: 9f2b39db33a95caf34fbb4c6aa7b23df9694638293644c06bbe9040eaa711b3e
     dependencies:
@@ -374,6 +374,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.6.59~1
+  espressif/mdns:
+    component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.15.1
   espressif/qoi:
     component_hash: a6ba68ee51fabb676458c70b5203e4322b00eabaceecbc969bde360e41d4e304
     dependencies:
@@ -521,9 +531,10 @@ dependencies:
 direct_dependencies:
 - espressif/esp_hosted
 - espressif/esp_video
+- espressif/mdns
 - espressif/quirc
 - idf
 - waveshare/esp32_p4_wifi6_touch_lcd_3_5
-manifest_hash: b784c54f5a0f0c48789a85024608fc8700658aff76222ad2087ba757762cbc80
+manifest_hash: 8a3e470a6261644fe64af394983f776db7009fa5568781f9dc590af5af1233c7
 target: esp32p4
 version: 3.0.0

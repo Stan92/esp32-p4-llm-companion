@@ -20,6 +20,7 @@
 // ============================================================================
 
 #include <memory>   // std::unique_ptr, std::make_unique
+#include <mutex>    // std::mutex, std::lock_guard : un verrou entre deux tâches (≈ lock en C#)
 #include <optional> // std::optional
 #include <algorithm> // std::min, std::max, std::clamp
 #include <cmath>    // std::lround : arrondir au plus proche
@@ -31,7 +32,9 @@
 #include "esp_chip_info.h"     // esp_chip_info() : informations sur la puce
 #include "esp_heap_caps.h"     // heap_caps_get_free_size() : mémoire libre
 #include "esp_log.h"           // ESP_LOGI / ESP_LOGW / ESP_LOGE : les logs
+#include "esp_mac.h"           // esp_efuse_mac_get_default() : l'identifiant matériel de la carte
 #include "esp_timer.h"         // esp_timer_get_time()
+#include "mdns.h"              // mDNS : donner à la carte un nom en « .local » sur le réseau
 #include "freertos/FreeRTOS.h" // FreeRTOS : le mini système d'exploitation
 #include "freertos/queue.h"    // files : xQueueCreate, xQueueSend, xQueueReceive
 #include "freertos/task.h"     // tâches et vTaskDelay()
@@ -53,6 +56,7 @@
 #include "SoundService.h"       // Composant "audio" : les sons du haut-parleur
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
+#include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
 #include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
@@ -302,6 +306,68 @@ static constexpr bool kHistoriqueEnFlash = !(kEssaiCapteur || kEssaiCaptures);
 static companion::sensors::PartitionStorage partitionHistorique("history");
 static companion::sensors::HistoryStore journalMesures(partitionHistorique);
 static bool journalOuvert = false;
+
+// ---------------------------------------------------------------------------
+// La page web de la carte
+// ---------------------------------------------------------------------------
+// Le serveur web a sa propre tâche. Il lit des données que la tâche principale modifie :
+// l'historique, le journal, les mesures du moment. Deux verrous l'empêchent de lire une
+// donnée à moitié écrite (≈ lock (objet) { … } en C# ; std::lock_guard prend le verrou à
+// sa création et le rend à la fin du bloc, même en cas de sortie anticipée).
+//   - verrouEtat   : l'historique en mémoire vive et l'état montré par la page ;
+//   - verrouJournal : le journal en flash, dont la lecture complète prend plus de temps.
+static std::mutex verrouEtat;
+static std::mutex verrouJournal;
+static companion::web::WebStatus etatWeb;   // les mesures du moment, recopiées pour la page
+
+// Le nom de la carte : « compagnon- » suivi de la fin de son identifiant matériel, écrit
+// en usine et différent pour chaque carte. Deux cartes sur le même réseau portent ainsi
+// deux noms différents, toujours les mêmes.
+static std::string NomCarte()
+{
+    uint8_t identifiant[6] = {};
+    esp_efuse_mac_get_default(identifiant);
+    char nom[24];
+    snprintf(nom, sizeof(nom), "compagnon-%02x%02x", identifiant[4], identifiant[5]);
+    return nom;
+}
+
+// Ce que le serveur web demande au programme : des COPIES, prises sous verrou.
+class SourceWeb : public companion::web::IWebSource
+{
+public:
+    void Status(companion::web::WebStatus& status) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        status = etatWeb;
+    }
+
+    int Recent(std::span<companion::sensors::HistorySample> destination) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        const int nombre = std::min<int>(historique.Count(), static_cast<int>(destination.size()));
+        // Les plus récentes, de la plus ancienne à la plus récente.
+        const int premiere = historique.Count() - nombre;
+        for (int i = 0; i < nombre; i++)
+        {
+            destination[static_cast<size_t>(i)] = historique.At(premiere + i);
+        }
+
+        return nombre;
+    }
+
+    int Journal(std::span<companion::sensors::HistorySample> destination) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouJournal);
+        return journalOuvert ? journalMesures.ReadLast(destination) : 0;
+    }
+
+    int JournalCapacity() const override { return journalMesures.Capacity(); }
+};
+
+static SourceWeb sourceWeb;
+static companion::web::WebServer serveurWeb;
+static bool nomReseauPret = false;   // true : la carte répond aussi au nom « compagnon-xxxx.local »
 
 // Le tableau donné à l'orchestrateur des tuiles : plus aucun faux outil. L'orchestrateur ne
 // voit aucune différence entre un vrai outil et un faux : les deux sont des ITool. C'est tout
@@ -912,6 +978,28 @@ static companion::ui::WeatherSceneSpec ScenePour(const companion::wifi::Weather&
 
 static void ApresConnexion()
 {
+    // La page web : le serveur démarre à la première connexion et reste ensuite en place,
+    // même si le Wi-Fi tombe puis revient.
+    if (!serveurWeb.Running() && serveurWeb.Start(sourceWeb))
+    {
+        // Le nom de la carte sur le réseau. Sans lui, il faut connaître son adresse IP,
+        // que la box peut changer. Avec mDNS, la carte répond elle-même à la question
+        // « qui s'appelle compagnon-xxxx.local ? » que pose un navigateur du même réseau
+        // (certains téléphones Android ne la posent pas : l'adresse IP reste affichée).
+        // La dernière ligne annonce qu'un serveur web est là, pour les outils qui
+        // cherchent les appareils du réseau.
+        const std::string nom = NomCarte();
+        const bool nomme = mdns_init() == ESP_OK && mdns_hostname_set(nom.c_str()) == ESP_OK;
+        if (nomme)
+        {
+            mdns_instance_name_set("Compagnon de bureau");
+            mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
+        }
+
+        nomReseauPret = nomme;
+        printf("WEB|demarre|%s|nom en .local %s\n", nom.c_str(), nomme ? "oui" : "non");
+    }
+
     horloge.Start();
     companion::wifi::Weather ignoree;
     meteo.Get(ignoree);
@@ -1093,9 +1181,13 @@ static void SuivreCapteur()
         }
         // La date, si la carte la connaît (elle ne l'a qu'une fois connectée au Wi-Fi).
         releve.epochSeconds = horloge.IsSet() ? static_cast<uint32_t>(time(nullptr)) : 0;
-        historique.Add(releve);
+        {
+            std::lock_guard<std::mutex> verrou(verrouEtat);   // la page web lit le même historique
+            historique.Add(releve);
+        }
 
         // La même mesure dans le journal en flash, pour la retrouver après un redémarrage.
+        std::lock_guard<std::mutex> verrou(verrouJournal);    // idem pour le journal
         if (journalOuvert && !journalMesures.Append(releve))
         {
             ESP_LOGW(TAG, "Mesure non ecrite dans le journal");
@@ -1358,7 +1450,11 @@ static bool SurReglagesFermes(int /*numero*/)
 static void OuvrirReglages()
 {
     reglagesOuverts = true;
-    ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages);
+    // La dernière ligne du panneau montre l'adresse de la page web (vide sans Wi-Fi) et
+    // ouvre son code QR.
+    const std::string adresse = reseau.IsConnected() ? reseau.IpAddress() : "";
+    const std::string nom = nomReseauPret ? NomCarte() + ".local" : "";
+    ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages, adresse.c_str(), nom.c_str());
     printf("REGLAGES|ouverts\n");
 }
 
@@ -1798,6 +1894,35 @@ static void AfficherRappelFenetre()
 // Appelée environ une fois par seconde par la tâche du LLM quand elle n'a rien à
 // faire : surveille le Pomodoro et tient l'écran à jour (tuiles, heure, légende, météo).
 // ---------------------------------------------------------------------------
+// Recopie les mesures du moment pour la page web. Appelée à chaque nouvelle mesure, par
+// la tâche principale ; le serveur web lira cette copie quand un navigateur la demandera.
+static void ActualiserEtatWeb()
+{
+    using companion::sensors::PressureTendency;
+    const companion::sensors::PressureTrend& barometre = ambiance.Barometer();
+    const PressureTendency tendance = barometre.Tendency();
+
+    companion::web::WebStatus etat;
+    etat.name = NomCarte();
+    etat.city = meteo.City();
+    etat.measured = true;
+    etat.temperatureTenths = derniereMesure.temperatureTenths;
+    etat.humidity = derniereMesure.humidity;
+    // Pendant la mise en chauffe du capteur de gaz, le niveau n'est pas encore fiable.
+    etat.air = ambiance.IsWarmingUp() ? "" : companion::sensors::ToCorpusWord(derniereMesure.air);
+    etat.pressureHpa = barometre.CurrentHpa();
+    etat.trend = MotTendance(tendance);
+    etat.trendDirection =
+        tendance == PressureTendency::FallingFast || tendance == PressureTendency::Falling ? -1 :
+        tendance == PressureTendency::RisingFast || tendance == PressureTendency::Rising ? 1 : 0;
+    etat.windowOpen = fenetre.IsOpen();
+    etat.epochSeconds = horloge.IsSet() ? static_cast<uint32_t>(time(nullptr)) : 0;
+    etat.utcOffsetSeconds = meteo.UtcOffsetSeconds();
+
+    std::lock_guard<std::mutex> verrou(verrouEtat);
+    etatWeb = etat;
+}
+
 static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
 {
     // 0. Le capteur d'ambiance : Tick() lance une mesure toutes les 10 secondes et lit son
@@ -1818,6 +1943,7 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
         // ne prend l'écran à cette même mesure.
         using companion::sensors::WindowEvent;
         const WindowEvent evenement = fenetre.Add(secondes, derniereMesure.temperatureTenths / 10.0f);
+        ActualiserEtatWeb();   // la page web montrera cette mesure
         if (evenement != WindowEvent::None)
         {
             printf("FENETRE|%s|%.1f degres|ouverte depuis %d min\n",

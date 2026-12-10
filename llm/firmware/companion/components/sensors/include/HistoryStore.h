@@ -82,6 +82,10 @@ namespace companion::sensors {
         // Renvoie le nombre de mesures recopiées.
         int ReadLast(std::span<HistorySample> destination);
 
+        // Le nombre de mesures que la zone peut contenir (0 avant Open()). Le journal
+        // n'est jamais « plein » : arrivé au bout, il efface son secteur le plus ancien.
+        int Capacity() const { return sectorCount_ * kRecordsPerSector; }
+
     private:
         // Efface le secteur et y écrit un en-tête : il devient le secteur courant.
         bool StartSector(int sector, uint32_t sequence);

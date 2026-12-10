@@ -123,7 +123,7 @@ namespace companion::ui {
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
         lv_image_dsc_t iconWifi = {};
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
-        lv_image_dsc_t iconSettings[5] = {};  // les lignes des réglages, de haut en bas
+        lv_image_dsc_t iconSettings[6] = {};  // les lignes des réglages, de haut en bas
         lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
         lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
         lv_image_dsc_t iconBarometer = {};
@@ -317,6 +317,7 @@ namespace companion::ui {
         DescribeIcon(iconSettings[2], icons::kClock, icons::kClockSize);
         DescribeIcon(iconSettings[3], icons::kMoon, icons::kMoonSize);
         DescribeIcon(iconSettings[4], icons::kScreen, icons::kScreenSize);
+        DescribeIcon(iconSettings[5], icons::kGlobe, icons::kGlobeSize);
         DescribeIcon(iconChevron, icons::kChevron, icons::kChevronSize);
         DescribeIcon(iconWeather[0], icons::kDaySun, icons::kDaySunSize);
         DescribeIcon(iconWeather[1], icons::kDayCloud, icons::kDayCloudSize);
@@ -468,7 +469,7 @@ namespace companion::ui {
         // de la veille de l'écran. Une scène animée sous un panneau ferait redessiner ce
         // panneau trente fois par seconde pour rien.
         bool covered = false;
-        for (lv_obj_t* cover : {viewfinder_, idleClock_, curves_, forecast_, settings_, standbyCover_})
+        for (lv_obj_t* cover : {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, standbyCover_})
         {
             // Un panneau pas encore créé vaut nullptr.
             covered = covered || (cover != nullptr && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN));
@@ -1974,7 +1975,12 @@ namespace companion::ui {
         constexpr int kSettingsControlHeight = 36;   // hauteur d'un bouton de durée
         constexpr int kSettingsDurationWidth = 84;   // sa largeur : de quoi écrire « Jamais » et la pointe
         constexpr int kSettingsKnob = 18;            // diamètre du bouton rond d'un curseur
-        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 3 * kSettingsValueRow + 4;   // + 4 filets
+        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 4 * kSettingsValueRow + 5;   // + 5 filets
+
+        // Le panneau « Page web » : le code QR dans un carré blanc, au milieu d'une carte.
+        constexpr int kWebCardHeight = 300;
+        constexpr int kWebQrBox = 212;    // le carré blanc
+        constexpr int kWebQrSize = 200;   // le code lui-même, marge blanche comprise
         constexpr uint32_t kColorDonePressed = 0xA9DAF7;   // le bouton « Terminé » sous le doigt
 
         // Écrit une durée sur un libellé : « 5 min », « 1 h », ou « Jamais » pour zéro.
@@ -2106,7 +2112,7 @@ namespace companion::ui {
         lv_obj_center(CreateLabel(done, fontSmallBold, kColorBackground, "Termin\xC3\xA9"));
         lv_obj_add_event_cb(done, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
 
-        // --- La carte : les cinq lignes. Tout ce qui suit se place par rapport à elle. ---
+        // --- La carte : les six lignes. Tout ce qui suit se place par rapport à elle. ---
         lv_obj_t* card = CreateBox(settings_, kColorCard, 16);
         lv_obj_set_size(card, kContentWidth, kSettingsCardHeight);
         lv_obj_set_pos(card, kMargin, kSettingsCardY);
@@ -2176,6 +2182,23 @@ namespace companion::ui {
         offText_ = CreateRowLabel(card, y, "\xC3\x89" "cran \xC3\xA9teint apr\xC3\xA8s");
         offButton_ = CreateDurationButton(card, y, offValue_);
         lv_obj_add_event_cb(offButton_, OnOffChoiceClicked, LV_EVENT_CLICKED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
+
+        // Ligne 6 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
+        // ligne répond au doigt et ouvre le panneau du code QR.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[5]);
+        CreateRowLabel(card, y, "Page web");
+        lv_obj_t* arrow = CreateIcon(card, iconChevron, kColorMuted);
+        lv_obj_set_pos(arrow, kContentWidth - kSettingsPad - 12, y + (kSettingsValueRow - 12) / 2);
+        webValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
+        // Une boîte invisible posée sur la ligne (créée en dernier, donc au-dessus) : c'est
+        // elle qui reçoit le toucher, où qu'il tombe dans la ligne.
+        webRow_ = CreateBox(card, kColorCard, 0);
+        lv_obj_set_style_bg_opa(webRow_, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(webRow_, kContentWidth, kSettingsValueRow);
+        lv_obj_set_pos(webRow_, 0, y);
+        lv_obj_add_event_cb(webRow_, OnWebRowClicked, LV_EVENT_CLICKED, this);
 
         // --- Sous la carte : le mode d'emploi des boutons de durée ---
         lv_obj_t* hint = CreateLabel(settings_, fontSmall, kColorMuted, "Touchez une dur\xC3\xA9" "e pour la changer.");
@@ -2222,6 +2245,110 @@ namespace companion::ui {
         const lv_opa_t opacity = automatic ? LV_OPA_COVER : LV_OPA_40;
         lv_obj_set_style_opa(offText_, opacity, 0);
         lv_obj_set_style_opa(offButton_, opacity, 0);
+
+        // La page web : son adresse, ou « Sans Wi-Fi » (la ligne ne répond alors plus au doigt).
+        const bool online = !webAddress_.empty();
+        lv_label_set_text(webValue_, online ? webAddress_.c_str() : "Sans Wi-Fi");
+        const int webRowY = 2 * kSettingsSliderRow + 3 * kSettingsValueRow + 5;   // sous cinq lignes et cinq filets
+        lv_obj_align(webValue_, LV_ALIGN_TOP_RIGHT, -(kSettingsPad + 12 + 6), webRowY + (kSettingsValueRow - 16) / 2);
+        if (online)
+        {
+            lv_obj_add_flag(webRow_, LV_OBJ_FLAG_CLICKABLE);
+        }
+        else
+        {
+            lv_obj_remove_flag(webRow_, LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Le panneau « Page web » : l'adresse de la page en code QR
+    // -----------------------------------------------------------------------
+    void CompanionScreen::CreateWebPanel()
+    {
+        // Un panneau plein écran, par-dessus les réglages.
+        webPanel_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(webPanel_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(webPanel_, 0, 0);
+        lv_obj_add_flag(webPanel_, LV_OBJ_FLAG_CLICKABLE);   // les réglages, dessous, ne reçoivent rien
+
+        // --- L'en-tête : le titre à gauche, le bouton de fermeture à droite ---
+        lv_obj_t* title = CreateLabel(webPanel_, fontTitle, kColorText, "Page web");
+        lv_obj_set_pos(title, kMargin + 4, kSettingsHeaderY + 9);
+
+        lv_obj_t* close = lv_button_create(webPanel_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, 40, 40);
+        lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsHeaderY);
+        lv_obj_set_style_radius(close, 12, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_center(CreateIcon(close, iconClose, kColorText));
+        lv_obj_add_event_cb(close, OnWebCloseClicked, LV_EVENT_CLICKED, this);
+
+        // --- La carte : le code dans son carré blanc, puis l'adresse en clair ---
+        lv_obj_t* card = CreateBox(webPanel_, kColorCard, 16);
+        lv_obj_set_size(card, kContentWidth, kWebCardHeight);
+        lv_obj_set_pos(card, kMargin, kSettingsCardY);
+
+        // Un lecteur de code QR veut du sombre sur du clair, avec une marge claire autour.
+        lv_obj_t* white = CreateBox(card, 0xFFFFFF, 12);
+        lv_obj_set_size(white, kWebQrBox, kWebQrBox);
+        lv_obj_align(white, LV_ALIGN_TOP_MID, 0, 16);
+
+        webQr_ = lv_qrcode_create(white);
+        lv_qrcode_set_size(webQr_, kWebQrSize);
+        lv_qrcode_set_dark_color(webQr_, lv_color_hex(kColorBackground));
+        lv_qrcode_set_light_color(webQr_, lv_color_hex(0xFFFFFF));
+        lv_obj_center(webQr_);
+
+        webAddressLabel_ = CreateLabel(card, fontComment, kColorText, "");
+        webNameLabel_ = CreateLabel(card, fontSmall, kColorMuted, "");
+
+        // --- Sous la carte : le mode d'emploi, sur deux lignes centrées ---
+        lv_obj_t* hint = CreateLabel(webPanel_, fontSmall, kColorMuted,
+                                     "Scanne ce code avec ton t\xC3\xA9l\xC3\xA9phone, connect\xC3\xA9 au m\xC3\xAAme Wi-Fi.");
+        lv_obj_set_width(hint, kContentWidth - 48);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, kSettingsCardY + kWebCardHeight + 18);
+    }
+
+    void CompanionScreen::OnWebRowClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris. Tout se passe dans l'écran : pas de demande à déposer.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->webAddress_.empty())
+        {
+            return;
+        }
+
+        if (screen->webPanel_ == nullptr)
+        {
+            screen->CreateWebPanel();
+        }
+
+        // Le code est redessiné à chaque ouverture : l'adresse a pu changer entre-temps.
+        const std::string url = "http://" + screen->webAddress_ + "/";
+        lv_qrcode_update(screen->webQr_, url.c_str(), static_cast<uint32_t>(url.size()));
+
+        // L'adresse, puis le second nom s'il y en a un (sinon l'adresse descend un peu,
+        // pour rester au milieu de la place libre).
+        const bool named = !screen->webName_.empty();
+        lv_label_set_text(screen->webAddressLabel_, screen->webAddress_.c_str());
+        lv_label_set_text(screen->webNameLabel_, named ? ("ou " + screen->webName_).c_str() : "");
+        lv_obj_align(screen->webAddressLabel_, LV_ALIGN_TOP_MID, 0, 16 + kWebQrBox + (named ? 12 : 24));
+        lv_obj_align(screen->webNameLabel_, LV_ALIGN_TOP_MID, 0, 16 + kWebQrBox + 38);
+
+        lv_obj_move_foreground(screen->webPanel_);
+        lv_obj_set_hidden(screen->webPanel_, false);
+    }
+
+    void CompanionScreen::OnWebCloseClicked(lv_event_t* event)
+    {
+        // On revient aux réglages, restés dessous.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        lv_obj_set_hidden(screen->webPanel_, true);
     }
 
     void CompanionScreen::OnVolumeChanged(lv_event_t* event)
@@ -2278,13 +2405,18 @@ namespace companion::ui {
     {
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
         lv_obj_set_hidden(screen->settings_, true);
+        if (screen->webPanel_ != nullptr)
+        {
+            lv_obj_set_hidden(screen->webPanel_, true);
+        }
         if (screen->settingsHandler_ != nullptr)
         {
             screen->settingsHandler_(screen->settingsIndex_);
         }
     }
 
-    void CompanionScreen::ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index)
+    void CompanionScreen::ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index,
+                                       const char* webAddress, const char* webName)
     {
         if (!started_)
         {
@@ -2295,6 +2427,8 @@ namespace companion::ui {
         volumeHandler_ = onVolume;
         settingsHandler_ = onClose;
         settingsIndex_ = index;
+        webAddress_ = webAddress;
+        webName_ = webName;
         if (settings_ == nullptr)
         {
             CreateSettings();
@@ -2335,6 +2469,10 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(settings_, true);
+        if (webPanel_ != nullptr)
+        {
+            lv_obj_set_hidden(webPanel_, true);   // le panneau du code QR se referme avec les réglages
+        }
         UpdateScene();   // la scène météo se met en pause ou reprend
     }
 

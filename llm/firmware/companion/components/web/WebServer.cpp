@@ -1,0 +1,251 @@
+// ============================================================================
+// WebServer.cpp — La page web de la carte
+// ============================================================================
+#include "WebServer.h"
+
+#include <cstdio>
+#include <ctime>
+#include <string>
+
+#include "esp_heap_caps.h"     // heap_caps_malloc : réserver de la mémoire en PSRAM
+#include "esp_http_server.h"   // le serveur web d'ESP-IDF
+#include "esp_log.h"
+
+namespace companion::web {
+
+    namespace {
+        const char* TAG = "web";
+
+        // La page, rangée dans le firmware par l'éditeur de liens (EMBED_TXTFILES dans
+        // CMakeLists.txt). Ces deux noms marquent son premier octet et celui qui suit le
+        // dernier (un zéro final est ajouté : on ne l'envoie pas).
+        extern const char kPageStart[] asm("_binary_page_html_start");
+        extern const char kPageEnd[] asm("_binary_page_html_end");
+
+        // Le navigateur ne doit rien garder en mémoire : les mesures changent sans cesse.
+        void NoCache(httpd_req_t* request)
+        {
+            httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+        }
+
+        // Écrit un texte entre guillemets dans du JSON. Les guillemets, les barres obliques
+        // inverses et les caractères de commande sont protégés ; le reste (lettres
+        // accentuées en UTF-8 comprises) passe tel quel.
+        std::string JsonText(const std::string& text)
+        {
+            std::string out = "\"";
+            for (const char c : text)
+            {
+                if (c == '"' || c == '\\')
+                {
+                    out += '\\';
+                    out += c;
+                }
+                else if (static_cast<unsigned char>(c) < 0x20)
+                {
+                    out += ' ';
+                }
+                else
+                {
+                    out += c;
+                }
+            }
+
+            out += '"';
+            return out;
+        }
+
+        // « / » : la page.
+        esp_err_t OnPage(httpd_req_t* request)
+        {
+            httpd_resp_set_type(request, "text/html; charset=utf-8");
+            return httpd_resp_send(request, kPageStart, kPageEnd - kPageStart - 1);
+        }
+
+        // « /api/etat » : les mesures du moment.
+        esp_err_t OnStatus(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            WebStatus status;
+            source->Status(status);
+
+            char numbers[220];
+            snprintf(numbers, sizeof(numbers),
+                     "\"mesure\":%s,\"temperature\":%d,\"humidite\":%d,\"pression\":%.1f,\"sens\":%d,"
+                     "\"fenetre\":%s,\"heure\":%lu,\"decalage\":%d",
+                     status.measured ? "true" : "false", status.temperatureTenths, status.humidity,
+                     static_cast<double>(status.pressureHpa), status.trendDirection, status.windowOpen ? "true" : "false",
+                     static_cast<unsigned long>(status.epochSeconds), status.utcOffsetSeconds);
+
+            const std::string json = "{\"nom\":" + JsonText(status.name) + ",\"lieu\":" + JsonText(status.city) +
+                                     ",\"air\":" + JsonText(status.air) + ",\"tendance\":" + JsonText(status.trend) + "," +
+                                     numbers + "}";
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+            return httpd_resp_send(request, json.c_str(), json.size());
+        }
+
+        // « /api/courbes » : les dernières 24 heures. Chaque mesure est un petit tableau
+        // [heure, température en dixièmes, humidité, gaz en centaines d'ohms] : quatre
+        // nombres plutôt que quatre noms répétés 288 fois.
+        esp_err_t OnCurves(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            static constexpr int kMost = sensors::EnvironmentHistory::kCapacity;
+            auto* samples = static_cast<sensors::HistorySample*>(
+                heap_caps_malloc(kMost * sizeof(sensors::HistorySample), MALLOC_CAP_SPIRAM));
+            if (samples == nullptr)
+            {
+                return httpd_resp_send_500(request);
+            }
+
+            const int count = source->Recent(std::span<sensors::HistorySample>(samples, kMost));
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+
+            // La réponse part par morceaux : inutile de la construire entière en mémoire.
+            std::string chunk = "{\"mesures\":[";
+            for (int i = 0; i < count; i++)
+            {
+                char one[48];
+                snprintf(one, sizeof(one), "%s[%lu,%d,%d,%d]", i == 0 ? "" : ",",
+                         static_cast<unsigned long>(samples[i].epochSeconds), samples[i].temperatureTenths,
+                         samples[i].humidity, samples[i].gasHundredOhms);
+                chunk += one;
+                if (chunk.size() > 1000)
+                {
+                    httpd_resp_send_chunk(request, chunk.c_str(), chunk.size());
+                    chunk.clear();
+                }
+            }
+
+            chunk += "]}";
+            httpd_resp_send_chunk(request, chunk.c_str(), chunk.size());
+            heap_caps_free(samples);
+            return httpd_resp_send_chunk(request, nullptr, 0);   // un morceau vide : c'est la fin
+        }
+
+        // Un nombre en dixièmes écrit à la française : 231 devient « 23,1 ». Le tableur
+        // français attend la virgule, et le point-virgule entre les colonnes.
+        void Tenths(char* out, size_t size, int tenths)
+        {
+            const int positive = tenths < 0 ? -tenths : tenths;
+            snprintf(out, size, "%s%d,%d", tenths < 0 ? "-" : "", positive / 10, positive % 10);
+        }
+
+        // « /journal.csv » : tout le journal, une ligne par mesure.
+        esp_err_t OnJournal(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            WebStatus status;
+            source->Status(status);   // pour le décalage horaire du lieu
+
+            // Jusqu'à 75 jours de mesures : 260 Ko, pris en PSRAM le temps de la réponse.
+            const int capacity = source->JournalCapacity();
+            auto* samples = static_cast<sensors::HistorySample*>(
+                heap_caps_malloc(static_cast<size_t>(capacity) * sizeof(sensors::HistorySample), MALLOC_CAP_SPIRAM));
+            if (samples == nullptr)
+            {
+                return httpd_resp_send_500(request);
+            }
+
+            const int count = source->Journal(std::span<sensors::HistorySample>(samples, static_cast<size_t>(capacity)));
+            ESP_LOGI(TAG, "Journal demande : %d mesure(s)", count);
+
+            httpd_resp_set_type(request, "text/csv; charset=utf-8");
+            // « attachment » : le navigateur enregistre le fichier au lieu de l'afficher.
+            httpd_resp_set_hdr(request, "Content-Disposition", "attachment; filename=\"journal.csv\"");
+            NoCache(request);
+
+            // Les trois premiers octets (« BOM ») disent au tableur que le texte est en UTF-8.
+            std::string chunk = "\xEF\xBB\xBF" "date (heure locale);secondes depuis 1970;temp\xC3\xA9rature (\xC2\xB0" "C);"
+                                "humidit\xC3\xA9 (%);gaz (kilo-ohms)\r\n";
+            esp_err_t result = ESP_OK;
+            for (int i = 0; i < count && result == ESP_OK; i++)
+            {
+                const sensors::HistorySample& sample = samples[i];
+
+                // La date en heure locale. Une mesure prise avant que la carte connaisse
+                // l'heure (pas encore de Wi-Fi) a une date vide.
+                char date[24] = "";
+                if (sample.epochSeconds != 0)
+                {
+                    const time_t local = static_cast<time_t>(sample.epochSeconds) + status.utcOffsetSeconds;
+                    struct tm parts;
+                    gmtime_r(&local, &parts);
+                    strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &parts);
+                }
+
+                char temperature[12];
+                Tenths(temperature, sizeof(temperature), sample.temperatureTenths);
+                char gas[12] = "";   // mesure de gaz absente : case vide
+                if (sample.gasHundredOhms > 0)
+                {
+                    Tenths(gas, sizeof(gas), sample.gasHundredOhms);   // centaines d'ohms = dixièmes de kilo-ohm
+                }
+
+                char line[96];
+                snprintf(line, sizeof(line), "%s;%lu;%s;%d;%s\r\n", date, static_cast<unsigned long>(sample.epochSeconds),
+                         temperature, sample.humidity, gas);
+                chunk += line;
+                if (chunk.size() > 1400)
+                {
+                    result = httpd_resp_send_chunk(request, chunk.c_str(), chunk.size());
+                    chunk.clear();
+                }
+            }
+
+            heap_caps_free(samples);
+            if (result != ESP_OK)
+            {
+                return result;   // le navigateur a coupé : inutile d'insister
+            }
+
+            if (!chunk.empty())
+            {
+                httpd_resp_send_chunk(request, chunk.c_str(), chunk.size());
+            }
+
+            return httpd_resp_send_chunk(request, nullptr, 0);
+        }
+    }
+
+    bool WebServer::Start(IWebSource& source)
+    {
+        if (server_ != nullptr)
+        {
+            return true;
+        }
+
+        source_ = &source;
+        httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+        config.stack_size = 8192;          // les réponses se construisent sur le tas, pas sur la pile
+        config.max_open_sockets = 4;       // un téléphone et un PC à la fois suffisent
+        config.lru_purge_enable = true;    // connexions toutes prises : la plus ancienne cède sa place
+
+        httpd_handle_t server = nullptr;
+        if (httpd_start(&server, &config) != ESP_OK)
+        {
+            ESP_LOGE(TAG, "Le serveur web n'a pas demarre");
+            return false;
+        }
+
+        // Une ligne par adresse : le chemin, la méthode, la fonction, et la source en
+        // « contexte » (chaque fonction la retrouve dans request->user_ctx).
+        const httpd_uri_t routes[] = {
+            {.uri = "/", .method = HTTP_GET, .handler = OnPage, .user_ctx = source_},
+            {.uri = "/api/etat", .method = HTTP_GET, .handler = OnStatus, .user_ctx = source_},
+            {.uri = "/api/courbes", .method = HTTP_GET, .handler = OnCurves, .user_ctx = source_},
+            {.uri = "/journal.csv", .method = HTTP_GET, .handler = OnJournal, .user_ctx = source_},
+        };
+        for (const httpd_uri_t& route : routes)
+        {
+            httpd_register_uri_handler(server, &route);
+        }
+
+        server_ = server;
+        ESP_LOGI(TAG, "Serveur web demarre");
+        return true;
+    }
+
+} // namespace companion::web
