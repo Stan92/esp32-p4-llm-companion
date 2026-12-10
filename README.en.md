@@ -56,7 +56,7 @@ A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get
 
 ## Screens
 
-Screenshots taken on the board itself (320 × 480 pixels), with real measurements and the model's own sentences:
+Screenshots taken on the board itself (320 × 480 pixels), with real measurements and the model's own sentences; the last two show the web page served by the board, seen in a browser:
 
 <table>
 <tr>
@@ -70,6 +70,12 @@ Screenshots taken on the board itself (320 × 480 pixels), with real measurement
 <td align="center"><img src="images/reglages.png" width="200" alt="Settings"><br>Settings</td>
 <td align="center"><img src="images/horloge.png" width="200" alt="Idle clock"><br>Idle clock</td>
 <td align="center"><img src="images/horloge-analogique.png" width="200" alt="Analog clock"><br>Analog clock</td>
+</tr>
+<tr>
+<td align="center"><img src="images/reveil.png" width="200" alt="Setting the alarm"><br>Setting the alarm</td>
+<td align="center"><img src="images/sonnerie.png" width="200" alt="The alarm rings"><br>The alarm rings</td>
+<td align="center"><img src="images/page-web.png" width="200" alt="Web page: readings and charts"><br>Web page: readings and charts</td>
+<td align="center"><img src="images/page-web-reglages.png" width="200" alt="Web page: alarm and settings"><br>Web page: alarm and settings</td>
 </tr>
 </table>
 

@@ -24,6 +24,7 @@
     --bleu: #7CC4F0; --ambre: #FFC857; --vert: #5BD08A; --rouge: #FF8A7A; --grille: #24323F;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }   /* un élément caché le reste, quelle que soit sa classe */
   body { margin: 0; background: var(--fond); color: var(--texte);
          font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { max-width: 760px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-direction: column; gap: 14px; }
@@ -72,8 +73,9 @@
                     border-radius: 50%; background: var(--texte); transition: left 0.15s; }
   .bascule:checked { background: var(--bleu); }
   .bascule:checked::after { left: 23px; }
-  .jours { display: flex; gap: 8px; flex-wrap: wrap; }
-  .jours button { width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--tuile); color: var(--gris);
+  /* Les sept pastilles tiennent sur une ligne : elles rétrécissent sur un écran étroit. */
+  .jours { display: flex; gap: 6px; }
+  .jours button { flex: 1 1 0; max-width: 38px; aspect-ratio: 1; border: 0; border-radius: 50%; background: var(--tuile); color: var(--gris);
                   font-size: 14px; font-weight: 600; cursor: pointer; padding: 0; }
   .jours button[aria-pressed=true] { background: var(--bleu); color: var(--fond); }
   .nom { display: flex; gap: 8px; align-items: center; }

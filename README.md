@@ -54,7 +54,7 @@ Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>g
 
 ## Les écrans
 
-Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vraies mesures et les phrases du modèle :
+Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vraies mesures et les phrases du modèle ; les deux dernières montrent la page web servie par la carte, vue dans un navigateur :
 
 <table>
 <tr>
@@ -68,6 +68,12 @@ Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vrai
 <td align="center"><img src="images/reglages.png" width="200" alt="Réglages"><br>Réglages</td>
 <td align="center"><img src="images/horloge.png" width="200" alt="Horloge de veille"><br>Horloge de veille</td>
 <td align="center"><img src="images/horloge-analogique.png" width="200" alt="Horloge analogique"><br>Horloge analogique</td>
+</tr>
+<tr>
+<td align="center"><img src="images/reveil.png" width="200" alt="Réglage du réveil"><br>Réglage du réveil</td>
+<td align="center"><img src="images/sonnerie.png" width="200" alt="Le réveil sonne"><br>Le réveil sonne</td>
+<td align="center"><img src="images/page-web.png" width="200" alt="Page web : mesures et courbes"><br>Page web : mesures et courbes</td>
+<td align="center"><img src="images/page-web-reglages.png" width="200" alt="Page web : réveil et réglages"><br>Page web : réveil et réglages</td>
 </tr>
 </table>
 
