@@ -52,6 +52,7 @@
 #include "PressureTool.h"      // Composant "tools" : l'outil get_pressure, branché sur le baromètre
 #include "SoundService.h"       // Composant "audio" : les sons du haut-parleur
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
+#include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
 #include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
@@ -1173,6 +1174,11 @@ static companion::sensors::AirAlertPolicy alertes(
 // La politique d'alerte du baromètre : prévient une fois quand la pression a vraiment
 // beaucoup baissé (voir PressureTrend.h).
 static companion::sensors::PressureAlertPolicy alerteBarometre;
+
+// Le guetteur de fenêtre ouverte : il reconnaît l'ouverture à la chute de la température
+// et demande un rappel si la fenêtre reste ouverte (voir WindowWatch.h).
+static companion::sensors::WindowWatch fenetre;
+static bool rappelFenetreEnAttente = false;   // un rappel est dû, à afficher dès que possible
 static std::string texteVeille;      // ce que l'horloge montre en ce moment (pour ne redessiner qu'au changement)
 
 // L'aspect de l'horloge (numérique ou analogique) se change par un double appui, dans la
@@ -1763,6 +1769,32 @@ static void AfficherCourbes()
 }
 
 // ---------------------------------------------------------------------------
+// Le rappel « fenêtre ouverte » : deux notes, puis une phrase du code qui dit depuis
+// combien de temps la température baisse et où elle en est. La durée est écrite en
+// toutes lettres (« un quart d'heure ») : les rappels tombent à 15 puis 30 minutes.
+// ---------------------------------------------------------------------------
+static void AfficherRappelFenetre()
+{
+    const int minutes = fenetre.OpenMinutes();
+    const std::string duree = minutes < 25 ? "un quart d'heure" : minutes < 50 ? "une demi-heure" : "un bon moment";
+    const int degres = derniereMesure.temperature;
+    // « semble » : la carte ne voit pas la fenêtre, elle le déduit de la température.
+    const std::string phrase = "La fen\xC3\xAAtre semble ouverte depuis " + duree + " : il ne fait plus que " +
+                               std::to_string(degres) + (degres > -2 && degres < 2 ? " degr\xC3\xA9." : " degr\xC3\xA9s.");
+
+    sons.Play(companion::audio::Sound::AirAlert);
+    QuitterVeille();
+    secondesSansDemande = 0;   // la phrase reste à l'écran avant le retour de l'horloge
+    ecran.ShowPhrase(phrase);
+    ecran.SetFace(Face::Worried);
+    tuileAffichee = kTuileAir;
+    demandeAffichee.clear();   // rien à rejouer : ce n'est pas une réponse du modèle
+    ecran.ShowCaption(Legende());
+    ecran.SetSelectedTile(tuileAffichee);
+    printf("FENETRE|phrase|%s\n", phrase.c_str());
+}
+
+// ---------------------------------------------------------------------------
 // Appelée environ une fois par seconde par la tâche du LLM quand elle n'a rien à
 // faire : surveille le Pomodoro et tient l'écran à jour (tuiles, heure, légende, météo).
 // ---------------------------------------------------------------------------
@@ -1780,6 +1812,21 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
     {
         nouvelleMesure = false;
         const int64_t secondes = esp_timer_get_time() / 1000000;
+
+        // Le guetteur de fenêtre reçoit toutes les mesures, au dixième de degré. Il ne fait
+        // que noter qu'un rappel est dû : il sera affiché plus bas, si aucune autre alerte
+        // ne prend l'écran à cette même mesure.
+        using companion::sensors::WindowEvent;
+        const WindowEvent evenement = fenetre.Add(secondes, derniereMesure.temperatureTenths / 10.0f);
+        if (evenement != WindowEvent::None)
+        {
+            printf("FENETRE|%s|%.1f degres|ouverte depuis %d min\n",
+                   evenement == WindowEvent::Opened ? "ouverte" : evenement == WindowEvent::Reminder ? "rappel" : "fermee",
+                   derniereMesure.temperatureTenths / 10.0, fenetre.OpenMinutes());
+            rappelFenetreEnAttente = evenement == WindowEvent::Reminder;
+        }
+
+        bool alerteDonnee = true;
         if (alertes.Update(derniereMesure.temperature, derniereMesure.humidity, derniereMesure.air, secondes))
         {
             printf("ALERTE|%s|%d degres|%d %%|cov=%s\n", companion::sensors::ToLogWord(alertes.LastAlert()),
@@ -1808,6 +1855,22 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             tuileAffichee = kTuilePrevisions;
             demandeAffichee = "<intent=barometre>";
             TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+        }
+        else
+        {
+            alerteDonnee = false;
+        }
+
+        // 0 quater. Le rappel « fenêtre ouverte ». Le modèle n'a pas d'intention pour cela :
+        //    c'est une phrase du code. Elle ne s'affiche que si la fenêtre est toujours vue
+        //    ouverte (elle a pu être refermée entre-temps) et si l'écran est libre.
+        if (rappelFenetreEnAttente && !alerteDonnee)
+        {
+            rappelFenetreEnAttente = false;
+            if (fenetre.IsOpen())
+            {
+                AfficherRappelFenetre();
+            }
         }
     }
 

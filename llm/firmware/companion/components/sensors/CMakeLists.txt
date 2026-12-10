@@ -12,9 +12,11 @@
 #   HistoryStore       : le journal des mesures gardé en flash (survit au redémarrage)
 #   PartitionStorage   : la partition de la flash où ce journal est écrit
 #   AirAlertPolicy     : décide quand la carte prévient d'elle-même (alerte d'aération)
+#   WindowWatch        : reconnaît une fenêtre restée ouverte à la chute de la température
 #
-# Le dossier host_test contient deux programmes d'essai (le journal, la pression et le
-# baromètre) qui se compilent et se lancent sur PC ; ils ne font pas partie du firmware.
+# Le dossier host_test contient trois programmes d'essai (le journal, la pression et le
+# baromètre, la fenêtre ouverte) qui se compilent et se lancent sur PC ; ils ne font pas
+# partie du firmware.
 #
 # REQUIRES :
 #   esp_driver_i2c : le bus I2C (i2c_master_transmit…)
@@ -33,6 +35,7 @@ idf_component_register(
          "HistoryStore.cpp"
          "PartitionStorage.cpp"
          "AirAlertPolicy.cpp"
+         "WindowWatch.cpp"
     INCLUDE_DIRS "include"
     REQUIRES esp_driver_i2c esp_timer nvs_flash esp_partition
 )
