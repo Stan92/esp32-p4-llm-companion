@@ -3,7 +3,7 @@
 # Marqueurs : <TEMP> = température de la pièce, <TEMP_EXT> = température dehors, <HUM> = humidité.
 # Notation {a|b} : une des variantes est tirée au hasard.
 
-# cov=haut, temps sec (soleil, nuages, brouillard).
+# cov=haut, temps sec (soleil, nuages, brouillard, nuit claire).
 [charge]
 L'air est chargé : {ouvre la fenêtre|aère} {dix minutes|un bon moment}.
 Oui, {aère|ouvre} : l'air est chargé et il fait <TEMP_EXT> dehors.

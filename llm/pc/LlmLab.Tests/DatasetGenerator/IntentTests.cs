@@ -105,7 +105,7 @@ public class IntentTests
             string meteo = scenario.Fields.Single(field => field.Name == "meteo").Value;
             int tempExt = int.Parse(scenario.Fields.Single(field => field.Name == "temp_ext").Value);
 
-            string expected = meteo is "soleil" or "nuages"
+            string expected = meteo is "soleil" or "nuages" or "nuit"
                 ? tempExt <= 5 ? "froid" : tempExt >= 28 ? "chaud" : "doux"
                 : meteo;
             Assert.Equal(expected, scenario.Situation);

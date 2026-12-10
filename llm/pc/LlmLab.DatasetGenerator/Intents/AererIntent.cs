@@ -29,7 +29,7 @@ public sealed class AererIntent : IIntent
     /// <inheritdoc />
     public Scenario Draw(Random random)
     {
-        (string meteo, int tempExt) = Weather.Draw(random);
+        (string meteo, int tempExt) = Weather.DrawNow(random);
         Field[] fields =
         [
             new("meteo", meteo), new("temp_ext", tempExt),

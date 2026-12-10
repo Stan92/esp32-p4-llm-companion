@@ -9,10 +9,20 @@ Le ciel est {dégagé|bleu}, il fait <TEMP_EXT>.
 <TEMP_EXT> {sous le soleil|et du soleil}.
 {Dehors, il|Il} fait <TEMP_EXT> et le soleil est là.
 
+# Ciel dégagé quand il fait nuit : aucune de ces phrases ne parle de soleil. Elles ne
+# promettent pas non plus la lune, absente du ciel une partie du mois.
+[nuit]
+{Nuit claire|Ciel étoilé|Pas un nuage}, <TEMP_EXT> dehors.
+{Ciel sans nuage|Nuit dégagée} et <TEMP_EXT> {dehors|à l'extérieur}.
+{Belle nuit|Nuit calme} : <TEMP_EXT>.
+Le ciel est {clair|sans nuage}, il fait <TEMP_EXT>.
+<TEMP_EXT> {sous les étoiles|et une nuit claire}.
+{Dehors, il|Il} fait <TEMP_EXT> et la nuit est claire.
+
 [nuages]
 {Le ciel est couvert|Temps nuageux|C'est gris dehors}, <TEMP_EXT>.
 {Des nuages|Ciel gris} et <TEMP_EXT> {dehors|à l'extérieur}.
-{Temps couvert|Ciel nuageux} aujourd'hui : <TEMP_EXT>.
+{Temps couvert|Ciel nuageux} en ce moment : <TEMP_EXT>.
 Il fait <TEMP_EXT> sous {les nuages|un ciel gris}.
 <TEMP_EXT> et {pas mal de nuages|un ciel bien gris}.
 {Dehors, c'est|C'est} nuageux, avec <TEMP_EXT>.
@@ -20,7 +30,7 @@ Il fait <TEMP_EXT> sous {les nuages|un ciel gris}.
 [pluie]
 {Il pleut|Il pleut dehors|La pluie tombe}, <TEMP_EXT>.
 {De la pluie|Temps pluvieux} et <TEMP_EXT> {dehors|à l'extérieur}.
-{Temps de pluie|Journée pluvieuse} : <TEMP_EXT>.
+{Temps de pluie|Temps bien humide} : <TEMP_EXT>.
 Il fait <TEMP_EXT> {sous la pluie|et il pleut}.
 <TEMP_EXT> et {de la pluie|ça mouille}.
 {Dehors, il|Il} pleut, avec <TEMP_EXT>.

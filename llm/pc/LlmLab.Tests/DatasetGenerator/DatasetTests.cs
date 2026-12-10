@@ -62,7 +62,7 @@ public class DatasetTests
         Assert.Equal(
         [
             "<intent=air_etat;temp=9;hum=54;cov=bas> Tout va bien côté air. <TEMP> et <HUM> d'humidité.",
-            "<intent=sortie;meteo=nuages;temp_ext=30> Il fait chaud dehors, <TEMP_EXT>. Reste à l'ombre.",
+            "<intent=sortie;meteo=nuages;temp_ext=30> Il fait chaud dehors, <TEMP_EXT>. Reste au frais.",
             "<intent=pomodoro_stop;raison=fin;pomodoros=1;pause=25> Et voilà ! Ça fait <POMODOROS> aujourd'hui. Pause de <PAUSE>.",
         ], lines);
     }

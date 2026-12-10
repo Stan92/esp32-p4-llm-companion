@@ -91,20 +91,20 @@ Fabriquer le jeu de données français (sortie dans `training\data\companion\`, 
 
 ```
 dotnet run --project LlmLab.DatasetGenerator -- -n 100000 -s 42
-dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v2-agent    (corpus de l'agent)
+dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v3-agent    (corpus de l'agent)
 ```
 
 Tester un modèle entraîné (son `tok512.bin` doit être dans le même dossier) :
 
 ```
 dotnet run -c Release --project LlmLab.Cli -- -m models/tiny260k/tiny260k.bin -i "Once upon a time"
-dotnet run -c Release --project LlmLab.Cli -- -m models/companion-v2-final/companion-v2-final.bin -i "<intent=sortie;meteo=pluie;temp_ext=9>" -t 0 -n 80
+dotnet run -c Release --project LlmLab.Cli -- -m models/companion-v3-final/companion-v3-final.bin -i "<intent=sortie;meteo=pluie;temp_ext=9>" -t 0 -n 80
 ```
 
 Évaluer un modèle sur le jeu de test (options : `-t` température, `-p` top-p, `-r` réponses par entrée, `-d` autre fichier, `-e` erreurs affichées, `-x simd`) :
 
 ```
-dotnet run -c Release --project LlmLab.Evaluation -- -f agent -d training/data/companion-v2-agent/test.txt -m models/companion-v2-agent-mask/companion-v2-agent-mask.bin -x simd
+dotnet run -c Release --project LlmLab.Evaluation -- -f agent -d training/data/companion-v3-agent/test.txt -m models/companion-v3-agent-mask/companion-v3-agent-mask.bin -x simd
 ```
 
 L'option `-z` donne un tokenizer placé ailleurs ou nommé autrement que `tok512.bin`.

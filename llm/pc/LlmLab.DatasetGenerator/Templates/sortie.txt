@@ -1,5 +1,6 @@
 # Intention sortie : un conseil avant de sortir. Le type de temps passe d'abord ;
-# par temps sec (soleil, nuages), c'est la température qui décide.
+# par temps sec (soleil, nuages, nuit claire), c'est la température qui décide.
+# Ces phrases servent de jour comme de nuit : pas d'ombre, de soleil ni de casquette.
 # Marqueur : <TEMP_EXT> = température extérieure (ex. « 9 degrés »).
 
 [pluie]
@@ -46,11 +47,11 @@ Avant de sortir : {un bon manteau|une écharpe}, il fait froid.
 # Temps sec et 28 degrés ou plus.
 [chaud]
 Il fait <TEMP_EXT> : {prends de l'eau|pense à boire} !
-{Il fait chaud|Quelle chaleur} dehors, <TEMP_EXT>. {Reste à l'ombre|Cherche l'ombre}.
-<TEMP_EXT> dehors : {n'oublie pas ta bouteille d'eau|une casquette ne sera pas de trop}.
+{Il fait chaud|Quelle chaleur} dehors, <TEMP_EXT>. {Reste au frais|Cherche la fraîcheur}.
+<TEMP_EXT> dehors : {n'oublie pas ta bouteille d'eau|une gourde ne sera pas de trop}.
 {Il fait très chaud|Ça chauffe}, {habille-toi léger|sors léger}.
 {Emporte de l'eau|Prends une bouteille d'eau}, il fait <TEMP_EXT>.
-Avant de sortir : {de l'eau|une casquette}, il fait chaud.
+Avant de sortir : {de l'eau|une gourde}, il fait chaud.
 
 # Temps sec, entre les deux.
 [doux]
