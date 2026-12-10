@@ -19,25 +19,87 @@ public sealed class AererIntent : IIntent
     /// <summary>Jusqu'à cette température extérieure (degrés), ouvrir rafraîchit une pièce chaude.</summary>
     internal const int FreshOutsideUpTo = 22;
 
+    /// <summary>
+    /// Un tirage sur <c>HotOutsideOneIn</c> est forcé dans la zone « pièce chaude, et trop chaud
+    /// dehors pour rafraîchir en ouvrant ».
+    /// </summary>
+    /// <remarks>
+    /// Au hasard seul, cette zone est rare : la température extérieure est tirée entre -20 et
+    /// 45 degrés, donc une pièce chaude tombe trois fois sur quatre sur un extérieur frais. Mesuré
+    /// sur un modèle entraîné ainsi (la zone n'avait alors pas de phrases à elle) : il retenait « pièce chaude par temps sec, donc ouvre » et
+    /// conseillait d'ouvrir à tort une fois sur cinq quand il faisait plus de 22 degrés dehors.
+    /// Avec ce tirage forcé, la zone pèse à peu près autant que celle où il faut ouvrir.
+    /// </remarks>
+    internal const int HotOutsideOneIn = 10;
+
+    /// <summary>
+    /// Un tirage sur <c>ColdOutsideOneIn</c> est forcé dans la zone « pièce chaude, et moins de
+    /// dix degrés dehors » : il faut ouvrir.
+    /// </summary>
+    /// <remarks>
+    /// Contrepoids du tirage précédent. Une fois les « 30 » et les « 40 » devenus fréquents dehors,
+    /// un modèle entraîné sans ce contrepoids prenait « 3 degrés » et « 4 degrés » pour de la
+    /// chaleur une fois sur cinq, et répondait qu'il ne faisait pas frais dehors. Les températures
+    /// à un seul chiffre doivent donc être vues souvent, elles aussi, à côté d'une pièce chaude.
+    /// </remarks>
+    internal const int ColdOutsideOneIn = 30;
+
+    /// <summary>Les temps secs du tirage « moins de dix degrés dehors ».</summary>
+    private static readonly (string Meteo, int MaxTempExt)[] ColdDryWeather =
+        [("soleil", 9), ("nuages", 9), ("brouillard", 9), (Weather.ClearNight, 9)];
+
+    /// <summary>Les temps secs qui peuvent dépasser <see cref="FreshOutsideUpTo"/> degrés, avec leur maximum.</summary>
+    private static readonly (string Meteo, int MaxTempExt)[] HotDryWeather =
+        [("soleil", Weather.MaxTempExt), ("nuages", Weather.MaxTempExt), (Weather.ClearNight, Weather.MaxClearNightTempExt)];
+
     /// <inheritdoc />
     public string Name => "aerer";
 
     /// <inheritdoc />
     public IReadOnlyList<string> Situations { get; } =
-        ["charge", "charge_mauvais_temps", "mauvais_temps", "rafraichir", "inutile"];
+        ["charge", "charge_mauvais_temps", "mauvais_temps", "rafraichir", "chaud_dehors", "inutile"];
 
     /// <inheritdoc />
     public Scenario Draw(Random random)
     {
-        (string meteo, int tempExt) = Weather.DrawNow(random);
         Field[] fields =
+            random.Next(HotOutsideOneIn) == 0 ? DrawHotRoom(random, HotDryWeather, FreshOutsideUpTo + 1)
+            : random.Next(ColdOutsideOneIn) == 0 ? DrawHotRoom(random, ColdDryWeather, 0)
+            : DrawAnywhere(random);
+        return new Scenario(Classify(fields), fields);
+    }
+
+    /// <summary>Le tirage ordinaire : chaque valeur au hasard dans toute sa plage.</summary>
+    private static Field[] DrawAnywhere(Random random)
+    {
+        (string meteo, int tempExt) = Weather.DrawNow(random);
+        return
         [
             new("meteo", meteo), new("temp_ext", tempExt),
             new("temp", Air.DrawTemp(random)), new("hum", Air.DrawHum(random)),
             new("cov", Dice.Pick(random, Air.CovLevels)),
         ];
-        return new Scenario(Classify(fields), fields);
     }
+
+    /// <summary>
+    /// Les tirages forcés : temps sec, air correct, pièce chaude. Dehors, la température est
+    /// tirée entre <paramref name="minTempExt"/> et le maximum du temps choisi : plus de
+    /// <see cref="FreshOutsideUpTo"/> degrés (situation « chaud_dehors ») ou de zéro à neuf
+    /// degrés (situation « rafraichir »).
+    /// </summary>
+    private static Field[] DrawHotRoom(Random random, (string Meteo, int MaxTempExt)[] weather, int minTempExt)
+    {
+        (string meteo, int maxTempExt) = Dice.Pick(random, weather);
+        return
+        [
+            new("meteo", meteo), new("temp_ext", Dice.Between(random, minTempExt, maxTempExt)),
+            new("temp", Dice.Between(random, Air.HotFrom, Air.MaxTemp)), new("hum", Air.DrawHum(random)),
+            new("cov", Dice.Pick(random, CorrectAir)),
+        ];
+    }
+
+    /// <summary>Les niveaux de <c>cov</c> pour lesquels l'air n'est pas chargé.</summary>
+    private static readonly string[] CorrectAir = ["bas", "moyen"];
 
     /// <inheritdoc />
     public string Classify(IReadOnlyList<Field> fields) =>
@@ -45,7 +107,8 @@ public sealed class AererIntent : IIntent
 
     /// <summary>
     /// La règle, par ordre de priorité : l'air chargé d'abord (il faut aérer, même brièvement),
-    /// puis le mauvais temps (on garde fermé), puis la chaleur (on ouvre si dehors c'est frais).
+    /// puis le mauvais temps (on garde fermé), puis la chaleur (on ouvre si dehors c'est frais,
+    /// on garde fermé sinon).
     /// </summary>
     public static string Classify(string meteo, int tempExt, int temp, string cov)
     {
@@ -61,6 +124,11 @@ public sealed class AererIntent : IIntent
             return "mauvais_temps";
         }
 
-        return temp >= Air.HotFrom && tempExt <= FreshOutsideUpTo ? "rafraichir" : "inutile";
+        if (temp < Air.HotFrom)
+        {
+            return "inutile";
+        }
+
+        return tempExt <= FreshOutsideUpTo ? "rafraichir" : "chaud_dehors";
     }
 }

@@ -14,7 +14,7 @@ Le ciel est {dégagé|bleu}, il fait <TEMP_EXT>.
 [nuit]
 {Nuit claire|Ciel étoilé|Pas un nuage}, <TEMP_EXT> dehors.
 {Ciel sans nuage|Nuit dégagée} et <TEMP_EXT> {dehors|à l'extérieur}.
-{Belle nuit|Nuit calme} : <TEMP_EXT>.
+{Belle nuit|Ciel bien dégagé} : <TEMP_EXT>.
 Le ciel est {clair|sans nuage}, il fait <TEMP_EXT>.
 <TEMP_EXT> {sous les étoiles|et une nuit claire}.
 {Dehors, il|Il} fait <TEMP_EXT> et la nuit est claire.
@@ -56,5 +56,5 @@ Il fait <TEMP_EXT> {sous l'orage|et c'est orageux}.
 {Du brouillard|De la brume} et <TEMP_EXT> {dehors|à l'extérieur}.
 {On n'y voit pas grand-chose|C'est bouché} dehors : <TEMP_EXT>.
 Il fait <TEMP_EXT> {dans le brouillard|et c'est brumeux}.
-<TEMP_EXT> et {un épais brouillard|pas mal de brume}.
+<TEMP_EXT> et {du brouillard|de la brume}.
 {Dehors, c'est|C'est} le brouillard, avec <TEMP_EXT>.

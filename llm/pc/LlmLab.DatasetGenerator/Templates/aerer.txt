@@ -1,5 +1,6 @@
 # Intention aerer : « faut-il aérer ? ». Le compagnon regarde la météo dehors ET l'air de la pièce.
 # Ordre de priorité : air chargé, puis mauvais temps, puis chaleur dans la pièce.
+# La carte ne connaît ni le vent ni la force de la pluie : aucune phrase n'en parle.
 # Marqueurs : <TEMP> = température de la pièce, <TEMP_EXT> = température dehors, <HUM> = humidité.
 # Notation {a|b} : une des variantes est tirée au hasard.
 
@@ -39,7 +40,18 @@ Il fait chaud ici. {Dehors c'est frais|Il fait bon dehors}, {ouvre la fenêtre|p
 {Aère|Ouvre} pour faire baisser la température : <TEMP_EXT> dehors.
 {Bonne idée|Oui} : <TEMP> ici, <TEMP_EXT> dehors, {ça fera du bien|l'air frais fera du bien}.
 
-# Air correct, temps sec, et rien à gagner à ouvrir.
+# Air correct, temps sec, 27 degrés ou plus dans la pièce et plus de 22 degrés dehors :
+# ouvrir ne rafraîchirait pas. Il peut faire plus chaud dehors que dedans, ou un peu moins :
+# aucune phrase ne compare les deux températures.
+[chaud_dehors]
+Il fait <TEMP> ici, mais <TEMP_EXT> dehors : {garde fermé|laisse fermé}.
+{Pas la peine d'ouvrir|Inutile d'ouvrir} : avec <TEMP_EXT> dehors, {ça ne rafraîchira pas|la pièce ne se rafraîchira pas}.
+Il fait chaud ici, et dehors {ce n'est pas mieux|il ne fait pas frais} : <TEMP_EXT>.
+{Garde|Laisse} les fenêtres fermées pour l'instant : <TEMP_EXT> dehors.
+L'air est bon, et avec <TEMP_EXT> dehors, {mieux vaut garder fermé|autant laisser fermé}.
+{Non|Pas maintenant} : <TEMP> ici, <TEMP_EXT> dehors, {attends qu'il fasse plus frais|attends la fraîcheur pour ouvrir}.
+
+# Air correct, temps sec, pièce à moins de 27 degrés : rien à gagner à ouvrir.
 [inutile]
 {Pas besoin|Rien ne presse} : l'air est {bon|correct}.
 L'air est bon ici{, <TEMP> et <HUM> d'humidité|}. {Aère si tu veux|Ouvre si tu en as envie}.
