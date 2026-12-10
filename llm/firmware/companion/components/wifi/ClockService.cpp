@@ -5,6 +5,7 @@
 
 #include <cstdio>   // snprintf
 #include <ctime>    // time, gmtime_r : les fonctions de date du C
+#include <sys/time.h>   // settimeofday : régler l'horloge du système
 
 #include "esp_log.h"
 #include "esp_netif_sntp.h"   // le client de temps d'ESP-IDF
@@ -45,6 +46,16 @@ namespace companion::wifi {
 
         started_ = true;
         ESP_LOGI(TAG, "Synchronisation de l'heure lancee");
+    }
+
+    void ClockService::SetManually(uint32_t epochSeconds)
+    {
+        // timeval : des secondes et des millionièmes de seconde. nullptr : pas de fuseau
+        // horaire, l'horloge du système reste en heure universelle.
+        timeval now = {};
+        now.tv_sec = static_cast<time_t>(epochSeconds);
+        settimeofday(&now, nullptr);
+        ESP_LOGI(TAG, "Heure reglee a la main");
     }
 
     bool ClockService::IsSet() const

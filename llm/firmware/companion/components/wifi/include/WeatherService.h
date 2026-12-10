@@ -113,6 +113,15 @@ namespace companion::wifi {
         // Le décalage du lieu par rapport à l'heure universelle, en secondes (3600 en hiver
         // à Paris, 7200 en été). Open-Meteo le donne avec la météo : il sert à l'horloge.
         // "known" dit s'il a déjà été obtenu.
+        // Donne le décalage horaire du lieu quand la météo ne peut pas le faire (carte
+        // sans Internet : c'est alors le téléphone qui le fournit). La prochaine météo
+        // reçue le remplacera.
+        void SetUtcOffset(int seconds)
+        {
+            utcOffsetSeconds_ = seconds;
+            utcOffsetKnown_ = true;
+        }
+
         int UtcOffsetSeconds() const { return utcOffsetSeconds_; }
         bool UtcOffsetKnown() const { return utcOffsetKnown_; }
 

@@ -32,6 +32,7 @@
 #include "esp_chip_info.h"     // esp_chip_info() : informations sur la puce
 #include "esp_heap_caps.h"     // heap_caps_get_free_size() : mémoire libre
 #include "esp_log.h"           // ESP_LOGI / ESP_LOGW / ESP_LOGE : les logs
+#include "esp_random.h"        // esp_random() : le générateur de nombres aléatoires de la puce
 #include "esp_mac.h"           // esp_efuse_mac_get_default() : l'identifiant matériel de la carte
 #include "esp_timer.h"         // esp_timer_get_time()
 #include "mdns.h"              // mDNS : donner à la carte un nom en « .local » sur le réseau
@@ -57,6 +58,7 @@
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
 #include "WebServer.h"          // Composant "web" : la page web de la carte
+#include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
 #include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
@@ -344,6 +346,37 @@ static std::optional<companion::web::WebSettings> changementWeb;
 // d'origine.
 static std::string nomCarte;
 
+// ---------------------------------------------------------------------------
+// Le point d'accès. Quand la carte n'a aucun réseau Wi-Fi où se connecter, elle crée le
+// sien : un téléphone le rejoint, ouvre la page web de la carte, et peut de là lui donner
+// le Wi-Fi de la maison. Dès que la carte est connectée quelque part, son réseau disparaît.
+// ---------------------------------------------------------------------------
+static bool pointAccesActif = false;   // tâche principale seulement
+
+// Le mot de passe de ce réseau : dix caractères tirés au hasard à la première création,
+// gardés en mémoire permanente, différents sur chaque carte. Il s'affiche à l'écran (en
+// code QR et en clair) mais ne va JAMAIS dans un log.
+static std::string motDePassePointAcces;
+
+// Ce que la page web a demandé, en attente d'être traité par la tâche principale, et
+// l'état du Wi-Fi qu'elle peut lire. Protégés par verrouEtat.
+struct DemandeWifiWeb
+{
+    std::string nom;
+    std::string motDePasse;
+};
+struct HeureWeb
+{
+    uint32_t secondes = 0;   // depuis 1970, heure universelle
+    int decalage = 0;        // celui du lieu, en secondes
+};
+static std::optional<DemandeWifiWeb> wifiWeb;
+static std::optional<HeureWeb> heureWeb;
+// true : la page a montré « La carte est connectée ». Écrit par la tâche du serveur web,
+// lu par la tâche principale : d'où std::atomic.
+static std::atomic<bool> resultatVu{false};
+static companion::web::WebWifi etatWifiWeb;
+
 // Le nom d'origine : « compagnon- » suivi de la fin de l'identifiant matériel de la
 // carte, écrit en usine et différent pour chacune. Deux cartes sur le même réseau portent
 // ainsi deux noms différents, toujours les mêmes.
@@ -414,10 +447,46 @@ public:
     // objets dont elles ont besoin.
     void Settings(companion::web::WebSettings& settings, std::string& alarmHint) override;
     void Change(const companion::web::WebSettings& settings) override;
+
+    void Wifi(companion::web::WebWifi& wifi) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        wifi = etatWifiWeb;
+    }
+
+    // La recherche des réseaux se fait ici même, dans la tâche du serveur web : elle
+    // dure deux à trois secondes, que la tâche principale n'a pas à attendre.
+    void Networks(std::vector<companion::web::WebNetwork>& networks) override
+    {
+        std::vector<companion::wifi::WifiNetwork> vus;
+        reseau.Scan(vus);
+        for (const companion::wifi::WifiNetwork& vu : vus)
+        {
+            networks.push_back({vu.ssid, vu.rssi, vu.secured});
+        }
+    }
+
+    // La connexion, elle, est faite par la tâche principale (SuivrePointAcces) : on ne
+    // fait que déposer la demande.
+    void Connect(const std::string& network, const std::string& password) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        wifiWeb = DemandeWifiWeb{network, password};
+        etatWifiWeb.attempt = "en cours";
+    }
+
+    void ResultSeen() override { resultatVu.store(true); }
+
+    void SetTime(uint32_t epochSeconds, int utcOffsetSeconds) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        heureWeb = HeureWeb{epochSeconds, utcOffsetSeconds};
+    }
 };
 
 static SourceWeb sourceWeb;
 static companion::web::WebServer serveurWeb;
+static companion::web::CaptiveDns serveurNoms;   // tourne seulement quand la carte a créé son réseau
 static bool nomReseauPret = false;   // true : la carte répond aussi au nom « compagnon-xxxx.local »
 
 // Le tableau donné à l'orchestrateur des tuiles : plus aucun faux outil. L'orchestrateur ne
@@ -1027,12 +1096,42 @@ static companion::ui::WeatherSceneSpec ScenePour(const companion::wifi::Weather&
     return scene;
 }
 
+// Ce que la ligne « Page web » des réglages et son panneau doivent montrer.
+static companion::ui::CompanionScreen::WebAccess AccesWeb()
+{
+    companion::ui::CompanionScreen::WebAccess acces;
+    if (reseau.IsConnected())
+    {
+        // Sur le Wi-Fi de la maison : le code QR est l'adresse de la page.
+        acces.address = reseau.IpAddress();
+        acces.detail = nomReseauPret ? "ou " + NomCarte() + ".local" : "";
+    }
+    else if (pointAccesActif)
+    {
+        // Sur le réseau créé par la carte : le code QR est celui de ce réseau, au format
+        // que les téléphones savent lire (« WIFI:T:WPA;S:nom;P:mot de passe;; »). Le nom
+        // et le mot de passe ne contiennent ni « ; » ni « : » : rien à protéger.
+        const std::string nom = NomCarte();
+        acces.address = companion::wifi::WifiService::kAccessPointAddress;
+        acces.title = nom;
+        acces.detail = "Mot de passe : " + motDePassePointAcces;
+        acces.qrText = "WIFI:T:WPA;S:" + nom + ";P:" + motDePassePointAcces + ";;";
+        acces.hint = "Scanne ce code : ton t\xC3\xA9l\xC3\xA9phone rejoint le r\xC3\xA9seau de la carte et ouvre sa page. "
+                     "Sinon, l'adresse est 192.168.4.1";
+    }
+
+    return acces;
+}
+
 static void ApresConnexion()
 {
     // La page web : le serveur démarre à la première connexion et reste ensuite en place,
-    // même si le Wi-Fi tombe puis revient.
-    if (!serveurWeb.Running() && serveurWeb.Start(sourceWeb))
+    // même si le Wi-Fi tombe puis revient. Il tourne peut-être déjà, si la carte a d'abord
+    // créé son propre réseau ; le nom en « .local », lui, s'annonce ici, une seule fois.
+    static bool nomAnnonce = false;
+    if ((serveurWeb.Running() || serveurWeb.Start(sourceWeb)) && !nomAnnonce)
     {
+        nomAnnonce = true;
         // Le nom de la carte sur le réseau. Sans lui, il faut connaître son adresse IP,
         // que la box peut changer. Avec mDNS, la carte répond elle-même à la question
         // « qui s'appelle compagnon-xxxx.local ? » que pose un navigateur du même réseau
@@ -1531,9 +1630,7 @@ static void OuvrirReglages()
     reglagesOuverts = true;
     // La dernière ligne du panneau montre l'adresse de la page web (vide sans Wi-Fi) et
     // ouvre son code QR.
-    const std::string adresse = reseau.IsConnected() ? reseau.IpAddress() : "";
-    const std::string nom = nomReseauPret ? NomCarte() + ".local" : "";
-    ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages, adresse.c_str(), nom.c_str());
+    ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages, AccesWeb());
     printf("REGLAGES|ouverts\n");
 }
 
@@ -2284,9 +2381,222 @@ static void RepondreAlarme(bool reporter)
 
 // Le nom de la carte vient de changer : on le garde, et la carte répond tout de suite à sa
 // nouvelle adresse (nom.local).
+// ---------------------------------------------------------------------------
+// Le point d'accès
+// ---------------------------------------------------------------------------
+
+// Recopie l'état du Wi-Fi pour la page web. "essai" : le résultat d'une tentative de
+// connexion demandée par la page ; nullptr = ne pas y toucher.
+static void PublierWifiWeb(const char* essai = nullptr)
+{
+    std::lock_guard<std::mutex> verrou(verrouEtat);
+    etatWifiWeb.accessPoint = pointAccesActif;
+    etatWifiWeb.connected = reseau.IsConnected();
+    etatWifiWeb.network = etatWifiWeb.connected ? reseau.Ssid() : "";
+    etatWifiWeb.address = reseau.IpAddress();
+    if (essai != nullptr)
+    {
+        etatWifiWeb.attempt = essai;
+    }
+}
+
+// Retrouve le mot de passe du réseau de la carte, ou le tire au hasard la première fois.
+static void PreparerMotDePassePointAcces()
+{
+    if (!motDePassePointAcces.empty())
+    {
+        return;
+    }
+
+    nvs_handle_t memoire = 0;
+    const bool ouverte = nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK;
+    char lu[24] = {};
+    size_t taille = sizeof(lu);
+    if (ouverte && nvs_get_str(memoire, "ap_pass", lu, &taille) == ESP_OK && strlen(lu) >= 8)
+    {
+        motDePassePointAcces = lu;
+        nvs_close(memoire);
+        return;
+    }
+
+    // Dix caractères parmi 31 : des minuscules et des chiffres, sans ceux qui se
+    // confondent à la lecture (i et l, o et 0, 1). esp_random() lit le générateur de
+    // nombres aléatoires matériel de la puce.
+    static const char kCaracteres[] = "abcdefghjkmnpqrstuvwxyz23456789";
+    for (int i = 0; i < 10; i++)
+    {
+        motDePassePointAcces += kCaracteres[esp_random() % (sizeof(kCaracteres) - 1)];
+    }
+
+    if (ouverte)
+    {
+        nvs_set_str(memoire, "ap_pass", motDePassePointAcces.c_str());
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+}
+
+// Crée le réseau de la carte, avec tout ce qui permet à un téléphone d'y trouver la page.
+static void DemarrerPointAcces()
+{
+    PreparerMotDePassePointAcces();
+
+    // Le réseau porte le nom de la carte : deux cartes voisines créent deux réseaux
+    // différents, et l'on sait laquelle on rejoint.
+    const std::string nom = NomCarte();
+    if (!reseau.StartAccessPoint(nom, motDePassePointAcces))
+    {
+        printf("POINT_ACCES|refuse\n");
+        return;
+    }
+
+    pointAccesActif = true;
+
+    // La page web, qui ne tournait pas encore si la carte n'a jamais été connectée.
+    if (!serveurWeb.Running())
+    {
+        serveurWeb.Start(sourceWeb);
+    }
+
+    // Les deux pièces qui font s'ouvrir la page toute seule sur le téléphone : le serveur
+    // de noms répond « c'est moi » à toute question, et le serveur web renvoie vers la
+    // page toute adresse qu'il ne connaît pas.
+    const uint8_t adresse[4] = {192, 168, 4, 1};
+    serveurNoms.Start(adresse);
+    serveurWeb.SetCaptive(true);
+
+    // Phrase écrite par le code : le modèle n'a appris aucune phrase pour cet événement.
+    tuileAffichee = kAucuneTuile;
+    ecran.ShowCaption("");
+    ecran.SetSelectedTile(tuileAffichee);
+    ecran.ShowPhrase("Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Ouvre R\xC3\xA9glages, puis Page web.");
+    printf("POINT_ACCES|cree|%s\n", nom.c_str());
+}
+
+static void ArreterPointAcces()
+{
+    serveurWeb.SetCaptive(false);
+    serveurNoms.Stop();
+    reseau.StopAccessPoint();
+    pointAccesActif = false;
+    printf("POINT_ACCES|arrete\n");
+}
+
+// Une fois par seconde : ce que la page web a demandé (l'heure, un réseau à rejoindre),
+// puis la décision de créer ou de supprimer le réseau de la carte.
+static void SuivrePointAcces()
+{
+    if (!wifiDemarre.load() || !wifiPret.load())
+    {
+        return;   // le Wi-Fi démarre encore, ou sa puce ne répond pas
+    }
+
+    // On prend les demandes sous verrou, on les traite ensuite sans lui.
+    std::optional<HeureWeb> heure;
+    std::optional<DemandeWifiWeb> demande;
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        heure.swap(heureWeb);     // swap échange les contenus : heureWeb repart vide
+        demande.swap(wifiWeb);
+    }
+
+    // 1. L'heure du téléphone. Elle ne sert que si la carte n'a pas la sienne : celle
+    //    d'Internet, plus sûre, n'est jamais remplacée.
+    if (heure.has_value() && !horloge.IsSet())
+    {
+        horloge.SetManually(heure->secondes);
+        if (!meteo.UtcOffsetKnown())
+        {
+            meteo.SetUtcOffset(heure->decalage);
+        }
+
+        printf("HEURE|donnee par la page web\n");
+    }
+
+    // 2. Un réseau à rejoindre. La tentative dure jusqu'à vingt secondes, pendant
+    //    lesquelles cette tâche ne fait rien d'autre (comme pendant la visée d'un code).
+    if (demande.has_value())
+    {
+        tuileAffichee = kAucuneTuile;
+        ecran.ShowCaption("");
+        ecran.SetSelectedTile(tuileAffichee);
+        ecran.ShowPhrase("Je me connecte au r\xC3\xA9seau " + demande->nom + "...");
+
+        companion::wifi::WifiCredentials identifiants;
+        identifiants.ssid = demande->nom;
+        identifiants.password = demande->motDePasse;
+        identifiants.open = demande->motDePasse.empty();
+        const companion::wifi::WifiState etat = reseau.Connect(identifiants);
+        const char* resultat = companion::wifi::WifiService::Describe(etat);
+        printf("WIFI|connexion par la page|%s\n", resultat);
+
+        if (etat == companion::wifi::WifiState::Connected)
+        {
+            // Nouveau réseau, donc peut-être nouveau lieu : la position sera redemandée.
+            meteo.ForgetLocation();
+            // L'écran montre sans doute encore le code QR du réseau de la carte, ouvert
+            // depuis les réglages : ce code ne sert plus. On referme le tout (les réglages
+            // en cours sont gardés), pour laisser voir la phrase qui annonce la connexion.
+            FermerReglages();
+            ecran.SetFace(Face::Joyful);
+            ecran.ShowPhrase("Je suis connect\xC3\xA9 au r\xC3\xA9seau " + reseau.Ssid() + " !");
+        }
+        else
+        {
+            ecran.SetFace(Face::Worried);
+            ecran.ShowPhrase(std::string(resultat) + ".");
+        }
+
+        // Pour la page : le résultat en un mot qu'elle sait lire (elle écrit le texte).
+        using companion::wifi::WifiState;
+        PublierWifiWeb(etat == WifiState::Connected ? "connecte"
+                       : etat == WifiState::WrongPassword ? "mot_de_passe"
+                       : etat == WifiState::NotFound ? "introuvable" : "echec");
+    }
+
+    // 3. Créer le réseau de la carte quand elle n'en a aucun ; le supprimer une fois la
+    //    carte connectée ailleurs. Si la page a montré le résultat, quatre secondes
+    //    suffisent (le temps de lire l'adresse) ; sinon on en laisse vingt, au cas où une
+    //    page attendrait encore la réponse. Pendant qu'une connexion est tentée, on ne
+    //    touche à rien.
+    static int secondesConnecte = 0;
+    static int secondesVu = 0;
+    static bool refuse = false;   // la puce a refusé une fois : inutile d'insister chaque seconde
+    if (reseau.IsConnected())
+    {
+        if (pointAccesActif)
+        {
+            secondesConnecte++;
+            secondesVu = resultatVu.load() ? secondesVu + 1 : 0;
+            if (secondesVu >= 4 || secondesConnecte >= 20)
+            {
+                ArreterPointAcces();
+            }
+        }
+    }
+    else
+    {
+        secondesConnecte = 0;
+        secondesVu = 0;
+        resultatVu.store(false);
+        if (!pointAccesActif && !refuse && reseau.State() != companion::wifi::WifiState::Connecting)
+        {
+            DemarrerPointAcces();
+            refuse = !pointAccesActif;
+        }
+    }
+
+    PublierWifiWeb();
+}
+
 static void RenommerCarte(const std::string& nom)
 {
     nomCarte = nom;
+    if (pointAccesActif)
+    {
+        // Le réseau créé par la carte porte son nom : il est recréé sous le nouveau.
+        reseau.StartAccessPoint(nom, motDePassePointAcces);
+    }
     nvs_handle_t memoire;
     if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
     {
@@ -2368,9 +2678,7 @@ static void AppliquerChangementWeb()
     // Un panneau ouvert sur la carte montre les nouvelles valeurs.
     if (reglagesChanges && reglagesOuverts)
     {
-        const std::string adresse = reseau.IsConnected() ? reseau.IpAddress() : "";
-        const std::string nom = nomReseauPret ? NomCarte() + ".local" : "";
-        ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages, adresse.c_str(), nom.c_str());
+        ecran.ShowSettings(reglages, SurVolume, SurReglagesFermes, kDemandeReglages, AccesWeb());
     }
     if (ecran.AlarmShown())
     {
@@ -2405,6 +2713,7 @@ static void ActualiserEtatWeb()
         tendance == PressureTendency::RisingFast || tendance == PressureTendency::Rising ? 1 : 0;
     etat.windowOpen = fenetre.IsOpen();
     etat.epochSeconds = horloge.IsSet() ? static_cast<uint32_t>(time(nullptr)) : 0;
+    etat.clockSet = horloge.IsSet();
     etat.utcOffsetSeconds = meteo.UtcOffsetSeconds();
 
     std::lock_guard<std::mutex> verrou(verrouEtat);
@@ -2416,6 +2725,7 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
     // Avant tout : les réglages venus de la page web, le panneau du réveil s'il est ouvert,
     // puis le réveil lui-même, qui reçoit l'heure.
     AppliquerChangementWeb();
+    SuivrePointAcces();
     SynchroniserAlarme();
     SuivreAlarme();
 

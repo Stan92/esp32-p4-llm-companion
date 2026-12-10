@@ -8,6 +8,11 @@
     /api/courbes   toutes les cinq minutes : les dernières 24 heures
     /journal.csv   le lien du bouton : tout le journal
     /api/reglages  lue toutes les dix secondes ; écrite à chaque réglage changé
+    /api/wifi      lue toutes les dix secondes : la carte a-t-elle créé son propre réseau ?
+    /api/heure     écrite une fois, si la carte n'a pas l'heure
+
+  Quand la carte a créé son propre réseau, faute d'en avoir un où se connecter, un
+  bandeau mène à la page /wifi (wifi.html), par laquelle on lui donne celui de la maison.
 
   Les couleurs sont celles de l'écran de la carte.
 -->
@@ -97,6 +102,15 @@
     <span class="pastille" id="pastille"><i></i><span id="etat">En ligne</span></span>
   </header>
 
+  <!-- Montré seulement quand la carte a créé son propre réseau, faute d'en avoir un. -->
+  <div class="carte journal" id="wifi" hidden>
+    <div>
+      <b>La carte n'a pas de Wi-Fi</b><br>
+      <span class="discret">Elle a créé son propre réseau, celui que tu as rejoint. Sans Internet : ni météo ni prévisions.</span>
+    </div>
+    <a class="bouton" href="/wifi">Connecter la carte au Wi-Fi</a>
+  </div>
+
   <!-- Montrée à la place des mesures et des courbes quand la carte n'a pas son capteur. -->
   <div class="carte centre" id="sans-capteur" hidden>
     <b>Capteur non branché</b>
@@ -178,9 +192,20 @@ function heureLocale(secondes, decalage) {
 // conseils : chaud à partir de 27 degrés, frais jusqu'à 17, air sec sous 30 %, humide
 // au-dessus de 70 %.
 let decalage = 0;   // le décalage horaire du lieu, retenu pour les courbes
+let heureDonnee = false;   // l'heure du navigateur a déjà été envoyée à la carte
 
 function afficherEtat(e) {
   decalage = e.decalage;
+
+  // Une carte sans Internet ne connaît pas l'heure (elle n'a pas de pile) : on lui donne
+  // celle de ce navigateur, une fois. getTimezoneOffset rend le décalage en minutes, avec
+  // le signe inverse du nôtre (-60 à Paris en hiver).
+  if (e.horloge) heureDonnee = false;
+  else if (!heureDonnee) {
+    heureDonnee = true;
+    fetch("/api/heure", { method: "POST", body: new URLSearchParams({
+      secondes: Math.floor(Date.now() / 1000), decalage: -new Date().getTimezoneOffset() * 60 }) }).catch(() => {});
+  }
   $("nom").textContent = e.nom || "Compagnon";
   document.title = e.nom || "Compagnon";
   $("pied").textContent = "Page servie par la carte · " + location.host;
@@ -410,11 +435,26 @@ $("renommer").onclick = async () => {
 };
 
 // ---------------------------------------------------------------------------
+// Le Wi-Fi
+// ---------------------------------------------------------------------------
+// Quand la carte n'a pas de réseau, elle crée le sien : un bandeau le dit, et mène à la
+// page /wifi, par laquelle on lui donne le réseau de la maison.
+async function lireWifi() {
+  try {
+    $("wifi").hidden = !(await (await fetch("/api/wifi")).json()).point_acces;
+  } catch (erreur) {
+    // La pastille signale déjà une carte injoignable.
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Au chargement : l'état d'abord (il donne le décalage horaire), puis les courbes ;
 // ensuite chacun à son rythme.
 // ---------------------------------------------------------------------------
 lireEtat().then(lireCourbes);
 lireReglages();
+lireWifi();
+setInterval(lireWifi, 10 * 1000);
 setInterval(lireEtat, 10 * 1000);
 setInterval(lireReglages, 10 * 1000);
 setInterval(lireCourbes, 5 * 60 * 1000);

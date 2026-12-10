@@ -115,6 +115,141 @@ namespace companion::wifi {
         return true;
     }
 
+    bool WifiService::StartAccessPoint(const std::string& name, const std::string& password)
+    {
+        if (!initialized_ || name.empty() || name.size() > 32 || password.size() > 63 ||
+            (!password.empty() && password.size() < 8))
+        {
+            return false;
+        }
+
+        // L'interface réseau du point d'accès : c'est elle qui porte l'adresse 192.168.4.1
+        // et le petit serveur qui distribue les adresses (DHCP). Créée une seule fois.
+        if (apNetif_ == nullptr)
+        {
+            esp_netif_t* netif = esp_netif_create_default_wifi_ap();
+            apNetif_ = netif;
+
+            // En même temps que son adresse, chaque appareil qui rejoint le réseau reçoit
+            // deux renseignements. Ils se règlent serveur d'adresses arrêté.
+            esp_netif_dhcps_stop(netif);
+
+            //   1. « Le serveur de noms, c'est la carte. » Toute question du genre « quelle
+            //      est l'adresse de exemple.com ? » nous arrivera donc.
+            esp_netif_dns_info_t dns = {};
+            dns.ip.type = ESP_IPADDR_TYPE_V4;
+            dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(192, 168, 4, 1);
+            esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns);
+            uint8_t offerDns = 0x02;   // la valeur qui veut dire « annonce le serveur de noms »
+            esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offerDns, sizeof(offerDns));
+
+            //   2. « Ce réseau a une page d'accueil, la voici. » Les téléphones récents
+            //      l'ouvrent d'eux-mêmes. Le serveur garde un pointeur vers ce texte, qui
+            //      doit donc vivre toujours : d'où "static".
+            static char portal[] = "http://192.168.4.1/wifi";
+            esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, portal, strlen(portal));
+
+            esp_netif_dhcps_start(netif);
+        }
+
+        // Mode « les deux » : point d'accès ET appareil d'un réseau.
+        esp_err_t error = esp_wifi_set_mode(WIFI_MODE_APSTA);
+        if (error != ESP_OK)
+        {
+            ESP_LOGE(TAG, "Mode point d'acces : %s", esp_err_to_name(error));
+            return false;
+        }
+
+        // wifi_config_t est une « union » : la même zone de mémoire lue soit comme une
+        // configuration de station (.sta), soit comme celle d'un point d'accès (.ap).
+        wifi_config_t config = {};
+        memcpy(config.ap.ssid, name.data(), name.size());
+        config.ap.ssid_len = static_cast<uint8_t>(name.size());
+        memcpy(config.ap.password, password.data(), password.size());
+        config.ap.authmode = password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+        config.ap.max_connection = 2;   // un téléphone, et un second au cas où
+        // Canal 0 : on laisse la puce choisir. Elle n'a qu'une radio : si la carte est
+        // aussi connectée à un réseau, le point d'accès prend le canal de ce réseau.
+        config.ap.channel = 0;
+
+        error = esp_wifi_set_config(WIFI_IF_AP, &config);
+        if (error != ESP_OK)
+        {
+            ESP_LOGE(TAG, "Configuration du point d'acces : %s", esp_err_to_name(error));
+            return false;
+        }
+
+        apActive_.store(true);
+        return true;
+    }
+
+    void WifiService::StopAccessPoint()
+    {
+        if (!initialized_ || !apActive_.load())
+        {
+            return;
+        }
+
+        // Retour au mode « appareil d'un réseau » : le point d'accès disparaît, et ceux
+        // qui y étaient connectés sont congédiés.
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        apActive_.store(false);
+        apClients_.store(0);
+        ESP_LOGI(TAG, "Point d'acces arrete");
+    }
+
+    int WifiService::Scan(std::vector<WifiNetwork>& networks, size_t most)
+    {
+        networks.clear();
+        if (!initialized_ || state_.load() == WifiState::Connecting)
+        {
+            return -1;   // la radio est prise par une connexion en cours
+        }
+
+        // nullptr = réglages par défaut ; true = attendre la fin de la recherche.
+        if (esp_wifi_scan_start(nullptr, true) != ESP_OK)
+        {
+            return -1;
+        }
+
+        // La puce garde la liste ; on en demande une copie, 24 réseaux au plus. Elle est
+        // déjà triée du signal le plus fort au plus faible.
+        uint16_t count = 0;
+        esp_wifi_scan_get_ap_num(&count);
+        count = std::min<uint16_t>(count, 24);
+        std::vector<wifi_ap_record_t> records(count);
+        if (count == 0 || esp_wifi_scan_get_ap_records(&count, records.data()) != ESP_OK)
+        {
+            esp_wifi_clear_ap_list();
+            return 0;
+        }
+
+        for (uint16_t i = 0; i < count && networks.size() < most; i++)
+        {
+            // Le nom est un tableau d'octets terminé par un zéro. Un réseau caché a un nom vide.
+            const std::string name = reinterpret_cast<const char*>(records[i].ssid);
+            if (name.empty())
+            {
+                continue;
+            }
+
+            // Une box à plusieurs bornes annonce plusieurs fois le même nom : on garde la
+            // première rencontrée, donc la plus forte.
+            bool known = false;
+            for (const WifiNetwork& network : networks)
+            {
+                known = known || network.ssid == name;
+            }
+
+            if (!known)
+            {
+                networks.push_back({name, records[i].rssi, records[i].authmode != WIFI_AUTH_OPEN});
+            }
+        }
+
+        return static_cast<int>(networks.size());
+    }
+
     // -----------------------------------------------------------------------
     // Les événements. ATTENTION : ces fonctions s'exécutent dans la tâche de la
     // boucle d'événements, pas dans celle qui a appelé Connect.
@@ -122,6 +257,22 @@ namespace companion::wifi {
     void WifiService::OnWifiEvent(void* self, const char* /*base*/, int32_t id, void* data)
     {
         auto* service = static_cast<WifiService*>(self);
+
+        // Les événements du point d'accès : il a démarré, un appareil arrive ou repart.
+        if (id == WIFI_EVENT_AP_START)
+        {
+            ESP_LOGI(TAG, "Point d'acces demarre");
+            return;
+        }
+        if (id == WIFI_EVENT_AP_STACONNECTED || id == WIFI_EVENT_AP_STADISCONNECTED)
+        {
+            const int change = id == WIFI_EVENT_AP_STACONNECTED ? 1 : -1;
+            const int clients = std::max(service->apClients_.load() + change, 0);
+            service->apClients_.store(clients);
+            ESP_LOGI(TAG, "Point d'acces : %d appareil(s) connecte(s)", clients);
+            return;
+        }
+
         if (id != WIFI_EVENT_STA_DISCONNECTED)
         {
             return;
