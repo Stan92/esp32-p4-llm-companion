@@ -1,19 +1,20 @@
 # =============================================================================
 # components/sensors/CMakeLists.txt — Le composant "sensors" (module 5)
 # =============================================================================
-# Le capteur d'ambiance BME680 (température, humidité, qualité de l'air), avec un
+# Le capteur d'ambiance BME680 (température, humidité, pression, qualité de l'air), avec un
 # pilote écrit par nous :
 #   Bme680Math         : les formules de la fiche technique de Bosch (aucun matériel)
 #   Bme680             : le dialogue avec la puce par le bus I2C
 #   AirQualityEstimator: transforme la mesure brute de gaz en « bas / moyen / haut »
+#   PressureTrend      : le baromètre, la pression monte-t-elle ou baisse-t-elle ?
 #   EnvironmentService : mesure régulièrement et garde la dernière valeur
 #   EnvironmentHistory : les mesures des dernières 24 heures (pour les courbes)
 #   HistoryStore       : le journal des mesures gardé en flash (survit au redémarrage)
 #   PartitionStorage   : la partition de la flash où ce journal est écrit
 #   AirAlertPolicy     : décide quand la carte prévient d'elle-même (alerte d'aération)
 #
-# Le dossier host_test contient un programme d'essai du journal qui se compile et
-# se lance sur PC ; il ne fait pas partie du firmware.
+# Le dossier host_test contient deux programmes d'essai (le journal, la pression et le
+# baromètre) qui se compilent et se lancent sur PC ; ils ne font pas partie du firmware.
 #
 # REQUIRES :
 #   esp_driver_i2c : le bus I2C (i2c_master_transmit…)
@@ -26,6 +27,7 @@ idf_component_register(
     SRCS "Bme680Math.cpp"
          "Bme680.cpp"
          "AirQualityEstimator.cpp"
+         "PressureTrend.cpp"
          "EnvironmentService.cpp"
          "EnvironmentHistory.cpp"
          "HistoryStore.cpp"

@@ -25,6 +25,7 @@
 
 #include "AirQualityEstimator.h"
 #include "Bme680.h"
+#include "PressureTrend.h"
 
 namespace companion::sensors {
 
@@ -36,6 +37,7 @@ namespace companion::sensors {
         int humidity = 0;                     // pour cent
         AirLevel air = AirLevel::Low;
         float gasOhms = 0.0f;                 // la mesure brute de gaz (pour les logs et le réglage)
+        float pressureHpa = 0.0f;             // pression à l'endroit du capteur, en hectopascals ; 0 = inconnue
     };
 
     class EnvironmentService
@@ -78,11 +80,16 @@ namespace companion::sensors {
 
         float Baseline() const { return estimator_.Baseline(); }
 
+        // Le baromètre : il reçoit la pression de chaque mesure. La tendance n'est connue
+        // qu'une heure après le démarrage.
+        const PressureTrend& Barometer() const { return barometer_; }
+
     private:
         void SaveBaselineIfNeeded(int64_t now);
 
         Bme680 sensor_;
         AirQualityEstimator estimator_;
+        PressureTrend barometer_;
 
         Environment last_;
         bool hasReading_ = false;

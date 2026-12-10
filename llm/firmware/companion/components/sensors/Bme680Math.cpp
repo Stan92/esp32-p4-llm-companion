@@ -33,6 +33,19 @@ namespace companion::sensors {
         c.par_t3 = static_cast<int8_t>(b[2]);
         c.par_t1 = Word(b[31], b[32]);
 
+        // Pression : dans le premier bloc, entre les coefficients de température. Attention
+        // à l'ordre : p7 est rangé AVANT p6, et les octets 9, 16 et 17 ne servent pas.
+        c.par_p1 = Word(b[4], b[5]);
+        c.par_p2 = static_cast<int16_t>(Word(b[6], b[7]));
+        c.par_p3 = static_cast<int8_t>(b[8]);
+        c.par_p4 = static_cast<int16_t>(Word(b[10], b[11]));
+        c.par_p5 = static_cast<int16_t>(Word(b[12], b[13]));
+        c.par_p7 = static_cast<int8_t>(b[14]);
+        c.par_p6 = static_cast<int8_t>(b[15]);
+        c.par_p8 = static_cast<int16_t>(Word(b[18], b[19]));
+        c.par_p9 = static_cast<int16_t>(Word(b[20], b[21]));
+        c.par_p10 = b[22];
+
         // par_h1 et par_h2 font 12 bits chacun et se PARTAGENT l'octet 24 :
         // ses 4 bits de droite vont à h1, ses 4 bits de gauche à h2.
         c.par_h1 = static_cast<uint16_t>((static_cast<uint16_t>(b[25]) << 4) | (b[24] & 0x0F));
@@ -64,6 +77,33 @@ namespace companion::sensors {
 
         tFine = var1 + var2;
         return tFine / 5120.0f;
+    }
+
+    float CompensatePressure(uint32_t adc, float tFine, const Bme680Calibration& c)
+    {
+        // La formule de Bosch, étape par étape. Elle n'a pas de sens physique lisible :
+        // c'est un polynôme ajusté en usine, dont les coefficients corrigent à la fois la
+        // non-linéarité du capteur et l'effet de la température.
+        float var1 = (tFine / 2.0f) - 64000.0f;
+        float var2 = var1 * var1 * (c.par_p6 / 131072.0f);
+        var2 = var2 + (var1 * c.par_p5 * 2.0f);
+        var2 = (var2 / 4.0f) + (c.par_p4 * 65536.0f);
+        var1 = (((c.par_p3 * var1 * var1) / 16384.0f) + (c.par_p2 * var1)) / 524288.0f;
+        var1 = (1.0f + (var1 / 32768.0f)) * c.par_p1;
+
+        // Étalonnage vide (par_p1 nul) : on diviserait par zéro.
+        if (static_cast<int>(var1) == 0)
+        {
+            return 0.0f;
+        }
+
+        float pressure = 1048576.0f - static_cast<float>(adc);
+        pressure = ((pressure - (var2 / 4096.0f)) * 6250.0f) / var1;
+        var1 = (c.par_p9 * pressure * pressure) / 2147483648.0f;
+        var2 = pressure * (c.par_p8 / 32768.0f);
+        const float scaled = pressure / 256.0f;
+        const float var3 = scaled * scaled * scaled * (c.par_p10 / 131072.0f);
+        return pressure + (var1 + var2 + var3 + (c.par_p7 * 128.0f)) / 16.0f;
     }
 
     float CompensateHumidity(uint16_t adc, float tFine, const Bme680Calibration& c)

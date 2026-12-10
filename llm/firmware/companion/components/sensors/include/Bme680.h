@@ -32,6 +32,7 @@ namespace companion::sensors {
     {
         float temperature = 0.0f;   // degrés Celsius
         float humidity = 0.0f;      // pour cent
+        float pressurePa = 0.0f;    // pression de l'air à l'endroit du capteur, en pascals
         float gasOhms = 0.0f;       // résistance du capteur de gaz, en ohms
         bool gasValid = false;      // false : la plaque n'était pas à température, gasOhms est à ignorer
     };

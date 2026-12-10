@@ -194,10 +194,10 @@ public class AgentDatasetTests
     {
         // aerer n'est pas dans IntentCatalog.All : le corpus du module 2 reste identique.
         Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name == "aerer");
-        Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name is "prevision" or "parapluie");
+        Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name is "prevision" or "parapluie" or "barometre");
 
-        // Trois intentions n'existent qu'en mode agent : aerer, prevision, parapluie.
-        Assert.Equal(IntentCatalog.All.Count + 3, AgentRecipes.All.Count);
+        // Quatre intentions n'existent qu'en mode agent : aerer, prevision, parapluie, barometre.
+        Assert.Equal(IntentCatalog.All.Count + 4, AgentRecipes.All.Count);
     }
 
     [Fact]

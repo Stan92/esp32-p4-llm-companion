@@ -36,9 +36,12 @@ namespace companion::sensors {
 
         // --- Les réglages retenus ---
         // « Suréchantillonnage » : la puce fait plusieurs mesures et en rend la moyenne.
-        // Température x2 (code 2), humidité x1 (code 1), pression non mesurée (code 0).
+        // Température x2 (code 2), humidité x1 (code 1), pression x4 (code 3) : la pression
+        // sert à suivre une tendance de quelques dixièmes d'hectopascal, d'où la moyenne sur
+        // quatre mesures. Le code 0 voudrait dire « ne pas mesurer ».
         constexpr uint8_t kHumidityOversampling = 0x01;
         constexpr uint8_t kTemperatureOversampling = 0x02;
+        constexpr uint8_t kPressureOversampling = 0x03;
         constexpr uint8_t kForcedMode = 0x01;       // « fais UNE mesure, puis rendors-toi »
 
         // Chauffe pour la mesure de gaz : les valeurs d'exemple de Bosch.
@@ -148,10 +151,12 @@ namespace companion::sensors {
         // bit 4 (0x10) pour le BME680, bit 5 (0x20) pour le BME688.
         const uint8_t runGas = bme688_ ? 0x20 : 0x10;
 
-        // « << 5 » place le code de la température dans les 3 bits de gauche du registre ;
-        // les 2 bits de droite portent l'ordre de mesure. L'écrire en dernier : c'est lui
-        // qui réveille la puce.
-        const uint8_t measure = static_cast<uint8_t>((kTemperatureOversampling << 5) | kForcedMode);
+        // Le registre se découpe en trois : « << 5 » place le code de la température dans
+        // les 3 bits de gauche, « << 2 » celui de la pression dans les 3 suivants, et les
+        // 2 bits de droite portent l'ordre de mesure. L'écrire en dernier : c'est lui qui
+        // réveille la puce.
+        const uint8_t measure = static_cast<uint8_t>(
+            (kTemperatureOversampling << 5) | (kPressureOversampling << 2) | kForcedMode);
 
         return WriteRegister(kRegCtrlHum, kHumidityOversampling) &&
                WriteRegister(kRegConfig, 0x00) &&
@@ -184,6 +189,8 @@ namespace companion::sensors {
         }
 
         // Les valeurs brutes sont découpées sur plusieurs octets ; on les rassemble.
+        // Pression : 20 bits (octets 2, 3 et les 4 bits de gauche du 4).
+        const uint32_t rawPressure = (static_cast<uint32_t>(f[2]) << 12) | (static_cast<uint32_t>(f[3]) << 4) | (f[4] >> 4);
         // Température : 20 bits (octets 5, 6 et les 4 bits de gauche du 7).
         const uint32_t rawTemperature = (static_cast<uint32_t>(f[5]) << 12) | (static_cast<uint32_t>(f[6]) << 4) | (f[7] >> 4);
         // Humidité : 16 bits (octets 8 et 9).
@@ -198,6 +205,7 @@ namespace companion::sensors {
 
         float tFine = 0.0f;
         reading.temperature = CompensateTemperature(rawTemperature, calibration_, tFine);
+        reading.pressurePa = CompensatePressure(rawPressure, tFine, calibration_);
         reading.humidity = CompensateHumidity(rawHumidity, tFine, calibration_);
         reading.gasOhms = bme688_ ? GasResistanceBme688(rawGas, gasRange)
                                   : GasResistanceBme680(rawGas, gasRange, calibration_);
