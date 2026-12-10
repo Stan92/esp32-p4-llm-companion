@@ -15,12 +15,12 @@ The project covers the whole chain: tokenizer, transformer, training, int8 quant
 | | |
 |---|---|
 | Model size | 1.25 million parameters, 1.4 MB in int8 |
-| Right tool chosen | 100% on 4,000 requests absent from the training corpus (same intents, other values) |
-| Correct sentences | 99.9% on the same requests |
+| Right tool chosen | 100% on 3,900 requests absent from the training corpus (same intents, other values) |
+| Correct sentences | 100% on the same requests |
 | Response time on the board | 0.6 to 0.75 s per request, tool call included |
 | Boot | screen usable 3 s after power-on |
-| Board vs PC | same tools, same arguments and same sentences on the 33 check requests |
-| Tests | 457 automated tests on the C# side |
+| Board vs PC | same tools and same arguments on the 35 check requests; 33 identical sentences, 2 equally valid variants |
+| Tests | 465 automated tests on the C# side |
 
 A "correct sentence" is one the dataset could have produced for those values: the evaluation bench checks every answer, it does not just measure similarity.
 
@@ -33,7 +33,7 @@ The model is the companion's "voice", and it decides what to look up. For each r
 
 Everything else is ordinary code: reading the sensor, querying the weather, counting down the Pomodoro, drawing the screen. The code also keeps the model in check: a grammar prevents it from writing a malformed tool call, numbers are inserted by the code in place of markers (`<TEMP>` becomes "22 degrés"), and a doubtful sentence is replaced by a fallback sentence.
 
-It is not a general-purpose assistant: it only knows the eleven intents it was trained on, and you do not talk to it in free text. That narrow scope is what lets such a small model be reliable.
+It is not a general-purpose assistant: it only knows the twelve intents it was trained on, and you do not talk to it in free text. That narrow scope is what lets such a small model be reliable.
 
 ## What the board does
 
@@ -46,11 +46,17 @@ It is not a general-purpose assistant: it only knows the eleven intents it was t
 | Charts | Temperature, humidity, gas and pressure over the last 24 hours |
 | Settings | Volume, brightness, idle-clock delay, automatic screen standby, address of the web page and its QR code |
 
-On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it), a spontaneous alert when the air gets worse, short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
+On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 
 The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, the readings log to download as CSV, the alarm and the settings. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements and change the settings.
 
 An **alarm** is set by touching the time in the status bar, or from the web page: a time, the days of the week, a switch. When it rings, the screen wakes up with two buttons, "Arrêter" (stop) and "Reporter de 10 minutes" (snooze); left unanswered, it goes quiet after five minutes. The board has no battery-backed clock: without Wi-Fi it does not know the time, and the alarm does not ring.
+
+The board also speaks **without being touched**. It then asks itself the request, and the model still writes the sentence, announced by two notes:
+
+- the air in the room gets worse (stale, too dry, too humid, too hot or too cold, confirmed over several readings);
+- the pressure drops fast (3.6 hPa in three hours): the weather is about to turn;
+- a window was left open: the board guesses it from the room temperature dropping, and says so after a quarter of an hour, then half an hour.
 
 A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get_weather()`, the code runs the tool and appends `<result>meteo=pluie;temp_ext=9>`, then the model writes the sentence: "Il pleut et il fait 9 degrés : prends un parapluie !" (it is raining and 9 degrees: take an umbrella). About 0.6 second on the board.
 
@@ -113,15 +119,15 @@ The C# code is the reference: each building block of the engine is written and t
 The model files and the datasets are not in the repository. To rebuild them, from `llm/pc`:
 
 ```
-dotnet run --project LlmLab.DatasetGenerator -- -n 132000 -s 42 -f agent -o training/data/companion-v6-agent
+dotnet run --project LlmLab.DatasetGenerator -- -n 144000 -s 42 -f agent -o training/data/companion-v7-agent
 ```
 
 then, on a machine with PyTorch and [llama2.c](https://github.com/karpathy/llama2.c) (each script in `training/` documents its usage in its header):
 
 ```
-COMPANION_NAME=companion-v6-agent bash prepare_companion.sh 512
-COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v6-agent FOREGROUND=1 bash train_companion.sh companion-v6-agent-mask 512 128 6 8 8 11000 64 128 32
-PYTHONPATH=. python export_q8.py companion-v6-agent-mask
+COMPANION_NAME=companion-v7-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v7-agent FOREGROUND=1 bash train_companion.sh companion-v7-agent-mask 512 128 6 8 8 11000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v7-agent-mask
 ```
 
 The architecture is that of llama2.c (dimension 128, 6 layers, 8 heads, 512-token vocabulary), quantized to int8: 1.4 MB.
@@ -190,7 +196,7 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 ## Limitations
 
 - Without the BME680 sensor the board still works: the Air and Charts tiles are greyed out, the web page says so, and there is no barometer and no air alert. The sensor is only looked for at startup.
-- The model only speaks French, and only about the eleven topics it was trained on.
+- The model only speaks French, and only about the twelve topics it was trained on.
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
 - The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.
 - Sensor readings are kept in flash (one every 5 minutes, about 65 days): the charts survive a reboot, and the board's web page (or `tools/historique.py`, over the cable) exports everything as CSV. Without Wi-Fi, readings carry no date.

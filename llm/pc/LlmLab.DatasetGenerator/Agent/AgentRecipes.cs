@@ -28,7 +28,7 @@ public static class AgentRecipes
     /// <summary>
     /// Une recette par intention : les sept de <see cref="IntentCatalog.All"/>, <c>aerer</c> qui
     /// enchaîne deux outils, les deux intentions des prévisions (<c>prevision</c>, <c>parapluie</c>)
-    /// et le baromètre (<c>barometre</c>).
+    /// le baromètre (<c>barometre</c>) et le rappel de la fenêtre ouverte (<c>fenetre</c>).
     /// </summary>
     public static IReadOnlyList<AgentRecipe> All { get; } =
     [
@@ -53,6 +53,10 @@ public static class AgentRecipes
 
         // Le baromètre de la carte : la tendance de la pression, sans réseau.
         new(new BarometreIntent(), [ToolCatalog.GetPressure]),
+
+        // Le rappel « fenêtre ouverte » : la carte dépose la demande avec toutes ses valeurs,
+        // il n'y a donc rien à aller chercher. Aucun outil.
+        new(new FenetreIntent(), []),
     ];
 
     /// <summary>Les intentions du mode agent (pour vérifier les gabarits et juger les réponses).</summary>

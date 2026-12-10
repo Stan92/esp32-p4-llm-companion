@@ -152,6 +152,44 @@ public class AererIntentTests
     }
 
     [Fact]
+    public void Draw_ShowsBothSidesOfTheOutsideThreshold_Often()
+    {
+        // Pièce chaude, temps sec, air correct : de 18 à 22 degrés dehors on ouvre, de 23 à 27
+        // on garde fermé. Ces dix valeurs décident où le modèle place son seuil : chacune doit
+        // revenir souvent, et les deux côtés peser à peu près autant.
+        var intent = new AererIntent();
+        var random = new Random(1);
+        int justBelow = 0;
+        int justAbove = 0;
+        const int draws = 20_000;
+
+        for (int i = 0; i < draws; i++)
+        {
+            Scenario scenario = intent.Draw(random);
+            bool dry = scenario.Fields.Text("meteo") is not ("pluie" or "neige" or "orage");
+            int outside = scenario.Fields.Int("temp_ext");
+            if (!dry || scenario.Fields.Text("cov") == "haut" || scenario.Fields.Int("temp") < 27)
+            {
+                continue;
+            }
+
+            if (outside is >= 18 and <= 22)
+            {
+                Assert.Equal("rafraichir", scenario.Situation);
+                justBelow++;
+            }
+            else if (outside is >= 23 and <= 27)
+            {
+                Assert.Equal("chaud_dehors", scenario.Situation);
+                justAbove++;
+            }
+        }
+
+        Assert.True(justBelow > draws * 3 / 100, $"seulement {justBelow} tirages juste sous le seuil");
+        Assert.InRange((double)justAbove / justBelow, 0.7, 1.6);
+    }
+
+    [Fact]
     public void Draw_KeepsEveryValueInsideTheRangesTheBoardEnforces()
     {
         var intent = new AererIntent();
@@ -194,10 +232,10 @@ public class AgentDatasetTests
     {
         // aerer n'est pas dans IntentCatalog.All : le corpus du module 2 reste identique.
         Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name == "aerer");
-        Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name is "prevision" or "parapluie" or "barometre");
+        Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name is "prevision" or "parapluie" or "barometre" or "fenetre");
 
-        // Quatre intentions n'existent qu'en mode agent : aerer, prevision, parapluie, barometre.
-        Assert.Equal(IntentCatalog.All.Count + 4, AgentRecipes.All.Count);
+        // Cinq intentions n'existent qu'en mode agent : aerer, prevision, parapluie, barometre, fenetre.
+        Assert.Equal(IntentCatalog.All.Count + 5, AgentRecipes.All.Count);
     }
 
     [Fact]

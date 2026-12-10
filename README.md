@@ -13,12 +13,12 @@ Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quant
 | | |
 |---|---|
 | Taille du modèle | 1,25 million de paramètres, 1,4 Mo en int8 |
-| Choix du bon outil | 100 % sur 4 000 demandes absentes du corpus d'entraînement (mêmes intentions, autres valeurs) |
-| Phrases correctes | 99,9 % sur ces mêmes demandes |
+| Choix du bon outil | 100 % sur 3 900 demandes absentes du corpus d'entraînement (mêmes intentions, autres valeurs) |
+| Phrases correctes | 100 % sur ces mêmes demandes |
 | Temps de réponse sur la carte | 0,6 à 0,75 s par demande, appel d'outil compris |
 | Démarrage | écran utilisable 3 s après la mise sous tension |
-| Carte et PC | mêmes outils, mêmes arguments et mêmes phrases sur les 33 demandes de contrôle |
-| Tests | 457 tests automatiques côté C# |
+| Carte et PC | mêmes outils et mêmes arguments sur les 35 demandes de contrôle ; 33 phrases identiques, 2 variantes également valides |
+| Tests | 465 tests automatiques côté C# |
 
 Une « phrase correcte » est une phrase que le jeu de données aurait pu produire pour ces valeurs : le banc d'évaluation vérifie chaque réponse, il ne se contente pas de mesurer une ressemblance.
 
@@ -31,7 +31,7 @@ Le modèle est la « voix » du compagnon, et c'est lui qui décide quoi consult
 
 Tout le reste est du code ordinaire : lire le capteur, interroger la météo, compter le temps du Pomodoro, dessiner l'écran. Le code encadre aussi le modèle : une grammaire lui interdit d'écrire un appel d'outil mal formé, les nombres sont insérés par le code à la place de marqueurs (`<TEMP>` devient « 22 degrés »), et une phrase douteuse est remplacée par une phrase de secours.
 
-Ce n'est pas un assistant généraliste : il ne connaît que les onze intentions pour lesquelles il a été entraîné, et on ne lui parle pas en texte libre. C'est ce périmètre étroit qui permet à un modèle aussi petit d'être fiable.
+Ce n'est pas un assistant généraliste : il ne connaît que les douze intentions pour lesquelles il a été entraîné, et on ne lui parle pas en texte libre. C'est ce périmètre étroit qui permet à un modèle aussi petit d'être fiable.
 
 ## Ce que fait la carte
 
@@ -44,11 +44,17 @@ Ce n'est pas un assistant généraliste : il ne connaît que les onze intentions
 | Courbes | Température, humidité, gaz et pression des dernières 24 heures |
 | Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran, adresse de la page web et son code QR |
 
-S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume), une alerte spontanée quand l'air se dégrade, de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
+S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 
 La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, le journal des mesures à télécharger en CSV, le réveil et les réglages. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures et changer les réglages.
 
 Un **réveil** se règle en touchant l'heure de la barre d'état, ou depuis la page web : une heure, les jours de la semaine, un interrupteur. Quand il sonne, l'écran se rallume avec deux boutons, « Arrêter » et « Reporter de 10 minutes » ; sans réponse, il se tait après cinq minutes. La carte n'a pas de pile : sans Wi-Fi elle ne connaît pas l'heure, et le réveil ne sonne pas.
+
+La carte parle aussi **sans qu'on la touche**. Elle se pose alors elle-même la demande, et c'est encore le modèle qui formule la phrase, annoncée par deux notes :
+
+- l'air de la pièce se dégrade (air chargé, trop sec, trop humide, trop chaud ou trop froid, confirmé sur plusieurs mesures) ;
+- la pression chute vite (3,6 hPa en trois heures) : le temps va se gâter ;
+- une fenêtre est restée ouverte : la carte le devine à la température de la pièce, qui chute, et le rappelle après un quart d'heure, puis une demi-heure.
 
 Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>get_weather()`, le code exécute l'outil et ajoute `<result>meteo=pluie;temp_ext=9>`, puis le modèle écrit la phrase : « Il pleut et il fait 9 degrés : prends un parapluie ! ». Environ 0,6 seconde sur la carte.
 
@@ -111,15 +117,15 @@ Le C# sert de référence : chaque brique du moteur y est écrite et testée d'a
 Les fichiers du modèle et les jeux de données ne sont pas dans le dépôt. Pour les refaire, depuis `llm/pc` :
 
 ```
-dotnet run --project LlmLab.DatasetGenerator -- -n 132000 -s 42 -f agent -o training/data/companion-v6-agent
+dotnet run --project LlmLab.DatasetGenerator -- -n 144000 -s 42 -f agent -o training/data/companion-v7-agent
 ```
 
 puis, sur une machine avec PyTorch et [llama2.c](https://github.com/karpathy/llama2.c) (les scripts de `training/` décrivent leur usage en tête de fichier) :
 
 ```
-COMPANION_NAME=companion-v6-agent bash prepare_companion.sh 512
-COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v6-agent FOREGROUND=1 bash train_companion.sh companion-v6-agent-mask 512 128 6 8 8 11000 64 128 32
-PYTHONPATH=. python export_q8.py companion-v6-agent-mask
+COMPANION_NAME=companion-v7-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v7-agent FOREGROUND=1 bash train_companion.sh companion-v7-agent-mask 512 128 6 8 8 11000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v7-agent-mask
 ```
 
 L'architecture est celle de llama2.c (dimension 128, 6 couches, 8 têtes, vocabulaire de 512 tokens), quantifiée en int8 : 1,4 Mo.
@@ -188,7 +194,7 @@ Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llam
 ## Limites
 
 - Sans le capteur BME680, la carte fonctionne quand même : les tuiles Air et Courbes sont grisées, la page web le signale, et il n'y a ni baromètre ni alerte sur l'air. Le capteur n'est cherché qu'au démarrage.
-- Le modèle ne parle que français, et seulement des onze sujets pour lesquels il a été entraîné.
+- Le modèle ne parle que français, et seulement des douze sujets pour lesquels il a été entraîné.
 - Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.
 - Les seuils de qualité de l'air sont des réglages de départ, pas encore validés sur la durée ; un BME680 neuf demande plusieurs jours de rodage.
 - Les mesures du capteur sont gardées en flash (une toutes les 5 minutes, environ 65 jours) : les courbes survivent à un redémarrage, et la page web de la carte (ou `tools/historique.py`, par le câble) exporte le tout en CSV. Sans Wi-Fi, les mesures n'ont pas de date.

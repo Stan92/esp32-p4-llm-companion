@@ -44,6 +44,27 @@ public sealed class AererIntent : IIntent
     /// </remarks>
     internal const int ColdOutsideOneIn = 30;
 
+    /// <summary>
+    /// Un tirage sur <c>ThresholdOneIn</c> est forcé tout près du seuil extérieur : pièce
+    /// chaude, et de <see cref="ThresholdFrom"/> à <see cref="ThresholdTo"/> degrés dehors.
+    /// </summary>
+    /// <remarks>
+    /// Le seuil est à <see cref="FreshOutsideUpTo"/> degrés : jusque-là on ouvre, au-delà on
+    /// garde fermé. Les deux tirages précédents couvrent large (de 23 à 45 degrés, de 0 à 9),
+    /// si bien que les quelques degrés autour du seuil étaient peu vus. Mesuré sur un modèle
+    /// entraîné sans ce tirage : aucune erreur loin du seuil, mais une réponse fausse sur quatre
+    /// entre 18 et 22 degrés dehors, où il gardait fermé à tort (il plaçait son seuil vers 20).
+    /// La plage du tirage penche du côté frais : au-dessus du seuil, le tirage « trop chaud
+    /// dehors » apporte déjà sa part, et les deux côtés pèsent ainsi à peu près autant.
+    /// </remarks>
+    internal const int ThresholdOneIn = 12;
+
+    /// <summary>Première température extérieure du tirage forcé autour du seuil.</summary>
+    internal const int ThresholdFrom = FreshOutsideUpTo - 5;
+
+    /// <summary>Dernière température extérieure du tirage forcé autour du seuil.</summary>
+    internal const int ThresholdTo = FreshOutsideUpTo + 3;
+
     /// <summary>Les temps secs du tirage « moins de dix degrés dehors ».</summary>
     private static readonly (string Meteo, int MaxTempExt)[] ColdDryWeather =
         [("soleil", 9), ("nuages", 9), ("brouillard", 9), (Weather.ClearNight, 9)];
@@ -65,9 +86,14 @@ public sealed class AererIntent : IIntent
         Field[] fields =
             random.Next(HotOutsideOneIn) == 0 ? DrawHotRoom(random, HotDryWeather, FreshOutsideUpTo + 1)
             : random.Next(ColdOutsideOneIn) == 0 ? DrawHotRoom(random, ColdDryWeather, 0)
+            : random.Next(ThresholdOneIn) == 0 ? DrawHotRoom(random, ThresholdDryWeather, ThresholdFrom)
             : DrawAnywhere(random);
         return new Scenario(Classify(fields), fields);
     }
+
+    /// <summary>Les temps secs du tirage forcé autour du seuil extérieur.</summary>
+    private static readonly (string Meteo, int MaxTempExt)[] ThresholdDryWeather =
+        [("soleil", ThresholdTo), ("nuages", ThresholdTo), (Weather.ClearNight, ThresholdTo)];
 
     /// <summary>Le tirage ordinaire : chaque valeur au hasard dans toute sa plage.</summary>
     private static Field[] DrawAnywhere(Random random)
@@ -84,8 +110,8 @@ public sealed class AererIntent : IIntent
     /// <summary>
     /// Les tirages forcés : temps sec, air correct, pièce chaude. Dehors, la température est
     /// tirée entre <paramref name="minTempExt"/> et le maximum du temps choisi : plus de
-    /// <see cref="FreshOutsideUpTo"/> degrés (situation « chaud_dehors ») ou de zéro à neuf
-    /// degrés (situation « rafraichir »).
+    /// <see cref="FreshOutsideUpTo"/> degrés (situation « chaud_dehors »), de zéro à neuf
+    /// degrés (situation « rafraichir »), ou quelques degrés de part et d'autre du seuil.
     /// </summary>
     private static Field[] DrawHotRoom(Random random, (string Meteo, int MaxTempExt)[] weather, int minTempExt)
     {
