@@ -2984,6 +2984,22 @@ static void CapturerEcrans(LlmEngine& moteur, AgentRuntime& agent)
     photographier("reglages");
     FermerReglages();
 
+    // Le réveil : son panneau, puis l'écran de sonnerie. On montre un réglage d'exemple
+    // (7 h, du lundi au vendredi) sans toucher au vrai : rien n'est relu ni enregistré.
+    companion::ui::CompanionScreen::Alarm exemple;
+    exemple.enabled = true;
+    ecran.ShowAlarm(exemple, SurAlarme, kDemandeAlarmeChange, kDemandeAlarmeFermer);
+    companion::tools::AlarmSettings reglageExemple;
+    reglageExemple.enabled = true;
+    ecran.SetAlarmHint(TexteProchaineSonnerie(reglageExemple));
+    photographier("reveil");
+    ecran.HideAlarm();
+
+    ecran.ShowRinging("07:00", horloge.FormatDate(meteo.UtcOffsetSeconds()), SurAlarme, kDemandeAlarmeArret,
+                      kDemandeAlarmeReport);
+    photographier("sonnerie");
+    ecran.HideRinging();
+
     // L'horloge de veille, sous ses deux aspects. L'aspect retenu en mémoire permanente
     // n'est pas modifié : on le remet à la fin.
     ecran.SetIdleClockAnalog(false);
