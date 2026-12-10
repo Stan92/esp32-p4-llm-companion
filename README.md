@@ -2,7 +2,7 @@
 
 # Compagnon de bureau : un micro-LLM et son agent sur ESP32-P4
 
-Un petit modèle de langage (1,25 million de paramètres), entraîné de zéro, qui tourne **entièrement sur une carte ESP32-P4**, sans cloud. Il répond en français à partir de mesures réelles (capteur d'air, météo, prévisions) et appelle lui-même les outils dont il a besoin.
+Un petit modèle de langage (1,25 million de paramètres), entraîné de zéro, qui tourne **entièrement sur une carte ESP32-P4**, sans cloud. Il répond en français à partir de mesures réelles (capteur d'air, baromètre, météo, prévisions) et appelle lui-même les outils dont il a besoin.
 
 Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quantification en int8, moteur d'inférence en C++, agent avec appels d'outils, interface tactile.
 
@@ -14,11 +14,11 @@ Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quant
 |---|---|
 | Taille du modèle | 1,25 million de paramètres, 1,4 Mo en int8 |
 | Choix du bon outil | 100 % sur 4 000 demandes absentes du corpus d'entraînement (mêmes intentions, autres valeurs) |
-| Phrases correctes | 99,8 % sur ces mêmes demandes |
+| Phrases correctes | 99,9 % sur ces mêmes demandes |
 | Temps de réponse sur la carte | 0,6 à 0,75 s par demande, appel d'outil compris |
 | Démarrage | écran utilisable 3 s après la mise sous tension |
-| Carte et PC | mêmes outils, mêmes arguments et mêmes phrases sur les 29 demandes de contrôle |
-| Tests | 445 tests automatiques côté C# |
+| Carte et PC | mêmes outils, mêmes arguments et mêmes phrases sur les 33 demandes de contrôle |
+| Tests | 457 tests automatiques côté C# |
 
 Une « phrase correcte » est une phrase que le jeu de données aurait pu produire pour ces valeurs : le banc d'évaluation vérifie chaque réponse, il ne se contente pas de mesurer une ressemblance.
 
@@ -31,7 +31,7 @@ Le modèle est la « voix » du compagnon, et c'est lui qui décide quoi consult
 
 Tout le reste est du code ordinaire : lire le capteur, interroger la météo, compter le temps du Pomodoro, dessiner l'écran. Le code encadre aussi le modèle : une grammaire lui interdit d'écrire un appel d'outil mal formé, les nombres sont insérés par le code à la place de marqueurs (`<TEMP>` devient « 22 degrés »), et une phrase douteuse est remplacée par une phrase de secours.
 
-Ce n'est pas un assistant généraliste : il ne connaît que les dix intentions pour lesquelles il a été entraîné, et on ne lui parle pas en texte libre. C'est ce périmètre étroit qui permet à un modèle aussi petit d'être fiable.
+Ce n'est pas un assistant généraliste : il ne connaît que les onze intentions pour lesquelles il a été entraîné, et on ne lui parle pas en texte libre. C'est ce périmètre étroit qui permet à un modèle aussi petit d'être fiable.
 
 ## Ce que fait la carte
 
@@ -39,7 +39,7 @@ Ce n'est pas un assistant généraliste : il ne connaît que les dix intentions 
 |---|---|
 | Air | Le modèle appelle `read_environment` (capteur BME680) et décrit l'air de la pièce, ou conseille d'aérer |
 | Météo | Le modèle appelle `get_weather` et annonce le temps, ou donne un conseil avant de sortir ; une scène animée remplace le visage (soleil, nuages, pluie, neige, orage, brouillard, de jour ou de nuit, avec la lune dans sa phase du moment) |
-| Prévisions | Le code dessine 24 heures et 3 jours ; le modèle les commente (`get_forecast`, `get_rain`) |
+| Prévisions | Le code dessine 24 heures et 3 jours ; une ligne donne la pression mesurée par le capteur et sa tendance sur trois heures ; le modèle commente les prévisions ou le baromètre (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité et gaz des dernières 24 heures |
 | Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran |
@@ -101,15 +101,15 @@ Le C# sert de référence : chaque brique du moteur y est écrite et testée d'a
 Les fichiers du modèle et les jeux de données ne sont pas dans le dépôt. Pour les refaire, depuis `llm/pc` :
 
 ```
-dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v3-agent
+dotnet run --project LlmLab.DatasetGenerator -- -n 132000 -s 42 -f agent -o training/data/companion-v6-agent
 ```
 
 puis, sur une machine avec PyTorch et [llama2.c](https://github.com/karpathy/llama2.c) (les scripts de `training/` décrivent leur usage en tête de fichier) :
 
 ```
-COMPANION_NAME=companion-v3-agent bash prepare_companion.sh 512
-COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v3-agent FOREGROUND=1 bash train_companion.sh companion-v3-agent-mask 512 128 6 8 8 6000 64 128 32
-PYTHONPATH=. python export_q8.py companion-v3-agent-mask
+COMPANION_NAME=companion-v6-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v6-agent FOREGROUND=1 bash train_companion.sh companion-v6-agent-mask 512 128 6 8 8 11000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v6-agent-mask
 ```
 
 L'architecture est celle de llama2.c (dimension 128, 6 couches, 8 têtes, vocabulaire de 512 tokens), quantifiée en int8 : 1,4 Mo.
@@ -175,7 +175,7 @@ Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llam
 
 ## Limites
 
-- Le modèle ne parle que français, et seulement des dix sujets pour lesquels il a été entraîné.
+- Le modèle ne parle que français, et seulement des onze sujets pour lesquels il a été entraîné.
 - Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.
 - Les seuils de qualité de l'air sont des réglages de départ, pas encore validés sur la durée ; un BME680 neuf demande plusieurs jours de rodage.
 - Les mesures du capteur sont gardées en flash (une toutes les 5 minutes, environ 75 jours) : les courbes survivent à un redémarrage, et `tools/historique.py` exporte le tout en CSV. Sans Wi-Fi, les mesures n'ont pas de date.

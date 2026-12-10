@@ -2,7 +2,7 @@
 
 # Desk companion: a micro-LLM and its agent on an ESP32-P4
 
-A small language model (1.25 million parameters), trained from scratch, running **entirely on an ESP32-P4 board**, with no cloud. It answers in French from real measurements (air sensor, weather, forecast) and calls the tools it needs by itself.
+A small language model (1.25 million parameters), trained from scratch, running **entirely on an ESP32-P4 board**, with no cloud. It answers in French from real measurements (air sensor, barometer, weather, forecast) and calls the tools it needs by itself.
 
 The project covers the whole chain: tokenizer, transformer, training, int8 quantization, C++ inference engine, tool-calling agent, touch interface.
 
@@ -16,11 +16,11 @@ The project covers the whole chain: tokenizer, transformer, training, int8 quant
 |---|---|
 | Model size | 1.25 million parameters, 1.4 MB in int8 |
 | Right tool chosen | 100% on 4,000 requests absent from the training corpus (same intents, other values) |
-| Correct sentences | 99.8% on the same requests |
+| Correct sentences | 99.9% on the same requests |
 | Response time on the board | 0.6 to 0.75 s per request, tool call included |
 | Boot | screen usable 3 s after power-on |
-| Board vs PC | same tools, same arguments and same sentences on the 29 check requests |
-| Tests | 445 automated tests on the C# side |
+| Board vs PC | same tools, same arguments and same sentences on the 33 check requests |
+| Tests | 457 automated tests on the C# side |
 
 A "correct sentence" is one the dataset could have produced for those values: the evaluation bench checks every answer, it does not just measure similarity.
 
@@ -33,7 +33,7 @@ The model is the companion's "voice", and it decides what to look up. For each r
 
 Everything else is ordinary code: reading the sensor, querying the weather, counting down the Pomodoro, drawing the screen. The code also keeps the model in check: a grammar prevents it from writing a malformed tool call, numbers are inserted by the code in place of markers (`<TEMP>` becomes "22 degrés"), and a doubtful sentence is replaced by a fallback sentence.
 
-It is not a general-purpose assistant: it only knows the ten intents it was trained on, and you do not talk to it in free text. That narrow scope is what lets such a small model be reliable.
+It is not a general-purpose assistant: it only knows the eleven intents it was trained on, and you do not talk to it in free text. That narrow scope is what lets such a small model be reliable.
 
 ## What the board does
 
@@ -41,7 +41,7 @@ It is not a general-purpose assistant: it only knows the ten intents it was trai
 |---|---|
 | Air | The model calls `read_environment` (BME680 sensor) and describes the air in the room, or advises airing it |
 | Weather | The model calls `get_weather` and reports the weather, or gives advice before going out; an animated scene replaces the face (sun, clouds, rain, snow, storm, fog, by day or by night, with the moon in its current phase) |
-| Forecast | The code draws 24 hours and 3 days; the model comments on them (`get_forecast`, `get_rain`) |
+| Forecast | The code draws 24 hours and 3 days; one line gives the pressure measured by the sensor and its trend over three hours; the model comments on the forecast or on the barometer (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity and gas over the last 24 hours |
 | Settings | Volume, brightness, idle-clock delay, automatic screen standby |
@@ -103,15 +103,15 @@ The C# code is the reference: each building block of the engine is written and t
 The model files and the datasets are not in the repository. To rebuild them, from `llm/pc`:
 
 ```
-dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v3-agent
+dotnet run --project LlmLab.DatasetGenerator -- -n 132000 -s 42 -f agent -o training/data/companion-v6-agent
 ```
 
 then, on a machine with PyTorch and [llama2.c](https://github.com/karpathy/llama2.c) (each script in `training/` documents its usage in its header):
 
 ```
-COMPANION_NAME=companion-v3-agent bash prepare_companion.sh 512
-COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v3-agent FOREGROUND=1 bash train_companion.sh companion-v3-agent-mask 512 128 6 8 8 6000 64 128 32
-PYTHONPATH=. python export_q8.py companion-v3-agent-mask
+COMPANION_NAME=companion-v6-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v6-agent FOREGROUND=1 bash train_companion.sh companion-v6-agent-mask 512 128 6 8 8 11000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v6-agent-mask
 ```
 
 The architecture is that of llama2.c (dimension 128, 6 layers, 8 heads, 512-token vocabulary), quantized to int8: 1.4 MB.
@@ -177,7 +177,7 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 
 ## Limitations
 
-- The model only speaks French, and only about the ten topics it was trained on.
+- The model only speaks French, and only about the eleven topics it was trained on.
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
 - The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.
 - Sensor readings are kept in flash (one every 5 minutes, about 75 days): the charts survive a reboot, and `tools/historique.py` exports everything as CSV. Without Wi-Fi, readings carry no date.
