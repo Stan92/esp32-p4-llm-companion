@@ -270,19 +270,25 @@ namespace companion::ui {
         // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
         using ValueHandler = void (*)(int value);
 
-        // Recouvre tout l'écran du panneau des réglages : une liste de cinq lignes, chacune
+        // Recouvre tout l'écran du panneau des réglages : une liste de six lignes, chacune
         // avec son icône (≈ les réglages d'un téléphone).
         //   - Volume et Luminosité : un curseur ;
         //   - Horloge de veille et Écran éteint après : un bouton qui montre la durée
         //     choisie ; le toucher passe à la durée suivante ;
-        //   - Veille automatique : un interrupteur.
+        //   - Veille automatique : un interrupteur ;
+        //   - Page web : l'adresse de la page que sert la carte ; le toucher ouvre un
+        //     panneau qui montre cette adresse en code QR, à scanner avec un téléphone.
+        //     "webAddress" est l'adresse sans « http:// » (« 192.168.1.57 ») ; vide = pas
+        //     de Wi-Fi, la ligne le dit et ne répond pas au doigt. "webName" est un second
+        //     nom par lequel la page répond aussi, écrit sous le code ; vide = aucun.
         // Le bouton « Terminé », en haut à droite, referme le panneau.
         //   - la luminosité s'applique à l'écran pendant que le doigt glisse ;
         //   - onVolume(volume) est appelée quand le doigt lâche le curseur du volume (pour
         //     faire entendre le nouveau réglage) ;
         //   - « Terminé » referme le panneau et appelle onClose(index).
         // Les valeurs choisies se lisent avec CurrentSettings().
-        void ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index);
+        void ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index,
+                          const char* webAddress = "", const char* webName = "");
 
         // Les réglages tels que l'écran les montre en ce moment.
         Settings CurrentSettings() const;
@@ -495,6 +501,19 @@ namespace companion::ui {
         static void OnOffChoiceClicked(lv_event_t* event);
         static void OnSettingsCloseClicked(lv_event_t* event);
         void CreateSettings();
+
+        // ---- La ligne « Page web » des réglages et son panneau (le code QR) ----
+        lv_obj_t* webRow_ = nullptr;            // la zone qui capte le doigt sur la ligne
+        lv_obj_t* webValue_ = nullptr;          // l'adresse écrite à droite de la ligne
+        lv_obj_t* webPanel_ = nullptr;          // le panneau du code QR
+        lv_obj_t* webQr_ = nullptr;             // le code
+        lv_obj_t* webAddressLabel_ = nullptr;   // l'adresse en clair, sous le code
+        lv_obj_t* webNameLabel_ = nullptr;      // le second nom, plus petit
+        std::string webAddress_;
+        std::string webName_;
+        static void OnWebRowClicked(lv_event_t* event);
+        static void OnWebCloseClicked(lv_event_t* event);
+        void CreateWebPanel();
         void RefreshSettings();                 // remet les libellés et les choix en accord avec les valeurs
 
         bool started_ = false;

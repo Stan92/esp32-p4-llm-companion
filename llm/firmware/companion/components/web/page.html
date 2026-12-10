@@ -1,0 +1,238 @@
+<!doctype html>
+<!--
+  La page web de la carte. Un seul fichier : la structure (HTML), l'aspect (CSS) et le
+  programme (JavaScript). Elle ne contient aucune mesure : le programme, en bas, les
+  demande à la carte et remplit les cases.
+
+    /api/etat      toutes les dix secondes : les mesures du moment
+    /api/courbes   toutes les cinq minutes : les dernières 24 heures
+    /journal.csv   le lien du bouton : tout le journal
+
+  Les couleurs sont celles de l'écran de la carte.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compagnon</title>
+<!-- Une icône vide : sans cette ligne, le navigateur demanderait /favicon.ico à la carte. -->
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --fond: #0E141B; --carte: #16202A; --tuile: #1D2B38; --texte: #EEF2F5; --gris: #9FB0BD;
+    --bleu: #7CC4F0; --ambre: #FFC857; --vert: #5BD08A; --rouge: #FF8A7A; --grille: #24323F;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fond); color: var(--texte);
+         font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 28px; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; }
+  h2 { margin: 10px 0 0; font-size: 17px; font-weight: 600; }
+  .discret { font-size: 13px; color: var(--gris); }
+  .pastille { height: 30px; padding: 0 12px; border-radius: 15px; background: var(--tuile); font-size: 13px;
+              display: flex; align-items: center; gap: 7px; }
+  .pastille i { width: 8px; height: 8px; border-radius: 50%; background: var(--vert); }
+  .pastille.muet i { background: var(--rouge); }
+  .tuiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .carte { background: var(--carte); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+  .valeur { font-size: 28px; font-weight: 600; line-height: 34px; }
+  .courbe { gap: 8px; padding-bottom: 12px; }
+  .courbe .titre { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .courbe .nom { font-size: 15px; font-weight: 500; }
+  svg { display: block; width: 100%; height: 84px; }
+  .heures { display: flex; justify-content: space-between; font-size: 12px; color: var(--gris); }
+  .journal { align-items: center; gap: 14px; padding: 16px; text-align: center; }
+  .journal b { font-size: 15px; font-weight: 500; }
+  .bouton { height: 44px; padding: 0 18px; border-radius: 22px; background: var(--bleu); color: var(--fond);
+            font-size: 15px; font-weight: 600; text-decoration: none; display: flex; align-items: center; }
+  .bouton:hover { background: #A9DAF7; }
+  footer { font-size: 12px; color: var(--gris); text-align: center; padding-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 id="nom">Compagnon</h1>
+      <span class="discret" id="sous-titre">Connexion à la carte…</span>
+    </div>
+    <span class="pastille" id="pastille"><i></i><span id="etat">En ligne</span></span>
+  </header>
+
+  <div class="tuiles">
+    <div class="carte"><span class="discret">Température</span><span class="valeur" id="temperature">–</span><span class="discret" id="temperature-mot">&nbsp;</span></div>
+    <div class="carte"><span class="discret">Humidité</span><span class="valeur" id="humidite">–</span><span class="discret" id="humidite-mot">&nbsp;</span></div>
+    <div class="carte"><span class="discret">Air</span><span class="valeur" id="air">–</span><span class="discret" id="air-mot">&nbsp;</span></div>
+    <div class="carte"><span class="discret">Pression</span><span class="valeur" id="pression">–</span><span class="discret" id="pression-mot">&nbsp;</span></div>
+  </div>
+
+  <h2 id="titre-courbes">Dernières 24 heures</h2>
+  <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--ambre)">Température</span><span class="discret" id="resume-0"></span></div><svg id="courbe-0" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de la température"></svg><div class="heures" id="heures-0"></div></div>
+  <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--bleu)">Humidité</span><span class="discret" id="resume-1"></span></div><svg id="courbe-1" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de l'humidité"></svg><div class="heures" id="heures-1"></div></div>
+  <div class="carte courbe"><div class="titre"><span class="nom" style="color: var(--vert)">Gaz</span><span class="discret" id="resume-2"></span></div><svg id="courbe-2" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Courbe de la mesure de gaz"></svg><div class="heures" id="heures-2"></div></div>
+
+  <h2>Journal</h2>
+  <div class="carte journal">
+    <div>
+      <b>Toutes les mesures gardées par la carte</b><br>
+      <span class="discret">Une mesure toutes les cinq minutes, sur 75 jours au plus, conservée même carte éteinte.</span>
+    </div>
+    <a class="bouton" href="/journal.csv">Télécharger en CSV</a>
+  </div>
+
+  <footer id="pied">Page servie par la carte</footer>
+</main>
+
+<script>
+// ---------------------------------------------------------------------------
+// Petites aides
+// ---------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);                       // un élément de la page, par son nom
+const virgule = (nombre, decimales) => nombre.toFixed(decimales).replace(".", ",");   // 23.1 -> « 23,1 »
+
+// L'heure locale DE LA CARTE (pas celle du téléphone) : la carte donne l'heure universelle
+// et le décalage de son lieu ; on ajoute l'un à l'autre et on lit le résultat comme de l'UTC.
+function heureLocale(secondes, decalage) {
+  const d = new Date((secondes + decalage) * 1000);
+  return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0");
+}
+
+// ---------------------------------------------------------------------------
+// Les mesures du moment
+// ---------------------------------------------------------------------------
+// Les mots sous les valeurs suivent les seuils que la carte applique elle-même pour ses
+// conseils : chaud à partir de 27 degrés, frais jusqu'à 17, air sec sous 30 %, humide
+// au-dessus de 70 %.
+let decalage = 0;   // le décalage horaire du lieu, retenu pour les courbes
+
+function afficherEtat(e) {
+  decalage = e.decalage;
+  $("nom").textContent = e.nom || "Compagnon";
+  document.title = e.nom || "Compagnon";
+  $("pied").textContent = "Page servie par la carte · " + location.host;
+
+  const morceaux = [];
+  if (e.lieu) morceaux.push(e.lieu);
+  if (e.heure) morceaux.push("mesures de " + heureLocale(e.heure, e.decalage));
+  $("sous-titre").textContent = morceaux.join(" · ") || "Mesures en cours";
+
+  if (!e.mesure) return;   // le capteur n'a encore rien donné : les tirets restent
+
+  const degres = e.temperature / 10;
+  $("temperature").textContent = virgule(degres, 1) + "°";
+  $("temperature-mot").textContent = e.fenetre ? "fenêtre ouverte ?" : degres >= 27 ? "il fait chaud" : degres <= 17 ? "il fait frais" : "agréable";
+  $("temperature-mot").style.color = e.fenetre ? "var(--ambre)" : "";
+
+  $("humidite").textContent = e.humidite + " %";
+  $("humidite-mot").textContent = e.humidite < 30 ? "air sec" : e.humidite > 70 ? "air humide" : "confortable";
+
+  const airs = { bas: ["Bon", "rien à signaler", "var(--vert)"], moyen: ["Moyen", "aérer ferait du bien", "var(--ambre)"],
+                 haut: ["Chargé", "il faut aérer", "var(--rouge)"] };
+  const air = airs[e.air] || ["–", "", ""];
+  $("air").textContent = air[0];
+  $("air-mot").textContent = air[1];
+  $("air-mot").style.color = air[2];
+
+  if (e.pression > 0) {
+    $("pression").textContent = Math.round(e.pression) + " hPa";
+    const fleche = e.sens < 0 ? "↓ " : e.sens > 0 ? "↑ " : "";
+    $("pression-mot").textContent = e.tendance ? fleche + e.tendance : "tendance dans l'heure";
+    $("pression-mot").style.color = e.sens < 0 ? "var(--ambre)" : e.sens > 0 ? "var(--bleu)" : "";
+  }
+}
+
+// La pastille en haut à droite dit si la carte répond encore.
+function afficherLien(enLigne) {
+  $("pastille").className = enLigne ? "pastille" : "pastille muet";
+  $("etat").textContent = enLigne ? "En ligne" : "Carte injoignable";
+}
+
+async function lireEtat() {
+  try {
+    const reponse = await fetch("/api/etat");
+    afficherEtat(await reponse.json());
+    afficherLien(true);
+  } catch (erreur) {
+    afficherLien(false);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Les courbes
+// ---------------------------------------------------------------------------
+// Chaque mesure reçue est un tableau [heure, température en dixièmes, humidité, gaz en
+// centaines d'ohms]. Une courbe est dessinée en SVG dans un cadre de 300 sur 80 ; le
+// navigateur l'étire à la largeur de la carte. Une mesure absente (gaz à 0 pendant la
+// mise en chauffe du capteur) coupe le trait au lieu de le faire plonger.
+const courbes = [
+  { colonne: 1, diviseur: 10, decimales: 1, unite: "°", couleur: "var(--ambre)" },
+  { colonne: 2, diviseur: 1, decimales: 0, unite: " %", couleur: "var(--bleu)" },
+  { colonne: 3, diviseur: 10, decimales: 0, unite: " kilo-ohms", couleur: "var(--vert)", absent: 0 },
+];
+
+function dessiner(numero, mesures) {
+  const c = courbes[numero];
+  const valeurs = mesures.map((m) => (m[c.colonne] === c.absent ? null : m[c.colonne] / c.diviseur));
+  const connues = valeurs.filter((v) => v !== null);
+  const grille = '<path d="M0 20H300M0 40H300M0 60H300" stroke="var(--grille)" vector-effect="non-scaling-stroke"/>';
+  if (connues.length < 2) {
+    $("courbe-" + numero).innerHTML = grille;
+    $("resume-" + numero).textContent = "pas encore assez de mesures";
+    return;
+  }
+
+  const bas = Math.min(...connues), haut = Math.max(...connues);
+  const etendue = haut - bas || 1;   // une courbe plate ne doit pas diviser par zéro
+  // Le trait : « M » pose le crayon, « L » trace jusqu'au point. Après un trou, on repose le crayon.
+  let trait = "", leve = true;
+  valeurs.forEach((v, i) => {
+    if (v === null) { leve = true; return; }
+    const x = (300 * i / (valeurs.length - 1)).toFixed(1);
+    const y = (6 + 68 * (haut - v) / etendue).toFixed(1);
+    trait += (leve ? "M" : "L") + x + " " + y;
+    leve = false;
+  });
+
+  $("courbe-" + numero).innerHTML = grille + '<path d="' + trait + '" fill="none" stroke="' + c.couleur +
+    '" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+  $("resume-" + numero).textContent = "de " + virgule(bas, c.decimales) + c.unite.replace("kilo-ohms", "").trimEnd() +
+    " à " + virgule(haut, c.decimales) + c.unite;
+}
+
+function afficherCourbes(reponse) {
+  const mesures = reponse.mesures;
+  for (let i = 0; i < courbes.length; i++) dessiner(i, mesures);
+
+  // Les heures sous chaque courbe : cinq repères, de la première mesure à la dernière.
+  // Sans heure connue (carte restée sans Wi-Fi), pas de repères.
+  const datees = mesures.length >= 2 && mesures[0][0] > 0 && mesures[mesures.length - 1][0] > 0;
+  let reperes = "";
+  if (datees) {
+    const debut = mesures[0][0], fin = mesures[mesures.length - 1][0];
+    for (let i = 0; i < 5; i++) reperes += "<span>" + heureLocale(debut + (fin - debut) * i / 4, decalage) + "</span>";
+    const heures = Math.round((fin - debut) / 3600);
+    $("titre-courbes").textContent = heures >= 2 ? "Dernières " + heures + " heures" : "Dernière heure";
+  }
+  for (let i = 0; i < courbes.length; i++) $("heures-" + i).innerHTML = reperes;
+}
+
+async function lireCourbes() {
+  try {
+    const reponse = await fetch("/api/courbes");
+    afficherCourbes(await reponse.json());
+  } catch (erreur) {
+    // La pastille signale déjà une carte injoignable : rien de plus à dire ici.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Au chargement : l'état d'abord (il donne le décalage horaire), puis les courbes ;
+// ensuite chacun à son rythme.
+// ---------------------------------------------------------------------------
+lireEtat().then(lireCourbes);
+setInterval(lireEtat, 10 * 1000);
+setInterval(lireCourbes, 5 * 60 * 1000);
+</script>
+</body>
+</html>

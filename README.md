@@ -42,9 +42,11 @@ Ce n'est pas un assistant généraliste : il ne connaît que les onze intentions
 | Prévisions | Le code dessine 24 heures et 3 jours ; une ligne donne la pression mesurée par le capteur et sa tendance sur trois heures ; le modèle commente les prévisions ou le baromètre (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité et gaz des dernières 24 heures |
-| Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran |
+| Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran, adresse de la page web et son code QR |
 
 S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume), une alerte spontanée quand l'air se dégrade, de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
+
+La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures et le journal des mesures à télécharger en CSV. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : elle ne fait que montrer des mesures.
 
 Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>get_weather()`, le code exécute l'outil et ajoute `<result>meteo=pluie;temp_ext=9>`, puis le modèle écrit la phrase : « Il pleut et il fait 9 degrés : prends un parapluie ! ». Environ 0,6 seconde sur la carte.
 
@@ -178,7 +180,7 @@ Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llam
 - Le modèle ne parle que français, et seulement des onze sujets pour lesquels il a été entraîné.
 - Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.
 - Les seuils de qualité de l'air sont des réglages de départ, pas encore validés sur la durée ; un BME680 neuf demande plusieurs jours de rodage.
-- Les mesures du capteur sont gardées en flash (une toutes les 5 minutes, environ 75 jours) : les courbes survivent à un redémarrage, et `tools/historique.py` exporte le tout en CSV. Sans Wi-Fi, les mesures n'ont pas de date.
+- Les mesures du capteur sont gardées en flash (une toutes les 5 minutes, environ 75 jours) : les courbes survivent à un redémarrage, et la page web de la carte (ou `tools/historique.py`, par le câble) exporte le tout en CSV. Sans Wi-Fi, les mesures n'ont pas de date.
 - Le Wi-Fi fonctionne en 2,4 GHz seulement, et sans Wi-Fi la carte n'a ni heure ni météo.
 - Le contournement du défaut de l'ESP32-P4 (voir plus haut) coûte environ 11 % de vitesse.
 

@@ -44,9 +44,11 @@ It is not a general-purpose assistant: it only knows the eleven intents it was t
 | Forecast | The code draws 24 hours and 3 days; one line gives the pressure measured by the sensor and its trend over three hours; the model comments on the forecast or on the barometer (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity and gas over the last 24 hours |
-| Settings | Volume, brightness, idle-clock delay, automatic screen standby |
+| Settings | Volume, brightness, idle-clock delay, automatic screen standby, address of the web page and its QR code |
 
 On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it), a spontaneous alert when the air gets worse, short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
+
+The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, and the readings log to download as CSV. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: it only displays readings.
 
 A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get_weather()`, the code runs the tool and appends `<result>meteo=pluie;temp_ext=9>`, then the model writes the sentence: "Il pleut et il fait 9 degrés : prends un parapluie !" (it is raining and 9 degrees: take an umbrella). About 0.6 second on the board.
 
@@ -180,7 +182,7 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 - The model only speaks French, and only about the eleven topics it was trained on.
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
 - The air-quality thresholds are starting values, not yet validated over time; a new BME680 needs several days of burn-in.
-- Sensor readings are kept in flash (one every 5 minutes, about 75 days): the charts survive a reboot, and `tools/historique.py` exports everything as CSV. Without Wi-Fi, readings carry no date.
+- Sensor readings are kept in flash (one every 5 minutes, about 75 days): the charts survive a reboot, and the board's web page (or `tools/historique.py`, over the cable) exports everything as CSV. Without Wi-Fi, readings carry no date.
 - Wi-Fi is 2.4 GHz only, and without Wi-Fi the board has neither time nor weather.
 - The workaround for the ESP32-P4 issue (see above) costs about 11% of speed.
 

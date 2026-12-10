@@ -11,5 +11,5 @@ idf_component_register(
     SRCS "main.cpp"
          "cache_workaround.c"
     INCLUDE_DIRS "."
-    REQUIRES agents llm ui tools vision wifi sensors audio hal soc nvs_flash
+    REQUIRES agents llm ui tools vision wifi sensors audio web hal soc nvs_flash
 )

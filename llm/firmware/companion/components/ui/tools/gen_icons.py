@@ -221,6 +221,15 @@ def screen(c):
     c.line(9, 20, 15, 20)
 
 
+def globe(c):
+    # Un globe : le tour, l'équateur et deux méridiens. La page web de la carte.
+    c.circle(12, 12, 8.5)
+    c.line(3.5, 12, 20.5, 12)
+    # Chaque méridien est un arc d'un cercle plus grand, qui passe par les deux pôles.
+    c.arc(19.03, 12, 11.03, 129.6, 230.4)
+    c.arc(4.97, 12, 11.03, -50.4, 50.4)
+
+
 def chevron(c):
     # Une pointe vers la droite : « toucher pour passer à la valeur suivante ».
     c.line(9, 5, 16, 12, 9, 19)
@@ -243,6 +252,7 @@ ICONS = [
     ('Clock', clock, 18),
     ('Moon', moon, 18),
     ('Screen', screen, 18),
+    ('Globe', globe, 18),
     ('Chevron', chevron, 12),
     # Le panneau des prévisions : le temps de chaque jour, dans l'ordre des six mots
     # de météo (soleil, nuages, pluie, neige, orage, brouillard), puis le baromètre.

@@ -18,3 +18,4 @@ dependencies:
   espressif/esp_video: '>=2.2,<3.0'
   espressif/esp_hosted: '>=2.12,<3.0'
   espressif/quirc: '*'
+  espressif/mdns: '*'
