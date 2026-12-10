@@ -1,0 +1,24 @@
+# Intention fenetre : le compagnon rappelle que la fenêtre est restée ouverte.
+# C'est la carte qui dépose la demande, quand elle voit la température de la pièce chuter.
+# Le champ depuis dit depuis combien de temps : quart (un quart d'heure) ou demi (une demi-heure).
+# Marqueur : <TEMP> = température de la pièce à cet instant (ex. « 21 degrés »).
+# La carte devine la fenêtre ouverte, elle ne la voit pas : certaines phrases gardent un doute.
+# Notation {a|b} : une des variantes est tirée au hasard.
+
+# Premier rappel, un quart d'heure après l'ouverture : simple information.
+[quart]
+La fenêtre {semble|a l'air} ouverte depuis un quart d'heure : il ne fait plus que <TEMP>.
+Ça fait un quart d'heure que {la fenêtre est ouverte|la pièce s'aère} : {la température est descendue à|il fait maintenant} <TEMP>.
+{Fenêtre ouverte depuis un quart d'heure|Un quart d'heure d'aération} : <TEMP> dans la pièce, {tu peux refermer|ça suffit sans doute}.
+La pièce se refroidit : <TEMP> après un quart d'heure {fenêtre ouverte|d'aération}. {Pense à refermer|Tu peux refermer}.
+{Pense à|N'oublie pas de} refermer la fenêtre : un quart d'heure {d'aération|déjà}, et il fait <TEMP>.
+L'air est renouvelé : un quart d'heure {suffit|a suffi}, il fait <TEMP>. {Tu peux refermer|Referme quand tu veux}.
+
+# Second rappel, une demi-heure après l'ouverture : plus pressant.
+[demi]
+La fenêtre {semble|a l'air} ouverte depuis une demi-heure : il ne fait plus que <TEMP>.
+Une demi-heure que {la fenêtre est ouverte|la pièce s'aère} : {la température est tombée à|il ne fait plus que} <TEMP>. {Referme|Il est temps de refermer}.
+{Toujours ouverte ?|La fenêtre est encore ouverte ?} Une demi-heure déjà, et <TEMP> dans la pièce.
+{Fenêtre ouverte depuis une demi-heure|Une demi-heure d'aération} : <TEMP>, {c'est largement assez|la pièce se refroidit pour rien}.
+{Il est temps de|Tu devrais} refermer la fenêtre : une demi-heure {d'aération|déjà}, il fait <TEMP>.
+Ça fait une demi-heure que la pièce se refroidit : <TEMP>. {Referme la fenêtre|Pense à refermer}.

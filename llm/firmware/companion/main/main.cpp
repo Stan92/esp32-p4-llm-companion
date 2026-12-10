@@ -606,6 +606,9 @@ static const Scenario kCasControle[] = {
     {"<intent=barometre>",                                       "ok",                        "ok",                      "tendance=baisse"},
     {"<intent=barometre>",                                       "ok",                        "ok",                      "tendance=bond"},
     {"<intent=barometre;tendance=chute>",                        "ok",                        "ok",                      "ok"},
+    // Le rappel de la fenêtre restée ouverte : tout est dans la demande, aucun outil.
+    {"<intent=fenetre;depuis=quart;temp=21>",                    "ok",                        "ok",                      "ok"},
+    {"<intent=fenetre;depuis=demi;temp=17>",                     "ok",                        "ok",                      "ok"},
 };
 
 // Phrase affichée quand la réponse du modèle est refusée par MarkerFormatter (chiffre
@@ -1006,6 +1009,9 @@ static Face VisagePour(const std::string& echange)
 
     // La pression chute : le temps va se gâter, inquiet aussi.
     if (contient("tendance=chute")) { return Face::Worried; }
+
+    // La fenêtre est restée ouverte et la pièce se refroidit : inquiet encore.
+    if (contient("intent=fenetre")) { return Face::Worried; }
 
     // On se met au travail : concentré.
     if (contient("intent=pomodoro_start")) { return Face::Focused; }
@@ -2049,29 +2055,27 @@ static void AfficherCourbes()
 }
 
 // ---------------------------------------------------------------------------
-// Le rappel « fenêtre ouverte » : deux notes, puis une phrase du code qui dit depuis
-// combien de temps la température baisse et où elle en est. La durée est écrite en
-// toutes lettres (« un quart d'heure ») : les rappels tombent à 15 puis 30 minutes.
+// Le rappel « fenêtre ouverte » : deux notes, puis la carte se pose elle-même la demande
+// « fenetre », et le modèle formule le rappel. La demande porte tout ce qu'il lui faut :
+//   depuis : « quart » au premier rappel (15 minutes), « demi » au second (30 minutes) ;
+//   temp   : la température de la pièce, ramenée dans la plage que le modèle connaît.
+// Le modèle n'appelle donc aucun outil.
 // ---------------------------------------------------------------------------
-static void AfficherRappelFenetre()
+static void AfficherRappelFenetre(LlmEngine& moteur, AgentRuntime& agent)
 {
-    const int minutes = fenetre.OpenMinutes();
-    const std::string duree = minutes < 25 ? "un quart d'heure" : minutes < 50 ? "une demi-heure" : "un bon moment";
-    const int degres = derniereMesure.temperature;
-    // « semble » : la carte ne voit pas la fenêtre, elle le déduit de la température.
-    const std::string phrase = "La fen\xC3\xAAtre semble ouverte depuis " + duree + " : il ne fait plus que " +
-                               std::to_string(degres) + (degres > -2 && degres < 2 ? " degr\xC3\xA9." : " degr\xC3\xA9s.");
+    const char* depuis = fenetre.OpenMinutes() < 25 ? "quart" : "demi";
+    const int degres = std::clamp(derniereMesure.temperature, 5, 40);
+    const std::string demande =
+        std::string("<intent=fenetre;depuis=") + depuis + ";temp=" + std::to_string(degres) + ">";
 
     sons.Play(companion::audio::Sound::AirAlert);
     QuitterVeille();
     secondesSansDemande = 0;   // la phrase reste à l'écran avant le retour de l'horloge
-    ecran.ShowPhrase(phrase);
-    ecran.SetFace(Face::Worried);
     tuileAffichee = kTuileAir;
-    demandeAffichee.clear();   // rien à rejouer : ce n'est pas une réponse du modèle
-    ecran.ShowCaption(Legende());
-    ecran.SetSelectedTile(tuileAffichee);
-    printf("FENETRE|phrase|%s\n", phrase.c_str());
+    printf("FENETRE|demande|%s\n", demande.c_str());
+    TraiterDemande(moteur, agent, demande, esp_timer_get_time());
+    // Rien à rejouer : un rappel redonné plus tard, avec ces valeurs, serait faux.
+    demandeAffichee.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -2797,15 +2801,15 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             alerteDonnee = false;
         }
 
-        // 0 quater. Le rappel « fenêtre ouverte ». Le modèle n'a pas d'intention pour cela :
-        //    c'est une phrase du code. Elle ne s'affiche que si la fenêtre est toujours vue
-        //    ouverte (elle a pu être refermée entre-temps) et si l'écran est libre.
+        // 0 quater. Le rappel « fenêtre ouverte », formulé par le modèle lui aussi. Il n'est
+        //    donné que si la fenêtre est toujours vue ouverte (elle a pu être refermée
+        //    entre-temps) et si l'écran est libre.
         if (rappelFenetreEnAttente && !alerteDonnee)
         {
             rappelFenetreEnAttente = false;
             if (fenetre.IsOpen())
             {
-                AfficherRappelFenetre();
+                AfficherRappelFenetre(moteur, agent);
             }
         }
     }
