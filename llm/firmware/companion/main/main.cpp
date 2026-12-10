@@ -204,6 +204,11 @@ static constexpr bool kEssaiMeteo = false;
 // enregistré. L'historique des courbes prend alors une mesure toutes les 10 secondes, et
 // les copies commencent quand il en a kCapturesMesures.
 static constexpr bool kEssaiCaptures = false;
+
+// true : au démarrage, la carte montre l'une après l'autre les douze scènes météo (six
+// ciels, de jour puis de nuit), photographie chacune et l'envoie par le port série
+// (côté PC : tools\captures_ecran.py). Aucun réseau n'est nécessaire.
+static constexpr bool kEssaiScenes = false;
 static constexpr int kCapturesMesures = 60;
 
 // Durée maximale de la visée : au-delà, la caméra s'arrête et l'écran normal revient.
@@ -871,6 +876,24 @@ static std::string Legende()
 
 // À faire une fois le Wi-Fi connecté : régler l'horloge, et demander la météo une première
 // fois. Cette demande apporte aussi le lieu et le décalage horaire, dont l'horloge a besoin.
+// La scène animée qui accompagne une réponse de météo : le ciel d'après le mot de météo,
+// le jour ou la nuit d'après le service météo, la lune d'après la date.
+static companion::ui::WeatherSceneSpec ScenePour(const companion::wifi::Weather& temps)
+{
+    using companion::ui::Sky;
+    companion::ui::WeatherSceneSpec scene;
+    scene.sky = temps.kind == "soleil" ? Sky::Clear
+              : temps.kind == "pluie" ? Sky::Rain
+              : temps.kind == "neige" ? Sky::Snow
+              : temps.kind == "orage" ? Sky::Storm
+              : temps.kind == "brouillard" ? Sky::Fog
+              : Sky::Clouds;
+    scene.night = !temps.isDay;
+    // Sans heure connue, la phase de la lune ne peut pas être calculée : pleine lune.
+    scene.moonPhase = horloge.IsSet() ? companion::ui::MoonPhaseIndex(time(nullptr)) : 4;
+    return scene;
+}
+
 static void ApresConnexion()
 {
     horloge.Start();
@@ -924,7 +947,15 @@ static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::st
         return;
     }
 
-    ecran.ShowPhrase(finale);
+    // Une réponse de météo : la scène animée prend la place du visage.
+    companion::wifi::Weather temps;
+    const bool avecScene = reponse.success && tuileAffichee == kTuileMeteo && meteo.Last(temps);
+    ecran.ShowPhrase(finale, /*keepScene*/ avecScene);
+    if (avecScene)
+    {
+        ecran.ShowWeatherScene(ScenePour(temps));   // dessinée quand l'écran quitte la « réflexion »
+    }
+
     if (!discret)
     {
         ecran.SetFace(VisagePour(reponse.transcript));   // retenue ; dessinée à la ligne suivante
@@ -2222,6 +2253,39 @@ static void CapturerEcrans(LlmEngine& moteur, AgentRuntime& agent)
     printf("CAPTURES_FIN\n");
 }
 
+// ---------------------------------------------------------------------------
+// Essai kEssaiScenes : montre et photographie les douze scènes météo, sans réseau ni
+// modèle. La phase de la lune change d'une scène de nuit à l'autre, pour les voir toutes.
+// ---------------------------------------------------------------------------
+static void CapturerScenes()
+{
+    static const char* const kNoms[6] = {"soleil", "nuages", "pluie", "neige", "orage", "brouillard"};
+    int phase = 1;
+    for (int ciel = 0; ciel < 6; ciel++)
+    {
+        for (const bool nuit : {false, true})
+        {
+            companion::ui::WeatherSceneSpec scene;
+            scene.sky = static_cast<companion::ui::Sky>(ciel);
+            scene.night = nuit;
+            scene.moonPhase = phase;
+            ecran.ShowPhrase(std::string("Sc\xC3\xA8ne : ") + kNoms[ciel] + (nuit ? ", de nuit." : ", de jour."), /*keepScene*/ true);
+            ecran.ShowWeatherScene(scene);
+            if (nuit)
+            {
+                phase = phase % 7 + 1;   // de 1 à 7 : la nouvelle lune (0) n'a rien à montrer
+            }
+
+            // Le temps de voir l'animation à l'œil, puis la photographie.
+            vTaskDelay(pdMS_TO_TICKS(4000));
+            const std::string nom = std::string("scene-") + kNoms[ciel] + (nuit ? "-nuit" : "-jour");
+            ecran.WriteScreenshot(nom.c_str());
+        }
+    }
+
+    printf("CAPTURES_FIN\n");
+}
+
 static void TacheLlm(void* /*parametre inutilise*/)
 {
     // make_unique : l'objet est créé sur le tas et détruit automatiquement.
@@ -2417,6 +2481,15 @@ static void TacheLlm(void* /*parametre inutilise*/)
         {
             capturesFaites = true;
             CapturerEcrans(*moteur, agent);
+            secondesSansDemande = 0;
+        }
+
+        // Pendant l'essai des scènes météo : les montrer et les photographier une fois.
+        static bool scenesFaites = false;
+        if (kEssaiScenes && !scenesFaites)
+        {
+            scenesFaites = true;
+            CapturerScenes();
             secondesSansDemande = 0;
         }
 

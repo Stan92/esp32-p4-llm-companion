@@ -412,6 +412,10 @@ namespace companion::ui {
         lv_obj_set_size(card, kContentWidth, kCardHeight);
         lv_obj_set_pos(card, kMargin, kCardTop);
 
+        // La scène météo, vide et cachée pour l'instant, dans le haut de la carte. Créée avant
+        // le visage : les deux occupent la même place, jamais en même temps.
+        scene_.Create(card, kColorBackground);
+
         CreateFace(card);
 
         // La légende, en bas de la carte.
@@ -428,10 +432,65 @@ namespace companion::ui {
         lv_obj_set_width(phraseLabel_, kContentWidth - 28);
         lv_obj_set_style_text_align(phraseLabel_, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_line_space(phraseLabel_, 4, 0);
-        // LV_ALIGN_CENTER place le centre du libellé au centre de la carte, puis on le
-        // décale vers le milieu de la zone libre (de kFaceBottom à 34 points du bas).
-        const int zoneMiddle = (kFaceBottom + (kCardHeight - 34)) / 2;
+        PlacePhrase();
+    }
+
+    void CompanionScreen::PlacePhrase()
+    {
+        // La zone libre va du bas du visage (ou de la scène météo, plus haute) jusqu'à
+        // 34 points du bas de la carte, où se trouve la légende. LV_ALIGN_CENTER place le
+        // centre du libellé au centre de la carte, puis on le décale vers le milieu de la zone.
+        const int zoneTop = sceneWanted_ ? WeatherScene::kHeight : kFaceBottom;
+        const int zoneMiddle = (zoneTop + (kCardHeight - 34)) / 2;
         lv_obj_align(phraseLabel_, LV_ALIGN_CENTER, 0, zoneMiddle - kCardHeight / 2);
+    }
+
+    void CompanionScreen::UpdateScene()
+    {
+        // La scène n'est dessinée (et animée) que si quelqu'un peut la voir : pas pendant un
+        // calcul (le visage réfléchit), ni sous un panneau, l'horloge de veille ou le voile
+        // de la veille de l'écran. Une scène animée sous un panneau ferait redessiner ce
+        // panneau trente fois par seconde pour rien.
+        bool covered = false;
+        for (lv_obj_t* cover : {viewfinder_, idleClock_, curves_, forecast_, settings_, standbyCover_})
+        {
+            // Un panneau pas encore créé vaut nullptr.
+            covered = covered || (cover != nullptr && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN));
+        }
+
+        if (sceneWanted_ && !busy_ && !covered)
+        {
+            // La scène prend la place du visage.
+            StopEyeAnimation(eyeLeft_);
+            StopEyeAnimation(eyeRight_);
+            for (lv_obj_t* part : {eyeLeft_, eyeRight_, mouthArc_, mouthLine_})
+            {
+                lv_obj_set_hidden(part, true);
+            }
+            scene_.Show(sceneSpec_);
+        }
+        else
+        {
+            // Le visage : « réflexion » pendant un calcul, sinon l'expression demandée.
+            scene_.Clear();
+            lv_obj_set_hidden(eyeLeft_, false);
+            lv_obj_set_hidden(eyeRight_, false);
+            ApplyFace(busy_ ? Face::Thinking : face_);   // règle aussi la bouche
+        }
+    }
+
+    void CompanionScreen::ShowWeatherScene(const WeatherSceneSpec& spec)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        sceneWanted_ = true;
+        sceneSpec_ = spec;
+        PlacePhrase();
+        UpdateScene();
     }
 
     void CompanionScreen::CreateFace(lv_obj_t* parent)
@@ -549,13 +608,13 @@ namespace companion::ui {
 
         DisplayLock lock;
         face_ = face;          // retenue dans tous les cas
-        if (!busy_)
+        if (!busy_ && !scene_.Visible())
         {
-            ApplyFace(face);   // dessinée tout de suite, sauf pendant un calcul
+            ApplyFace(face);   // dessinée tout de suite, sauf pendant un calcul ou sous la scène météo
         }
     }
 
-    void CompanionScreen::ShowPhrase(const std::string& text)
+    void CompanionScreen::ShowPhrase(const std::string& text, bool keepScene)
     {
         if (!started_)
         {
@@ -563,6 +622,14 @@ namespace companion::ui {
         }
 
         DisplayLock lock;
+        if (!keepScene && sceneWanted_)
+        {
+            // Une phrase qui ne parle pas de météo : la scène s'en va, le visage revient.
+            sceneWanted_ = false;
+            PlacePhrase();
+            UpdateScene();
+        }
+
         // lv_label_set_text recopie le texte : la std::string peut disparaître ensuite.
         lv_label_set_text(phraseLabel_, text.c_str());
         FadeIn(phraseLabel_);
@@ -795,8 +862,9 @@ namespace companion::ui {
         // La légende : « Je réfléchis... » pendant le calcul, puis celle demandée par ShowCaption.
         lv_label_set_text(captionLabel_, busy ? kThinkingText : caption_.c_str());
 
-        // Le visage : « réflexion » pendant le calcul, puis l'expression demandée par SetFace.
-        ApplyFace(busy ? Face::Thinking : face_);
+        // Le visage : « réflexion » pendant le calcul, puis l'expression demandée par SetFace,
+        // ou la scène météo si la phrase affichée est une réponse de météo.
+        UpdateScene();
     }
 
     uint32_t CompanionScreen::AnimationFrames()
@@ -948,6 +1016,7 @@ namespace companion::ui {
 
         lv_label_set_text(viewfinderLabel_, text.c_str());
         lv_obj_set_hidden(viewfinder_, false);
+        UpdateScene();   // la scène météo se met en pause ou reprend
         // Les points ont changé sans que LVGL le sache : lui dire de redessiner l'image.
         lv_obj_invalidate(viewfinderImage_);
     }
@@ -972,6 +1041,7 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(viewfinder_, true);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     // -----------------------------------------------------------------------
@@ -1291,6 +1361,7 @@ namespace companion::ui {
         // L'horloge passe devant les courbes si elles étaient ouvertes.
         lv_obj_move_foreground(idleClock_);
         lv_obj_set_hidden(idleClock_, false);
+        UpdateScene();   // la scène météo se met en pause ou reprend
 
         // Écran atténué : le voile qui capte le doigt doit rester devant l'horloge.
         if (standby_ && standbyCover_ != nullptr)
@@ -1333,6 +1404,7 @@ namespace companion::ui {
 
         lv_timer_pause(idleHandsTimer_);
         lv_obj_set_hidden(idleClock_, true);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     // -----------------------------------------------------------------------
@@ -1456,6 +1528,7 @@ namespace companion::ui {
 
         lv_obj_move_foreground(curves_);
         lv_obj_set_hidden(curves_, false);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     void CompanionScreen::HideCurves()
@@ -1467,6 +1540,7 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(curves_, true);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     // -----------------------------------------------------------------------
@@ -1649,6 +1723,7 @@ namespace companion::ui {
 
         lv_obj_move_foreground(forecast_);
         lv_obj_set_hidden(forecast_, false);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     void CompanionScreen::HideForecast()
@@ -1660,6 +1735,7 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(forecast_, true);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     // -----------------------------------------------------------------------
@@ -2023,6 +2099,7 @@ namespace companion::ui {
 
         lv_obj_move_foreground(settings_);
         lv_obj_set_hidden(settings_, false);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     CompanionScreen::Settings CompanionScreen::CurrentSettings() const
@@ -2045,6 +2122,7 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(settings_, true);
+        UpdateScene();   // la scène météo se met en pause ou reprend
     }
 
     void CompanionScreen::SetBrightness(int percent)
@@ -2117,6 +2195,7 @@ namespace companion::ui {
 
         lv_obj_move_foreground(standbyCover_);
         lv_obj_set_hidden(standbyCover_, false);
+        UpdateScene();   // la scène météo se met en pause ou reprend
         standby_ = true;
         ApplyIdlePalette(true);    // écran atténué : l'horloge passe en couleurs vives
         bsp_display_brightness_set(off ? 0 : kStandbyBrightness);
@@ -2131,6 +2210,7 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(standbyCover_, true);
+        UpdateScene();   // la scène météo se met en pause ou reprend
         if (standby_)
         {
             WakeBacklight();

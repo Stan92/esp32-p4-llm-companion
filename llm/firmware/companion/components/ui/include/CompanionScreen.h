@@ -20,6 +20,8 @@
 #include <span>     // std::span : une vue sur un tableau (≈ ReadOnlySpan<T>)
 #include <string>
 
+#include "WeatherScene.h"
+
 // Déclarations anticipées : on dit au compilateur que ces types existent, sans
 // inclure tout LVGL dans les fichiers qui utilisent CompanionScreen.
 struct _lv_obj_t;
@@ -83,7 +85,15 @@ namespace companion::ui {
         // ---- La carte ----
 
         // Affiche la phrase du compagnon. Elle apparaît en fondu.
-        void ShowPhrase(const std::string& text);
+        //   keepScene : false (le cas général) retire la scène météo, et le visage revient ;
+        //               true la laisse en place (la phrase est une réponse de météo).
+        void ShowPhrase(const std::string& text, bool keepScene = false);
+
+        // Remplace le visage par la scène météo animée (ciel, soleil ou lune, nuages, pluie...).
+        // Elle reste jusqu'à la prochaine phrase affichée sans « keepScene ». Pendant un calcul
+        // le visage qui réfléchit reprend sa place, puis la scène revient. Elle se met en
+        // pause toute seule quand un panneau, l'horloge de veille ou la veille de l'écran la cache.
+        void ShowWeatherScene(const WeatherSceneSpec& spec);
 
         // Affiche la légende : la petite ligne grise sous la phrase (« Météo · Paris · il y a
         // 2 min »). Pendant un calcul elle est remplacée par « Je réfléchis... », puis revient.
@@ -314,6 +324,13 @@ namespace companion::ui {
         lv_obj_t* mouthLine_ = nullptr;
         Face face_ = Face::Serene;   // l'expression demandée par SetFace
         bool busy_ = false;          // true pendant un calcul : le visage montre Thinking
+
+        // La scène météo, qui prend la place du visage pour une réponse de météo.
+        WeatherScene scene_;
+        bool sceneWanted_ = false;   // true : la phrase affichée est une réponse de météo
+        WeatherSceneSpec sceneSpec_; // la scène demandée par ShowWeatherScene
+        void UpdateScene();          // montre la scène ou le visage, selon l'état du moment
+        void PlacePhrase();          // centre la phrase sous le visage ou sous la scène
 
         void CreateStatusBar(lv_obj_t* screen);
         void CreateCard(lv_obj_t* screen);

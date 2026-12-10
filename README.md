@@ -38,7 +38,7 @@ Ce n'est pas un assistant généraliste : il ne connaît que les dix intentions 
 | Tuile | Ce qui se passe |
 |---|---|
 | Air | Le modèle appelle `read_environment` (capteur BME680) et décrit l'air de la pièce, ou conseille d'aérer |
-| Météo | Le modèle appelle `get_weather` et annonce le temps, ou donne un conseil avant de sortir |
+| Météo | Le modèle appelle `get_weather` et annonce le temps, ou donne un conseil avant de sortir ; une scène animée remplace le visage (soleil, nuages, pluie, neige, orage, brouillard, de jour ou de nuit, avec la lune dans sa phase du moment) |
 | Prévisions | Le code dessine 24 heures et 3 jours ; le modèle les commente (`get_forecast`, `get_rain`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité et gaz des dernières 24 heures |

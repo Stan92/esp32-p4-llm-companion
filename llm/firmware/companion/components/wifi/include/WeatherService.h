@@ -30,6 +30,7 @@ namespace companion::wifi {
     {
         std::string kind;      // l'un des six mots appris par le modèle : soleil, nuages, pluie, neige, orage, brouillard
         int temperature = 0;   // degrés Celsius, arrondis à l'entier
+        bool isDay = true;     // fait-il jour à cet endroit ? (donné par le service météo)
     };
 
     // --- Petites fonctions de lecture de JSON (publiques pour pouvoir être essayées) ---
