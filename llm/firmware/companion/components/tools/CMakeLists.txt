@@ -16,6 +16,7 @@
 
 idf_component_register(
     SRCS "PomodoroService.cpp"
+         "AlarmClock.cpp"
     INCLUDE_DIRS "include"
     REQUIRES agents wifi sensors esp_timer
 )

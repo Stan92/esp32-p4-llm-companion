@@ -46,7 +46,9 @@ Ce n'est pas un assistant généraliste : il ne connaît que les onze intentions
 
 S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume), une alerte spontanée quand l'air se dégrade, de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 
-La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures et le journal des mesures à télécharger en CSV. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : elle ne fait que montrer des mesures.
+La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, le journal des mesures à télécharger en CSV, le réveil et les réglages. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures et changer les réglages.
+
+Un **réveil** se règle en touchant l'heure de la barre d'état, ou depuis la page web : une heure, les jours de la semaine, un interrupteur. Quand il sonne, l'écran se rallume avec deux boutons, « Arrêter » et « Reporter de 10 minutes » ; sans réponse, il se tait après cinq minutes. La carte n'a pas de pile : sans Wi-Fi elle ne connaît pas l'heure, et le réveil ne sonne pas.
 
 Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>get_weather()`, le code exécute l'outil et ajoute `<result>meteo=pluie;temp_ext=9>`, puis le modèle écrit la phrase : « Il pleut et il fait 9 degrés : prends un parapluie ! ». Environ 0,6 seconde sur la carte.
 

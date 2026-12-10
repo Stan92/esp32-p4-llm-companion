@@ -3,9 +3,13 @@
 // ============================================================================
 #include "WebServer.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <string>
+
+#include "HostName.h"          // IsValidHostName : le nom de la carte est aussi une adresse
 
 #include "esp_heap_caps.h"     // heap_caps_malloc : réserver de la mémoire en PSRAM
 #include "esp_http_server.h"   // le serveur web d'ESP-IDF
@@ -208,6 +212,120 @@ namespace companion::web {
 
             return httpd_resp_send_chunk(request, nullptr, 0);
         }
+
+        // Les réglages en JSON : la réponse de /api/reglages, lue ou écrite.
+        esp_err_t SendSettings(httpd_req_t* request, IWebSource* source)
+        {
+            WebSettings settings;
+            std::string hint;
+            source->Settings(settings, hint);
+
+            char numbers[260];
+            snprintf(numbers, sizeof(numbers),
+                     "\"volume\":%d,\"luminosite\":%d,\"horloge\":%d,\"veille\":%s,\"extinction\":%d,"
+                     "\"reveil\":%s,\"heure\":%d,\"minute\":%d,\"jours\":%d",
+                     settings.volume, settings.brightness, settings.idleSeconds, settings.autoStandby ? "true" : "false",
+                     settings.offSeconds, settings.alarmEnabled ? "true" : "false", settings.alarmHour,
+                     settings.alarmMinute, settings.alarmDays);
+            const std::string json = "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," +
+                                     numbers + "}";
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+            return httpd_resp_send(request, json.c_str(), json.size());
+        }
+
+        // « /api/reglages », en lecture.
+        esp_err_t OnSettingsRead(httpd_req_t* request)
+        {
+            return SendSettings(request, static_cast<IWebSource*>(request->user_ctx));
+        }
+
+        // Cherche "key" dans un corps « clé=valeur&clé=valeur » et lit sa valeur comme un
+        // entier, ramené entre "low" et "high". false si la clé est absente : la valeur
+        // en vigueur est alors gardée.
+        bool ReadNumber(const char* body, const char* key, int low, int high, int& value)
+        {
+            char text[16];
+            if (httpd_query_key_value(body, key, text, sizeof(text)) != ESP_OK)
+            {
+                return false;
+            }
+
+            value = std::clamp(static_cast<int>(strtol(text, nullptr, 10)), low, high);
+            return true;
+        }
+
+        // « /api/reglages », en écriture : on part des réglages en vigueur, on remplace
+        // ceux que la requête nomme, on contrôle, puis on demande au programme d'appliquer.
+        esp_err_t OnSettingsWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+
+            // Le corps de la requête : quelques dizaines d'octets. Au-delà de la place
+            // prévue, ce n'est pas notre page qui écrit : on refuse.
+            char body[384];
+            if (request->content_len >= sizeof(body))
+            {
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "requete trop longue");
+            }
+
+            size_t received = 0;
+            while (received < request->content_len)
+            {
+                const int count = httpd_req_recv(request, body + received, request->content_len - received);
+                if (count <= 0)
+                {
+                    return ESP_FAIL;   // connexion coupée
+                }
+
+                received += static_cast<size_t>(count);
+            }
+
+            body[received] = '\0';
+
+            WebSettings settings;
+            std::string unused;
+            source->Settings(settings, unused);
+
+            int flag = 0;
+            ReadNumber(body, "volume", 0, 100, settings.volume);
+            ReadNumber(body, "luminosite", 10, 100, settings.brightness);
+            ReadNumber(body, "horloge", 0, 24 * 3600, settings.idleSeconds);
+            ReadNumber(body, "extinction", 0, 24 * 3600, settings.offSeconds);
+            ReadNumber(body, "heure", 0, 23, settings.alarmHour);
+            ReadNumber(body, "minute", 0, 59, settings.alarmMinute);
+            ReadNumber(body, "jours", 0, 127, settings.alarmDays);
+            if (ReadNumber(body, "veille", 0, 1, flag))
+            {
+                settings.autoStandby = flag != 0;
+            }
+            if (ReadNumber(body, "reveil", 0, 1, flag))
+            {
+                settings.alarmEnabled = flag != 0;
+            }
+
+            // Le nom : il devient une adresse, donc lettres minuscules, chiffres et tirets
+            // seulement. La page le met déjà en forme ; on revérifie ici, car rien n'oblige
+            // une requête à venir de notre page.
+            char name[kHostNameMaxLength + 8];
+            const esp_err_t found = httpd_query_key_value(body, "nom", name, sizeof(name));
+            if (found == ESP_OK)
+            {
+                if (!IsValidHostName(name))
+                {
+                    return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "nom refuse");
+                }
+
+                settings.name = name;
+            }
+            else if (found != ESP_ERR_NOT_FOUND)
+            {
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "nom refuse");   // trop long
+            }
+
+            source->Change(settings);
+            return SendSettings(request, source);
+        }
     }
 
     bool WebServer::Start(IWebSource& source)
@@ -237,6 +355,8 @@ namespace companion::web {
             {.uri = "/api/etat", .method = HTTP_GET, .handler = OnStatus, .user_ctx = source_},
             {.uri = "/api/courbes", .method = HTTP_GET, .handler = OnCurves, .user_ctx = source_},
             {.uri = "/journal.csv", .method = HTTP_GET, .handler = OnJournal, .user_ctx = source_},
+            {.uri = "/api/reglages", .method = HTTP_GET, .handler = OnSettingsRead, .user_ctx = source_},
+            {.uri = "/api/reglages", .method = HTTP_POST, .handler = OnSettingsWrite, .user_ctx = source_},
         };
         for (const httpd_uri_t& route : routes)
         {

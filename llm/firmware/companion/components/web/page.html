@@ -7,6 +7,7 @@
     /api/etat      toutes les dix secondes : les mesures du moment
     /api/courbes   toutes les cinq minutes : les dernières 24 heures
     /journal.csv   le lien du bouton : tout le journal
+    /api/reglages  lue toutes les dix secondes ; écrite à chaque réglage changé
 
   Les couleurs sont celles de l'écran de la carte.
 -->
@@ -48,6 +49,39 @@
             font-size: 15px; font-weight: 600; text-decoration: none; display: flex; align-items: center; }
   .bouton:hover { background: #A9DAF7; }
   footer { font-size: 12px; color: var(--gris); text-align: center; padding-top: 6px; }
+
+  /* Le réveil et les réglages : des listes de lignes, le nom à gauche, la commande à droite. */
+  .liste { padding: 4px 16px; gap: 0; }
+  .ligne { min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+           border-bottom: 1px solid var(--grille); font-size: 15px; }
+  .ligne:last-child { border-bottom: 0; }
+  .bloc { padding: 12px 0 14px; display: flex; flex-direction: column; gap: 10px; }
+  .centre { text-align: center; }
+  input, select, button { font: inherit; color: var(--texte); }
+  input[type=time], input[type=text], select { height: 36px; padding: 0 12px; border: 0; border-radius: 10px;
+           background: var(--tuile); font-size: 14px; font-weight: 500; color-scheme: dark; }
+  input[type=time] { height: 44px; font-size: 22px; font-weight: 600; }
+  input[type=text] { width: 150px; min-width: 0; }
+  input[type=range] { flex: 0 1 170px; min-width: 60px; accent-color: var(--bleu); }
+  .curseur { display: flex; align-items: center; gap: 10px; flex: 0 1 230px; justify-content: flex-end; }
+  .curseur span { width: 44px; text-align: right; }
+  /* Un interrupteur : une case à cocher dessinée comme celui de la carte. */
+  .bascule { appearance: none; -webkit-appearance: none; width: 48px; height: 28px; border-radius: 14px; margin: 0;
+             background: var(--tuile); position: relative; cursor: pointer; flex-shrink: 0; }
+  .bascule::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px;
+                    border-radius: 50%; background: var(--texte); transition: left 0.15s; }
+  .bascule:checked { background: var(--bleu); }
+  .bascule:checked::after { left: 23px; }
+  .jours { display: flex; gap: 8px; flex-wrap: wrap; }
+  .jours button { width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--tuile); color: var(--gris);
+                  font-size: 14px; font-weight: 600; cursor: pointer; padding: 0; }
+  .jours button[aria-pressed=true] { background: var(--bleu); color: var(--fond); }
+  .nom { display: flex; gap: 8px; align-items: center; }
+  .petit { height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: var(--bleu); color: var(--fond);
+           font-size: 14px; font-weight: 600; cursor: pointer; }
+  .petit:hover { background: #A9DAF7; }
+  :focus-visible { outline: 2px solid var(--bleu); outline-offset: 2px; }
+  #nom-message a { color: var(--bleu); }
 </style>
 </head>
 <body>
@@ -80,6 +114,32 @@
     </div>
     <a class="bouton" href="/journal.csv">Télécharger en CSV</a>
   </div>
+
+  <h2>Réveil</h2>
+  <div class="carte liste">
+    <div class="ligne"><label for="reveil">Activé</label><input type="checkbox" class="bascule" id="reveil"></div>
+    <div class="ligne"><label for="heure">Heure</label><input type="time" id="heure"></div>
+    <div class="bloc">
+      <span class="discret">Jours</span>
+      <div class="jours" id="jours"></div>
+      <span class="discret" id="prochaine">&nbsp;</span>
+    </div>
+  </div>
+
+  <h2>Réglages</h2>
+  <div class="carte liste">
+    <div class="ligne"><label for="nom-carte">Nom</label>
+      <span class="nom"><input type="text" id="nom-carte" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false"><button class="petit" id="renommer">Renommer</button></span></div>
+    <div class="bloc discret" id="nom-message" hidden></div>
+    <div class="ligne"><label for="volume">Volume</label><span class="curseur"><input type="range" id="volume" min="0" max="100"><span class="discret" id="volume-texte"></span></span></div>
+    <div class="ligne"><label for="luminosite">Luminosité</label><span class="curseur"><input type="range" id="luminosite" min="10" max="100"><span class="discret" id="luminosite-texte"></span></span></div>
+    <div class="ligne"><label for="horloge">Horloge de veille</label>
+      <select id="horloge"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option><option value="0">Jamais</option></select></div>
+    <div class="ligne"><label for="veille">Veille automatique</label><input type="checkbox" class="bascule" id="veille"></div>
+    <div class="ligne"><label for="extinction">Écran éteint après</label>
+      <select id="extinction"><option value="300">5 min</option><option value="900">15 min</option><option value="3600">1 h</option><option value="0">Jamais</option></select></div>
+  </div>
+  <span class="discret centre">Chaque changement est appliqué tout de suite par la carte.</span>
 
   <footer id="pied">Page servie par la carte</footer>
 </main>
@@ -227,11 +287,118 @@ async function lireCourbes() {
 }
 
 // ---------------------------------------------------------------------------
+// Le réveil et les réglages
+// ---------------------------------------------------------------------------
+// La carte donne ses réglages (/api/reglages) ; la page les montre. Chaque commande
+// changée envoie aussitôt SA valeur à la carte, qui répond par les réglages à jour.
+// Les jours du réveil tiennent dans un seul nombre, un bit par jour : 1 = lundi,
+// 2 = mardi, 4 = mercredi… 64 = dimanche ; 31 = du lundi au vendredi.
+let jours = 0;   // les jours cochés, tels que la carte les connaît
+
+// Les sept pastilles des jours, fabriquées une fois.
+"LMMJVSD".split("").forEach((lettre, numero) => {
+  const pastille = document.createElement("button");
+  pastille.textContent = lettre;
+  pastille.setAttribute("aria-label", ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"][numero]);
+  pastille.onclick = () => envoyer({ jours: jours ^ (1 << numero) });   // « ^ » inverse le bit de ce jour
+  $("jours").appendChild(pastille);
+});
+
+// Met une commande en accord avec la carte, sauf celle que l'on est en train de manier :
+// la carte ne doit pas reprendre la main au milieu d'un geste.
+function poser(id, valeur) {
+  const commande = $(id);
+  if (commande === document.activeElement) return;
+  if (commande.type === "checkbox") commande.checked = valeur; else commande.value = valeur;
+}
+
+function afficherReglages(r) {
+  jours = r.jours;
+  poser("reveil", r.reveil);
+  poser("heure", String(r.heure).padStart(2, "0") + ":" + String(r.minute).padStart(2, "0"));
+  [...$("jours").children].forEach((pastille, numero) => pastille.setAttribute("aria-pressed", (r.jours & (1 << numero)) !== 0));
+  $("prochaine").textContent = r.prochaine;
+  poser("nom-carte", r.nom);
+  poser("volume", r.volume);
+  poser("luminosite", r.luminosite);
+  $("volume-texte").textContent = r.volume === 0 ? "Muet" : r.volume + " %";
+  $("luminosite-texte").textContent = r.luminosite + " %";
+  poser("horloge", r.horloge);
+  poser("veille", r.veille);
+  poser("extinction", r.extinction);
+  $("extinction").disabled = !r.veille;   // sans veille automatique, ce délai ne sert à rien
+}
+
+async function lireReglages() {
+  try {
+    afficherReglages(await (await fetch("/api/reglages")).json());
+  } catch (erreur) {
+    // La pastille signale déjà une carte injoignable.
+  }
+}
+
+// Envoie un ou plusieurs réglages à la carte. Rend true si elle les a acceptés.
+async function envoyer(champs) {
+  try {
+    const reponse = await fetch("/api/reglages", { method: "POST", body: new URLSearchParams(champs) });
+    if (!reponse.ok) return false;
+    afficherReglages(await reponse.json());
+    return true;
+  } catch (erreur) {
+    afficherLien(false);
+    return false;
+  }
+}
+
+$("reveil").onchange = (e) => envoyer({ reveil: e.target.checked ? 1 : 0 });
+$("heure").onchange = (e) => {
+  const [heure, minute] = e.target.value.split(":");
+  if (minute !== undefined) envoyer({ heure: Number(heure), minute: Number(minute) });
+};
+$("veille").onchange = (e) => envoyer({ veille: e.target.checked ? 1 : 0 });
+$("horloge").onchange = (e) => envoyer({ horloge: e.target.value });
+$("extinction").onchange = (e) => envoyer({ extinction: e.target.value });
+// Un curseur : le pourcentage suit le doigt, la valeur part quand on le lâche.
+for (const nom of ["volume", "luminosite"]) {
+  $(nom).oninput = (e) => { $(nom + "-texte").textContent = e.target.value + " %"; };
+  $(nom).onchange = (e) => envoyer({ [nom]: e.target.value });
+}
+
+// Le nom de la carte est aussi son adresse (nom.local) : des lettres minuscules sans
+// accent, des chiffres et des tirets. La saisie est mise en forme au fil de la frappe :
+// « Mon Bureau » devient « mon-bureau ». La carte revérifie de son côté.
+function nomPropre(texte) {
+  return texte.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")   // é -> e
+              .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 32);
+}
+$("nom-carte").oninput = (e) => { e.target.value = nomPropre(e.target.value); };
+$("nom-carte").onkeydown = (e) => { if (e.key === "Enter") $("renommer").click(); };
+$("renommer").onclick = async () => {
+  const nom = $("nom-carte").value.replace(/-+$/, "");   // pas de tiret à la fin
+  const message = $("nom-message");
+  message.hidden = false;
+  if (!nom) {
+    message.textContent = "Le nom ne peut pas être vide.";
+    return;
+  }
+  if (await envoyer({ nom })) {
+    $("nom-carte").value = nom;
+    const adresse = "http://" + nom + ".local/";
+    message.innerHTML = 'Nouvelle adresse, dans quelques secondes : <a href="' + adresse + '">' + adresse + "</a>";
+    lireEtat();
+  } else {
+    message.textContent = "La carte a refusé ce nom.";
+  }
+};
+
+// ---------------------------------------------------------------------------
 // Au chargement : l'état d'abord (il donne le décalage horaire), puis les courbes ;
 // ensuite chacun à son rythme.
 // ---------------------------------------------------------------------------
 lireEtat().then(lireCourbes);
+lireReglages();
 setInterval(lireEtat, 10 * 1000);
+setInterval(lireReglages, 10 * 1000);
 setInterval(lireCourbes, 5 * 60 * 1000);
 </script>
 </body>

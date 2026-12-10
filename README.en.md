@@ -48,7 +48,9 @@ It is not a general-purpose assistant: it only knows the eleven intents it was t
 
 On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it), a spontaneous alert when the air gets worse, short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 
-The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, and the readings log to download as CSV. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: it only displays readings.
+The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, the readings log to download as CSV, the alarm and the settings. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements and change the settings.
+
+An **alarm** is set by touching the time in the status bar, or from the web page: a time, the days of the week, a switch. When it rings, the screen wakes up with two buttons, "Arrêter" (stop) and "Reporter de 10 minutes" (snooze); left unanswered, it goes quiet after five minutes. The board has no battery-backed clock: without Wi-Fi it does not know the time, and the alarm does not ring.
 
 A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get_weather()`, the code runs the tool and appends `<result>meteo=pluie;temp_ext=9>`, then the model writes the sentence: "Il pleut et il fait 9 degrés : prends un parapluie !" (it is raining and 9 degrees: take an umbrella). About 0.6 second on the board.
 

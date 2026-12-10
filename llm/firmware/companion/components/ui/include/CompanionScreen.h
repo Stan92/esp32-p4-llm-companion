@@ -267,6 +267,48 @@ namespace companion::ui {
             int offSeconds = 15 * 60;  // délai avant l'extinction de l'écran ; 0 = jamais (il reste atténué)
         };
 
+        // ---- Le réveil ----
+        // Le réglage du réveil, tel que l'écran le montre.
+        struct Alarm
+        {
+            bool enabled = false;
+            int hour = 7;              // 0 à 23
+            int minute = 0;            // 0 à 59
+            uint8_t days = 0b0011111;  // un bit par jour coché : bit 0 = lundi … bit 6 = dimanche
+        };
+
+        // Rend l'heure de la barre d'état sensible au toucher : handler(index) est appelée
+        // à chaque appui (c'est l'entrée du réglage du réveil). À appeler une seule fois.
+        void ShowClockButton(TileHandler handler, int index);
+
+        // Montre ou cache la petite cloche à droite de l'heure : « le réveil est activé ».
+        void SetAlarmArmed(bool armed);
+
+        // Recouvre l'écran du panneau du réveil : l'heure avec ses boutons + et −, un
+        // interrupteur, les sept jours. handler(changeIndex) est appelée à chaque
+        // changement (la valeur se lit alors avec CurrentAlarm), handler(closeIndex)
+        // quand on referme. Appelée panneau déjà ouvert, elle le met à jour.
+        void ShowAlarm(const Alarm& alarm, TileHandler handler, int changeIndex, int closeIndex);
+
+        // Le réglage tel que le panneau le montre en ce moment.
+        Alarm CurrentAlarm() const;
+
+        // La phrase sous le panneau du réveil (« Prochaine sonnerie : demain à 07:00 »).
+        void SetAlarmHint(const std::string& text);
+
+        // Referme le panneau du réveil (sans effet s'il n'est pas affiché).
+        void HideAlarm();
+
+        // true tant que le panneau du réveil est à l'écran.
+        bool AlarmShown() const;
+
+        // Le réveil sonne : un écran qui passe devant tout le reste, avec l'heure en grand
+        // et deux boutons. handler(stopIndex) pour « Arrêter », handler(snoozeIndex) pour
+        // « Reporter de 10 minutes ». L'écran ne se referme pas tout seul : HideRinging.
+        void ShowRinging(const std::string& time, const std::string& date, TileHandler handler, int stopIndex,
+                         int snoozeIndex);
+        void HideRinging();
+
         // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
         using ValueHandler = void (*)(int value);
 
@@ -332,6 +374,44 @@ namespace companion::ui {
         TileHandler wifiHandler_ = nullptr;
         int wifiIndex_ = 0;
         static void OnWifiClicked(lv_event_t* event);
+        lv_obj_t* alarmBell_ = nullptr;         // la cloche à droite de l'heure
+        TileHandler clockHandler_ = nullptr;
+        int clockIndex_ = 0;
+        static void OnClockClicked(lv_event_t* event);
+
+        // ---- Le panneau du réveil ----
+        lv_obj_t* alarm_ = nullptr;             // le panneau
+        lv_obj_t* alarmHour_ = nullptr;         // les deux chiffres de l'heure
+        lv_obj_t* alarmMinute_ = nullptr;       // ceux des minutes
+        lv_obj_t* alarmSwitch_ = nullptr;       // l'interrupteur « Réveil activé »
+        lv_obj_t* alarmDays_[7] = {};           // les pastilles des jours, lundi en premier
+        lv_obj_t* alarmDayLetters_[7] = {};     // leurs lettres
+        lv_obj_t* alarmHint_ = nullptr;         // la phrase du bas
+        // Les valeurs en cours : écrites par la tâche de LVGL, lues par celle du LLM.
+        std::atomic<bool> alarmEnabled_{false};
+        std::atomic<int> alarmHourValue_{7};
+        std::atomic<int> alarmMinuteValue_{0};
+        std::atomic<int> alarmDaysValue_{0b0011111};
+        TileHandler alarmHandler_ = nullptr;
+        int alarmChangeIndex_ = 0;
+        int alarmCloseIndex_ = 0;
+        static void OnAlarmStepClicked(lv_event_t* event);
+        static void OnAlarmSwitchChanged(lv_event_t* event);
+        static void OnAlarmDayClicked(lv_event_t* event);
+        static void OnAlarmCloseClicked(lv_event_t* event);
+        void CreateAlarm();
+        void RefreshAlarm();                    // remet les chiffres, l'interrupteur et les jours en accord avec les valeurs
+
+        // ---- L'écran de sonnerie ----
+        lv_obj_t* ringing_ = nullptr;           // l'écran
+        lv_obj_t* ringingTime_ = nullptr;
+        lv_obj_t* ringingDate_ = nullptr;
+        TileHandler ringingHandler_ = nullptr;
+        int ringingStopIndex_ = 0;
+        int ringingSnoozeIndex_ = 0;
+        static void OnRingingStopClicked(lv_event_t* event);
+        static void OnRingingSnoozeClicked(lv_event_t* event);
+        void CreateRinging();
 
         // ---- La carte ----
         lv_obj_t* phraseLabel_ = nullptr;

@@ -28,6 +28,7 @@ namespace companion::audio {
         PomodoroDone,   // le Pomodoro est terminé : quatre notes, plus posées
         AirAlert,       // alerte sur l'air : deux notes douces
         Feedback,       // une note brève : fait entendre le volume pendant qu'on le règle
+        Alarm,          // le réveil : une phrase de neuf notes, que l'appelant répète tant qu'il sonne
     };
 
     class SoundService
