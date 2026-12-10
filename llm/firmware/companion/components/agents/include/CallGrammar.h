@@ -37,6 +37,7 @@ namespace companion::agents {
         {"stop_pomodoro",    ""},
         {"get_forecast",     ""},   // prévision de demain
         {"get_rain",         ""},   // risque de pluie des prochaines heures
+        {"get_pressure",     ""},   // baromètre : tendance de la pression
     };
 
     class CallGrammar final : public llm::ITokenConstraint

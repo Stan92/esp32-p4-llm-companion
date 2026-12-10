@@ -42,7 +42,7 @@ L'air est humide, <HUM> : {aère un peu|ouvre la fenêtre}.
 [chaud]
 Il fait <TEMP> : {baisse le store|ferme les volets} et bois de l'eau.
 {Il fait chaud|Ça chauffe} ici, <TEMP>. {Hydrate-toi|Bois un verre d'eau}.
-<TEMP> dans la pièce : {pense à boire|mets-toi à l'ombre}.
+<TEMP> dans la pièce : {pense à boire|mets-toi au frais}.
 {Il fait chaud|Quelle chaleur} : {un ventilateur|un verre d'eau} serait le bienvenu.
 {Bois un peu d'eau|Rafraîchis-toi}, il fait <TEMP>.
 {Chaleur dans la pièce|Pièce trop chaude} : <TEMP>. {Ferme les volets|Baisse le store}.

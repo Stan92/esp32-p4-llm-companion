@@ -40,9 +40,12 @@ public static class ToolCatalog
     /// <summary>Risque de pluie des prochaines heures : la plus forte probabilité, de 0 à 100.</summary>
     public static readonly ToolSpec GetRain = new("get_rain", null, ["risque"], IsAction: false);
 
+    /// <summary>Baromètre de la carte : la tendance de la pression sur les trois dernières heures.</summary>
+    public static readonly ToolSpec GetPressure = new("get_pressure", null, ["tendance"], IsAction: false);
+
     /// <summary>Tous les outils que le modèle connaît.</summary>
     public static IReadOnlyList<ToolSpec> All { get; } =
-        [GetWeather, ReadEnvironment, StartPomodoro, StopPomodoro, GetForecast, GetRain];
+        [GetWeather, ReadEnvironment, StartPomodoro, StopPomodoro, GetForecast, GetRain, GetPressure];
 
     /// <summary>Cherche un outil par son nom ; <c>null</c> s'il n'existe pas.</summary>
     public static ToolSpec? Find(string name) => All.FirstOrDefault(tool => tool.Name == name);

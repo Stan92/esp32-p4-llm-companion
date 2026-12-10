@@ -25,6 +25,9 @@ internal static class Weather
     /// <summary>Plus grande température extérieure vue par le modèle (degrés).</summary>
     public const int MaxTempExt = 45;
 
+    /// <summary>Plus grande température d'une nuit claire : pas de canicule à 45 degrés en pleine nuit.</summary>
+    public const int MaxClearNightTempExt = 32;
+
     /// <summary>Tire le temps d'une journée (un des six mots de <see cref="Kinds"/>) et une température cohérente.</summary>
     public static (string Meteo, int TempExt) Draw(Random random) => Draw(random, Kinds);
 
@@ -45,7 +48,7 @@ internal static class Weather
             "pluie" => Dice.Between(random, -2, 35),
             "orage" => Dice.Between(random, 10, MaxTempExt),
             "brouillard" => Dice.Between(random, -10, 18),
-            ClearNight => Dice.Between(random, MinTempExt, 32),   // pas de canicule à 45 degrés en pleine nuit
+            ClearNight => Dice.Between(random, MinTempExt, MaxClearNightTempExt),
             _ => Dice.Between(random, MinTempExt, MaxTempExt),
         };
 

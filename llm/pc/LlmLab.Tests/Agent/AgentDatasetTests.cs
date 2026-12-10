@@ -97,8 +97,9 @@ public class AererIntentTests
     // Air correct, temps sec : on n'ouvre que pour rafraîchir. Les deux seuils, au degré près.
     [InlineData("soleil", 22, 27, "bas", "rafraichir")]
     [InlineData("nuages", 22, 26, "bas", "inutile")]     // pas assez chaud dedans
-    [InlineData("soleil", 23, 27, "bas", "inutile")]     // pas assez frais dehors
-    [InlineData("soleil", 35, 35, "moyen", "inutile")]
+    [InlineData("soleil", 23, 27, "bas", "chaud_dehors")]   // pas assez frais dehors
+    [InlineData("soleil", 35, 35, "moyen", "chaud_dehors")]
+    [InlineData("nuit", 30, 38, "bas", "chaud_dehors")]     // un peu moins chaud dehors, mais pas frais
     [InlineData("nuages", 5, 20, "bas", "inutile")]
     public void Classify_FollowsThePriorityOrder(string meteo, int tempExt, int temp, string cov, string expected)
     {
@@ -113,6 +114,63 @@ public class AererIntentTests
         HashSet<string> seen = [.. Enumerable.Range(0, 5_000).Select(_ => intent.Draw(random).Situation)];
 
         Assert.Equal(intent.Situations.Order(), seen.Order());
+    }
+
+    [Fact]
+    public void Draw_ShowsAHotRoomWithHotAirOutside_AboutAsOftenAsAHotRoomWorthOpening()
+    {
+        // Pièce chaude : 27 degrés ou plus. Frais dehors : 22 degrés ou moins.
+        // Les deux moitiés du seuil extérieur doivent peser autant l'une que l'autre : si
+        // « trop chaud dehors » est rare, le modèle apprend à ouvrir dès que la pièce est chaude.
+        var intent = new AererIntent();
+        var random = new Random(1);
+        int worthOpening = 0;
+        int hotOutside = 0;
+
+        for (int i = 0; i < 20_000; i++)
+        {
+            Scenario scenario = intent.Draw(random);
+            bool dry = scenario.Fields.Text("meteo") is not ("pluie" or "neige" or "orage");
+            if (!dry || scenario.Fields.Text("cov") == "haut" || scenario.Fields.Int("temp") < 27)
+            {
+                continue;
+            }
+
+            if (scenario.Fields.Int("temp_ext") <= 22)
+            {
+                Assert.Equal("rafraichir", scenario.Situation);
+                worthOpening++;
+            }
+            else
+            {
+                Assert.Equal("chaud_dehors", scenario.Situation);
+                hotOutside++;
+            }
+        }
+
+        Assert.InRange((double)hotOutside / worthOpening, 0.8, 1.6);
+    }
+
+    [Fact]
+    public void Draw_KeepsEveryValueInsideTheRangesTheBoardEnforces()
+    {
+        var intent = new AererIntent();
+        var random = new Random(2);
+
+        for (int i = 0; i < 20_000; i++)
+        {
+            Scenario scenario = intent.Draw(random);
+            string meteo = scenario.Fields.Text("meteo");
+
+            Assert.Contains(meteo, (string[])["soleil", "nuages", "pluie", "neige", "orage", "brouillard", "nuit"]);
+            Assert.InRange(scenario.Fields.Int("temp_ext"), -20, 45);
+            Assert.InRange(scenario.Fields.Int("temp"), 5, 40);
+            Assert.InRange(scenario.Fields.Int("hum"), 10, 95);
+            if (meteo == "nuit")
+            {
+                Assert.InRange(scenario.Fields.Int("temp_ext"), -20, 32);
+            }
+        }
     }
 }
 
@@ -136,10 +194,10 @@ public class AgentDatasetTests
     {
         // aerer n'est pas dans IntentCatalog.All : le corpus du module 2 reste identique.
         Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name == "aerer");
-        Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name is "prevision" or "parapluie");
+        Assert.DoesNotContain(IntentCatalog.All, intent => intent.Name is "prevision" or "parapluie" or "barometre");
 
-        // Trois intentions n'existent qu'en mode agent : aerer, prevision, parapluie.
-        Assert.Equal(IntentCatalog.All.Count + 3, AgentRecipes.All.Count);
+        // Quatre intentions n'existent qu'en mode agent : aerer, prevision, parapluie, barometre.
+        Assert.Equal(IntentCatalog.All.Count + 4, AgentRecipes.All.Count);
     }
 
     [Fact]

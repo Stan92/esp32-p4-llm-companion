@@ -23,7 +23,7 @@ Il fait <TEMP>, l'humidité est à <HUM> et l'air est {moyen|un peu chargé}.
 [mauvais]
 {L'air est chargé|L'air est mauvais} : <TEMP>, humidité à <HUM>.
 {Mauvaise qualité d'air|Air très chargé}. <TEMP> et <HUM> d'humidité.
-{Air vicié|Air pollué}, <TEMP>, <HUM> d'humidité.
+{Air vicié|Air bien chargé}, <TEMP>, <HUM> d'humidité.
 Il fait <TEMP>, l'humidité est à <HUM> et l'air est {chargé|mauvais}.
 <TEMP>, <HUM> d'humidité, {air chargé|air de mauvaise qualité}.
 {On respire mal|L'air est lourd} ici : <TEMP> et <HUM> d'humidité.

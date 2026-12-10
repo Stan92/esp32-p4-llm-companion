@@ -115,6 +115,7 @@ namespace companion::ui {
         const lv_font_t* fontSmall = nullptr;     // Regular 13 : légende, mots des tuiles
         const lv_font_t* fontSmallBold = nullptr; // SemiBold 13 : l'heure
         const lv_font_t* fontLabel = nullptr;     // Medium 15 : les lignes des réglages
+        const lv_font_t* fontComment = nullptr;   // Medium 17 : le commentaire des prévisions
         const lv_font_t* fontTitle = nullptr;     // SemiBold 18 : temps restant, boutons de la visée
         const lv_font_t* fontClock = nullptr;     // SemiBold 88 : l'heure de l'horloge de veille
 
@@ -124,6 +125,10 @@ namespace companion::ui {
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
         lv_image_dsc_t iconSettings[5] = {};  // les lignes des réglages, de haut en bas
         lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
+        lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
+        lv_image_dsc_t iconBarometer = {};
+        lv_image_dsc_t iconClose = {};        // la croix qui referme un panneau
+        lv_image_dsc_t iconArrows[2] = {};    // la pression baisse, la pression monte
 
         // L'image de la caméra (écran de visée).
         lv_image_dsc_t viewDescription = {};
@@ -282,13 +287,14 @@ namespace companion::ui {
         DisplayLock lock;
 
         // Les polices. Un chemin par fichier, gardé pour toute la vie du programme ("static").
-        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock, pathLabel;
+        static lv_fs_path_ex_t pathPhrase, pathSmall, pathSmallBold, pathTitle, pathClock, pathLabel, pathComment;
         fontPhrase = LoadFont(pathPhrase, kMediumStart, kMediumEnd, 20);
         fontSmall = LoadFont(pathSmall, kRegularStart, kRegularEnd, 13);
         fontSmallBold = LoadFont(pathSmallBold, kSemiBoldStart, kSemiBoldEnd, 13);
         fontTitle = LoadFont(pathTitle, kSemiBoldStart, kSemiBoldEnd, 18);
         fontClock = LoadFont(pathClock, kSemiBoldStart, kSemiBoldEnd, 88);
         fontLabel = LoadFont(pathLabel, kMediumStart, kMediumEnd, 15);
+        fontComment = LoadFont(pathComment, kMediumStart, kMediumEnd, 17);
         if (fontPhrase == nullptr || fontSmall == nullptr || fontSmallBold == nullptr || fontTitle == nullptr ||
             fontClock == nullptr || fontLabel == nullptr)
         {
@@ -312,6 +318,16 @@ namespace companion::ui {
         DescribeIcon(iconSettings[3], icons::kMoon, icons::kMoonSize);
         DescribeIcon(iconSettings[4], icons::kScreen, icons::kScreenSize);
         DescribeIcon(iconChevron, icons::kChevron, icons::kChevronSize);
+        DescribeIcon(iconWeather[0], icons::kDaySun, icons::kDaySunSize);
+        DescribeIcon(iconWeather[1], icons::kDayCloud, icons::kDayCloudSize);
+        DescribeIcon(iconWeather[2], icons::kDayRain, icons::kDayRainSize);
+        DescribeIcon(iconWeather[3], icons::kDaySnow, icons::kDaySnowSize);
+        DescribeIcon(iconWeather[4], icons::kDayStorm, icons::kDayStormSize);
+        DescribeIcon(iconWeather[5], icons::kDayFog, icons::kDayFogSize);
+        DescribeIcon(iconBarometer, icons::kBarometer, icons::kBarometerSize);
+        DescribeIcon(iconClose, icons::kClose, icons::kCloseSize);
+        DescribeIcon(iconArrows[0], icons::kArrowDown, icons::kArrowDownSize);
+        DescribeIcon(iconArrows[1], icons::kArrowUp, icons::kArrowUpSize);
 
         // L'écran actif est le « parent » de tout ce qu'on y pose (≈ la fenêtre).
         lv_obj_t* screen = lv_screen_active();
@@ -1547,30 +1563,50 @@ namespace companion::ui {
     // Les prévisions
     // -----------------------------------------------------------------------
     namespace {
-        // La disposition du panneau, de haut en bas.
-        constexpr int kForecastChartTop[2] = {66, 182};      // le haut de chaque graphique
-        constexpr int kForecastChartHeight[2] = {84, 60};    // température, puis pluie
-        constexpr int kForecastHoursY = 246;                 // les heures, sous le second graphique
-        constexpr int kForecastRowsTop = 276;                // la première ligne du tableau des jours
-        constexpr int kForecastRowHeight = 32;
-        constexpr int kChartPadding = 8;                     // marge entre le bord d'un graphique et son tracé
+        // La mise en page, en points d'écran, de haut en bas : l'en-tête, la carte des
+        // prochaines heures, la carte des jours, la ligne du baromètre, le commentaire.
+        constexpr int kForecastHeaderY = 10;
+        constexpr int kForecastPad = 12;                                  // marge intérieure des cartes
+        constexpr int kForecastInner = kContentWidth - 2 * kForecastPad;  // largeur utile d'une carte : 272
+
+        // La carte des prochaines heures. Les hauteurs qui suivent se comptent depuis son bord haut.
+        constexpr int kForecastHoursCardY = 58;
+        constexpr int kForecastHoursCardHeight = 148;
+        constexpr int kForecastCaptionY = 10;                // les deux légendes, en haut de la carte
+        constexpr int kForecastChartTop[2] = {32, 96};       // le haut de chaque graphique
+        constexpr int kForecastChartHeight[2] = {58, 24};    // température, puis pluie
+        constexpr int kForecastHoursY = 126;                 // les heures, sous le second graphique
         constexpr uint32_t kForecastColors[2] = {kColorSelected, kColorAccent};   // ambre, bleu
 
-        // Crée un graphique vide, à notre goût : fond de la couleur de la carte, trois
-        // lignes de quadrillage, pas de points sur le tracé.
-        lv_obj_t* CreateChart(lv_obj_t* parent, int top, int height, lv_chart_type_t type)
+        // La carte des jours : trois lignes séparées par un filet.
+        constexpr int kForecastDaysCardY = 214;
+        constexpr int kForecastRowHeight = 36;
+        constexpr int kForecastRowsTop = 3;                  // marge au-dessus de la première ligne
+        constexpr int kForecastDaysCardHeight = CompanionScreen::kForecastRows * kForecastRowHeight + 2 * kForecastRowsTop;
+        constexpr int kForecastTextX = 38;                   // où commencent les mots, après l'icône
+        constexpr int kForecastLowRight = 152;               // bord droit de la température la plus basse
+        constexpr int kForecastTrackX = 158;                 // la barre de l'écart entre les deux températures
+        constexpr int kForecastTrackWidth = 56;
+        constexpr int kForecastTrackHeight = 5;
+        constexpr int kForecastHighX = 220;                  // la température la plus haute
+
+        // La ligne du baromètre, puis le commentaire, qui occupe ce qui reste jusqu'en bas.
+        constexpr int kForecastBarometerY = 336;
+        constexpr int kForecastBarometerHeight = 40;
+        constexpr int kForecastGap = 8;                      // l'écart entre deux cartes
+        constexpr int kForecastBottom = kScreenHeight - 12;  // le commentaire ne descend pas plus bas
+
+        // Crée un graphique vide dans une carte : fond transparent (on voit la carte),
+        // pas de points sur le tracé, et autant de lignes de quadrillage que demandé.
+        lv_obj_t* CreateChart(lv_obj_t* card, int top, int height, lv_chart_type_t type, int gridLines)
         {
-            lv_obj_t* chart = lv_chart_create(parent);
+            lv_obj_t* chart = lv_chart_create(card);
             lv_obj_remove_style_all(chart);
-            lv_obj_set_size(chart, kContentWidth, height);
-            lv_obj_set_pos(chart, kMargin, top);
-            lv_obj_set_style_bg_color(chart, lv_color_hex(kColorCard), 0);
-            lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(chart, 10, 0);
-            lv_obj_set_style_pad_all(chart, kChartPadding, 0);
+            lv_obj_set_size(chart, kForecastInner, height);
+            lv_obj_set_pos(chart, kForecastPad, top);
             lv_obj_remove_flag(chart, LV_OBJ_FLAG_CLICKABLE);       // l'appui traverse jusqu'au panneau
             lv_chart_set_type(chart, type);
-            lv_chart_set_div_line_count(chart, 3, 0);
+            lv_chart_set_div_line_count(chart, gridLines, 0);       // lignes horizontales, aucune verticale
             lv_obj_set_style_line_color(chart, lv_color_hex(kColorGrid), LV_PART_MAIN);
             lv_obj_set_style_line_width(chart, 1, LV_PART_MAIN);
             lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);   // l'épaisseur d'une courbe
@@ -1579,27 +1615,78 @@ namespace companion::ui {
             lv_obj_set_style_radius(chart, 2, LV_PART_ITEMS);       // des barres aux coins adoucis
             return chart;
         }
+
+        // Le rang de l'icône d'un mot de météo dans iconWeather. Un mot inconnu donne le nuage.
+        int WeatherIconIndex(const std::string& kind)
+        {
+            static constexpr const char* kWords[6] = {"soleil", "nuages", "pluie", "neige", "orage", "brouillard"};
+            for (int i = 0; i < 6; i++)
+            {
+                if (kind == kWords[i])
+                {
+                    return i;
+                }
+            }
+
+            return 1;
+        }
+
+        // Une température pour l'écran : « 11° ».
+        std::string Degrees(int value)
+        {
+            return std::to_string(value) + "\xC2\xB0";
+        }
     }
 
     void CompanionScreen::CreateForecast()
     {
-        // Un panneau plein écran, comme celui des courbes : un appui n'importe où le referme.
+        // Un panneau plein écran. Le bouton de l'en-tête le referme ; un appui ailleurs aussi.
         forecast_ = CreateBox(lv_screen_active(), kColorBackground, 0);
         lv_obj_set_size(forecast_, kScreenWidth, kScreenHeight);
         lv_obj_set_pos(forecast_, 0, 0);
         lv_obj_add_flag(forecast_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(forecast_, OnForecastClicked, LV_EVENT_CLICKED, this);
 
-        forecastTitle_ = CreateLabel(forecast_, fontTitle, kColorText, "");
-        lv_obj_align(forecastTitle_, LV_ALIGN_TOP_MID, 0, 12);
+        // --- L'en-tête : le titre et le lieu à gauche, le bouton de fermeture à droite ---
+        lv_obj_t* title = CreateLabel(forecast_, fontTitle, kColorText, "Pr\xC3\xA9visions");
+        lv_obj_set_pos(title, kMargin + 4, kForecastHeaderY + 9);
+        forecastCity_ = CreateLabel(forecast_, fontSmall, kColorMuted, "");
+        // Le lieu se pose à droite du titre, un peu remonté pour que les deux textes,
+        // de tailles différentes, reposent sur la même ligne de base.
+        lv_obj_align_to(forecastCity_, title, LV_ALIGN_OUT_RIGHT_BOTTOM, 8, -2);
 
-        // Les deux graphiques : la température en courbe, la pluie en barres.
+        lv_obj_t* close = lv_button_create(forecast_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, 40, 40);
+        lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -kMargin, kForecastHeaderY);
+        lv_obj_set_style_radius(close, 12, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_center(CreateIcon(close, iconClose, kColorText));
+        // Un appui sur un bouton ne remonte pas à son parent : il lui faut sa propre fonction.
+        lv_obj_add_event_cb(close, OnForecastClicked, LV_EVENT_CLICKED, this);
+
+        // --- La carte des prochaines heures : la température en courbe, la pluie en barres ---
+        lv_obj_t* hoursCard = CreateBox(forecast_, kColorCard, 16);
+        lv_obj_set_size(hoursCard, kContentWidth, kForecastHoursCardHeight);
+        lv_obj_set_pos(hoursCard, kMargin, kForecastHoursCardY);
+
+        // Les deux légendes, chacune de la couleur de son tracé : la température à gauche,
+        // la pluie à droite (alignée sur le bord droit, quelle que soit sa longueur).
+        forecastCaptions_[0] = CreateLabel(hoursCard, fontSmall, kForecastColors[0], "");
+        lv_obj_set_pos(forecastCaptions_[0], kForecastPad, kForecastCaptionY);
+        forecastCaptions_[1] = CreateLabel(hoursCard, fontSmall, kForecastColors[1], "");
+        lv_obj_align(forecastCaptions_[1], LV_ALIGN_TOP_RIGHT, -kForecastPad, kForecastCaptionY);
+
+        // Les deux graphiques partagent la même largeur, donc la même échelle d'heures.
+        // La courbe a un quadrillage ; les barres n'en ont pas besoin.
         const lv_chart_type_t types[2] = {LV_CHART_TYPE_LINE, LV_CHART_TYPE_BAR};
+        const int gridLines[2] = {3, 0};
         for (int i = 0; i < 2; i++)
         {
-            forecastCaptions_[i] = CreateLabel(forecast_, fontSmall, kForecastColors[i], "");
-            lv_obj_set_pos(forecastCaptions_[i], kMargin, kForecastChartTop[i] - 22);
-            forecastCharts_[i] = CreateChart(forecast_, kForecastChartTop[i], kForecastChartHeight[i], types[i]);
+            forecastCharts_[i] =
+                CreateChart(hoursCard, kForecastChartTop[i], kForecastChartHeight[i], types[i], gridLines[i]);
             forecastSeries_[i] =
                 lv_chart_add_series(forecastCharts_[i], lv_color_hex(kForecastColors[i]), LV_CHART_AXIS_PRIMARY_Y);
         }
@@ -1610,28 +1697,75 @@ namespace companion::ui {
         // Les heures, sous le second graphique. Leur position est réglée par ShowForecast.
         for (lv_obj_t*& hour : forecastHours_)
         {
-            hour = CreateLabel(forecast_, fontSmall, kColorMuted, "");
+            hour = CreateLabel(hoursCard, fontSmall, kColorMuted, "");
         }
 
-        // Le tableau des jours : le jour à gauche, le temps au milieu, les valeurs à droite.
+        // --- La carte des jours ---
+        lv_obj_t* daysCard = CreateBox(forecast_, kColorCard, 16);
+        lv_obj_set_size(daysCard, kContentWidth, kForecastDaysCardHeight);
+        lv_obj_set_pos(daysCard, kMargin, kForecastDaysCardY);
+
         for (int row = 0; row < kForecastRows; row++)
         {
-            const int y = kForecastRowsTop + row * kForecastRowHeight;
-            forecastDays_[row] = CreateLabel(forecast_, fontTitle, kColorText, "");
-            lv_obj_set_pos(forecastDays_[row], kMargin, y);
-            forecastSummaries_[row] = CreateLabel(forecast_, fontSmall, kColorMuted, "");
-            lv_obj_set_pos(forecastSummaries_[row], 132, y + 4);
-            forecastValues_[row] = CreateLabel(forecast_, fontSmallBold, kColorText, "");
+            // Chaque élément est centré en hauteur sur sa ligne. LVGL sait centrer par rapport
+            // au milieu de la carte : on lui donne donc l'écart entre ce milieu et le milieu
+            // de la ligne.
+            const int rowTop = kForecastRowsTop + row * kForecastRowHeight;
+            const int dy = rowTop + kForecastRowHeight / 2 - kForecastDaysCardHeight / 2;
+
+            if (row > 0)
+            {
+                // Le filet qui sépare deux lignes : il commence sous les mots, pas sous l'icône.
+                lv_obj_t* rule = CreateBox(daysCard, kColorGrid, 0);
+                lv_obj_set_size(rule, kContentWidth - kForecastTextX - kForecastPad, 1);
+                lv_obj_set_pos(rule, kForecastTextX, rowTop);
+            }
+
+            forecastIcons_[row] = CreateIcon(daysCard, iconWeather[1], kColorAccent);
+            lv_obj_align(forecastIcons_[row], LV_ALIGN_LEFT_MID, kForecastPad, dy);
+
+            forecastDays_[row] = CreateLabel(daysCard, fontLabel, kColorText, "");
+            lv_obj_align(forecastDays_[row], LV_ALIGN_LEFT_MID, kForecastTextX, dy);
+
+            // La température la plus basse, discrète, alignée sur son bord droit : elle
+            // touche ainsi la barre quelle que soit sa longueur (« 4° » ou « -10° »).
+            forecastLows_[row] = CreateLabel(daysCard, fontSmall, kColorMuted, "");
+            lv_obj_align(forecastLows_[row], LV_ALIGN_RIGHT_MID, kForecastLowRight - kContentWidth, dy);
+
+            // La barre de l'écart : un fond sur toute la largeur, et une partie colorée dont
+            // ShowForecast règle la position et la longueur.
+            forecastTracks_[row] = CreateBox(daysCard, kColorTile, kForecastTrackHeight / 2 + 1);
+            lv_obj_set_size(forecastTracks_[row], kForecastTrackWidth, kForecastTrackHeight);
+            lv_obj_align(forecastTracks_[row], LV_ALIGN_LEFT_MID, kForecastTrackX, dy);
+            forecastRanges_[row] = CreateBox(forecastTracks_[row], kColorSelected, kForecastTrackHeight / 2 + 1);
+
+            forecastHighs_[row] = CreateLabel(daysCard, fontSmallBold, kColorText, "");
+            lv_obj_align(forecastHighs_[row], LV_ALIGN_LEFT_MID, kForecastHighX, dy);
+
+            forecastRains_[row] = CreateLabel(daysCard, fontSmall, kColorAccent, "");
+            lv_obj_align(forecastRains_[row], LV_ALIGN_RIGHT_MID, -kForecastPad, dy);
         }
 
-        // Le bas du panneau : le commentaire du modèle (« Demain, de la pluie… »). Il peut
-        // tenir sur trois lignes : largeur fixe, retour à la ligne automatique, texte centré,
-        // et le bloc reste collé au bas de l'écran quelle que soit sa hauteur.
-        forecastFootnote_ = CreateLabel(forecast_, fontPhrase, kColorText, "");
+        // --- La ligne du baromètre : une mesure de la carte, pas une prévision du service ---
+        forecastBarometer_ = CreateBox(forecast_, kColorCard, 16);
+        lv_obj_set_size(forecastBarometer_, kContentWidth, kForecastBarometerHeight);
+        lv_obj_set_pos(forecastBarometer_, kMargin, kForecastBarometerY);
+        lv_obj_align(CreateIcon(forecastBarometer_, iconBarometer, kColorAccent), LV_ALIGN_LEFT_MID, kForecastPad, 0);
+        lv_obj_align(CreateLabel(forecastBarometer_, fontLabel, kColorText, "Barom\xC3\xA8tre"), LV_ALIGN_LEFT_MID,
+                     kForecastTextX, 0);
+        // De droite à gauche : le mot de la tendance, sa flèche, la pression. ShowForecast
+        // les place, car leur position dépend de la longueur du mot.
+        forecastTrend_ = CreateLabel(forecastBarometer_, fontSmallBold, kColorMuted, "");
+        forecastTrendIcon_ = CreateIcon(forecastBarometer_, iconArrows[0], kColorMuted);
+        forecastPressure_ = CreateLabel(forecastBarometer_, fontSmall, kColorMuted, "");
+
+        // --- Le bas du panneau : le commentaire du modèle (« Demain, de la pluie… ») ---
+        // Il peut tenir sur trois lignes : largeur fixe, retour à la ligne automatique,
+        // texte centré. ShowForecast le centre en hauteur dans la place qui reste.
+        forecastFootnote_ = CreateLabel(forecast_, fontComment, kColorText, "");
         lv_obj_set_width(forecastFootnote_, kContentWidth);
         lv_label_set_long_mode(forecastFootnote_, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(forecastFootnote_, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(forecastFootnote_, LV_ALIGN_BOTTOM_MID, 0, -12);
     }
 
     void CompanionScreen::OnForecastClicked(lv_event_t* event)
@@ -1645,10 +1779,11 @@ namespace companion::ui {
         }
     }
 
-    void CompanionScreen::ShowForecast(const std::string& title, const std::string& temperatureCaption,
+    void CompanionScreen::ShowForecast(const std::string& city, const std::string& temperatureCaption,
                                        std::span<const int32_t> temperatures, const std::string& rainCaption,
                                        std::span<const int32_t> rain, std::span<const std::string, kForecastTicks> hours,
-                                       std::span<const ForecastRow, kForecastRows> rows, const std::string& footnote,
+                                       std::span<const ForecastRow, kForecastRows> rows,
+                                       const ForecastBarometer& barometer, const std::string& footnote,
                                        TileHandler handler, int index)
     {
         if (!started_)
@@ -1664,9 +1799,7 @@ namespace companion::ui {
             CreateForecast();
         }
 
-        lv_label_set_text(forecastTitle_, title.c_str());
-        lv_label_set_text(forecastFootnote_, footnote.c_str());
-        lv_obj_align(forecastFootnote_, LV_ALIGN_BOTTOM_MID, 0, -12);   // sa hauteur a pu changer
+        lv_label_set_text(forecastCity_, city.c_str());
         lv_label_set_text(forecastCaptions_[0], temperatureCaption.c_str());
         lv_label_set_text(forecastCaptions_[1], rainCaption.c_str());
 
@@ -1699,27 +1832,107 @@ namespace companion::ui {
         lv_chart_refresh(forecastCharts_[0]);
         lv_chart_refresh(forecastCharts_[1]);
 
-        // Les heures : réparties régulièrement sous la largeur utile des graphiques. La
-        // première est alignée à gauche ; les suivantes sont centrées sur leur position.
-        const int usable = kContentWidth - 2 * kChartPadding;
+        // Les heures : réparties régulièrement sous la largeur des graphiques. La première
+        // est alignée à gauche ; les suivantes sont centrées sur leur position.
         for (int i = 0; i < kForecastTicks; i++)
         {
             lv_label_set_text(forecastHours_[i], hours[i].c_str());
             lv_obj_update_layout(forecastHours_[i]);   // pour connaître la largeur du texte
-            const int x = kMargin + kChartPadding + usable * i / kForecastTicks;
+            const int x = kForecastPad + kForecastInner * i / kForecastTicks;
             const int shift = i == 0 ? 0 : lv_obj_get_width(forecastHours_[i]) / 2;
             lv_obj_set_pos(forecastHours_[i], x - shift, kForecastHoursY);
         }
 
-        // Le tableau des jours. Les valeurs sont alignées sur le bord droit.
-        for (int row = 0; row < kForecastRows; row++)
+        // Les jours. Les barres partagent une même échelle, de la température la plus basse
+        // des trois jours à la plus haute : on compare ainsi les jours d'un coup d'œil.
+        int coldest = INT32_MAX;
+        int warmest = INT32_MIN;
+        for (const ForecastRow& row : rows)
         {
-            lv_label_set_text(forecastDays_[row], rows[row].day.c_str());
-            lv_label_set_text(forecastSummaries_[row], rows[row].summary.c_str());
-            lv_label_set_text(forecastValues_[row], rows[row].values.c_str());
-            lv_obj_align(forecastValues_[row], LV_ALIGN_TOP_RIGHT, -kMargin,
-                         kForecastRowsTop + row * kForecastRowHeight + 4);
+            if (!row.day.empty())
+            {
+                coldest = std::min(coldest, row.low);
+                warmest = std::max(warmest, row.high);
+            }
         }
+
+        const int span = warmest - coldest;
+        for (int i = 0; i < kForecastRows; i++)
+        {
+            const ForecastRow& row = rows[i];
+            const bool empty = row.day.empty();   // jour absent de la réponse du service
+            lv_obj_set_hidden(forecastIcons_[i], empty);
+            lv_obj_set_hidden(forecastTracks_[i], empty);
+            lv_label_set_text(forecastDays_[i], row.day.c_str());
+            lv_label_set_text(forecastLows_[i], empty ? "" : Degrees(row.low).c_str());
+            lv_label_set_text(forecastHighs_[i], empty ? "" : Degrees(row.high).c_str());
+            lv_label_set_text(forecastRains_[i], empty ? "" : (std::to_string(row.rainPercent) + " %").c_str());
+            if (empty)
+            {
+                continue;
+            }
+
+            lv_image_set_src(forecastIcons_[i], &iconWeather[WeatherIconIndex(row.kind)]);
+
+            // La partie colorée de la barre. Sans écart entre les jours, elle la remplit ;
+            // sinon elle garde une longueur minimale pour rester visible.
+            int x = 0;
+            int width = kForecastTrackWidth;
+            if (span > 0)
+            {
+                width = std::max(6, kForecastTrackWidth * (row.high - row.low) / span);
+                x = std::min(kForecastTrackWidth * (row.low - coldest) / span, kForecastTrackWidth - width);
+            }
+
+            lv_obj_set_size(forecastRanges_[i], width, kForecastTrackHeight);
+            lv_obj_set_pos(forecastRanges_[i], x, 0);
+        }
+
+        // Le baromètre. Sans pression, pas de ligne : le commentaire prend sa place.
+        const bool hasBarometer = !barometer.pressure.empty();
+        lv_obj_set_hidden(forecastBarometer_, !hasBarometer);
+        if (hasBarometer)
+        {
+            // La couleur dit le sens : ambre si la pression baisse (le temps se gâte), bleu
+            // si elle monte, gris si elle ne bouge pas.
+            const uint32_t color = barometer.direction < 0 ? kColorSelected : barometer.direction > 0 ? kColorAccent : kColorMuted;
+            lv_label_set_text(forecastPressure_, barometer.pressure.c_str());
+            lv_label_set_text(forecastTrend_, barometer.trend.c_str());
+            lv_obj_set_style_text_color(forecastTrend_, lv_color_hex(color), 0);
+            lv_obj_align(forecastTrend_, LV_ALIGN_RIGHT_MID, -kForecastPad, 0);
+            lv_obj_update_layout(forecastTrend_);   // pour connaître la largeur du mot
+
+            // De droite à gauche : le mot, la flèche s'il y a un sens, puis la pression.
+            int right = kForecastPad;
+            if (!barometer.trend.empty())
+            {
+                right += lv_obj_get_width(forecastTrend_) + 3;
+            }
+
+            const bool arrow = !barometer.trend.empty() && barometer.direction != 0;
+            lv_obj_set_hidden(forecastTrendIcon_, !arrow);
+            if (arrow)
+            {
+                lv_image_set_src(forecastTrendIcon_, &iconArrows[barometer.direction < 0 ? 0 : 1]);
+                lv_obj_set_style_image_recolor(forecastTrendIcon_, lv_color_hex(color), 0);
+                lv_obj_align(forecastTrendIcon_, LV_ALIGN_RIGHT_MID, -right, 0);
+                right += icons::kArrowDownSize;
+            }
+
+            if (!barometer.trend.empty())
+            {
+                right += 5;   // l'écart entre la pression et ce qui la suit
+            }
+
+            lv_obj_align(forecastPressure_, LV_ALIGN_RIGHT_MID, -right, 0);
+        }
+
+        // Le commentaire, centré en hauteur dans la place qui reste sous la dernière carte.
+        lv_label_set_text(forecastFootnote_, footnote.c_str());
+        lv_obj_update_layout(forecastFootnote_);   // sa hauteur dépend du nombre de lignes
+        const int top = hasBarometer ? kForecastBarometerY + kForecastBarometerHeight + kForecastGap : kForecastBarometerY;
+        const int free = kForecastBottom - top - lv_obj_get_height(forecastFootnote_);
+        lv_obj_set_pos(forecastFootnote_, kMargin, top + std::max(free, 0) / 2);
 
         lv_obj_move_foreground(forecast_);
         lv_obj_set_hidden(forecast_, false);

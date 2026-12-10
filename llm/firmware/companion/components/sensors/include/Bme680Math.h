@@ -26,7 +26,8 @@ namespace companion::sensors {
     inline constexpr int kCalibrationLength = 42;
 
     // Les coefficients d'étalonnage. Les noms (par_t1, par_h2…) sont ceux de la fiche
-    // technique : « t » pour la température, « h » pour l'humidité, « g » pour le gaz.
+    // technique : « t » pour la température, « p » pour la pression, « h » pour l'humidité,
+    // « g » pour le gaz.
     // Les types (signé ou non, 8 ou 16 bits) sont imposés par la fiche.
     struct Bme680Calibration
     {
@@ -34,6 +35,18 @@ namespace companion::sensors {
         uint16_t par_t1 = 0;
         int16_t par_t2 = 0;
         int8_t par_t3 = 0;
+
+        // Pression
+        uint16_t par_p1 = 0;
+        int16_t par_p2 = 0;
+        int8_t par_p3 = 0;
+        int16_t par_p4 = 0;
+        int16_t par_p5 = 0;
+        int8_t par_p6 = 0;
+        int8_t par_p7 = 0;
+        int16_t par_p8 = 0;
+        int16_t par_p9 = 0;
+        uint8_t par_p10 = 0;
 
         // Humidité
         uint16_t par_h1 = 0;
@@ -66,6 +79,16 @@ namespace companion::sensors {
     //   tFine : valeur intermédiaire rendue à l'appelant, dont la formule de l'humidité
     //           a besoin (l'humidité se corrige selon la température).
     float CompensateTemperature(uint32_t adc, const Bme680Calibration& calibration, float& tFine);
+
+    // Pression de l'air en pascals (100 pascals = 1 hectopascal ; au niveau de la mer,
+    // autour de 101 300). C'est la pression à l'endroit du capteur, pas celle « ramenée au
+    // niveau de la mer » des bulletins météo : elle baisse d'environ 12 pascals par mètre
+    // d'altitude.
+    //   adc   : la valeur brute (20 bits) ;
+    //   tFine : rendue par CompensateTemperature pour la MÊME mesure (la pression se
+    //           corrige selon la température).
+    // Rend 0 si l'étalonnage est vide (division par zéro évitée).
+    float CompensatePressure(uint32_t adc, float tFine, const Bme680Calibration& calibration);
 
     // Humidité relative en pour cent (bornée entre 0 et 100).
     float CompensateHumidity(uint16_t adc, float tFine, const Bme680Calibration& calibration);

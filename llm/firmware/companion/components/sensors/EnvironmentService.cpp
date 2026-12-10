@@ -97,6 +97,12 @@ namespace companion::sensors {
         last_.humidity = static_cast<int>(std::lround(reading.humidity));
         ambient_ = last_.temperature;
 
+        // La pression : gardée pour l'affichage, et donnée au baromètre, qui range lui-même
+        // ses moyennes et écarte une valeur aberrante. Son horloge est le temps écoulé
+        // depuis le démarrage, qui ne recule jamais.
+        last_.pressureHpa = reading.pressurePa / 100.0f;
+        barometer_.Add(now / kMicrosPerSecond, reading.pressurePa);
+
         // Le gaz n'est pris en compte que si la plaque était bien à température.
         if (reading.gasValid)
         {

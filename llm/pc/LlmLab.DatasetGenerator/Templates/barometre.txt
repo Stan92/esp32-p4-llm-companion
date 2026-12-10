@@ -1,0 +1,51 @@
+# Intention barometre : « le temps va-t-il changer ? », d'après la pression de l'air.
+# Le champ tendance est l'évolution de la pression sur les trois dernières heures.
+# Aucun marqueur : les phrases ne citent pas de nombre.
+# Un baromètre donne une probabilité à quelques heures : les phrases restent prudentes
+# (« devrait », « probable ») et ne promettent ni la pluie ni le soleil.
+# Notation {a|b} : une des variantes est tirée au hasard.
+
+# Baisse rapide : dégradation marquée.
+[chute]
+La pression chute vite : {le temps va se dégrader|une perturbation approche}.
+{Baromètre en chute|Forte baisse de pression} : {le mauvais temps arrive sans doute|un coup de vent est possible}.
+{Ça chute au baromètre|La pression dégringole}. {Prévois de quoi te couvrir|Surveille le ciel}.
+{Attention|Prudence}, la pression baisse très vite : le temps devrait se gâter {bientôt|dans les heures qui viennent}.
+Baisse rapide de la pression : {pluie ou vent probables|le temps va changer vite}.
+{Le baromètre plonge|La pression s'effondre} : {mauvais temps en vue|dégradation probable}.
+
+# Baisse : le temps se dégrade.
+[baisse]
+La pression baisse : {le temps devrait se dégrader|le temps pourrait se gâter}.
+{Baromètre en baisse|Pression en baisse} : {des nuages sont probables|le ciel devrait se couvrir}.
+{Ça baisse au baromètre|La pression descend}. {Un parapluie peut servir plus tard|Le temps risque de tourner}.
+La pression descend doucement : {une dégradation est possible|le temps pourrait changer}.
+Baisse de la pression : {le temps devrait se couvrir|une dégradation est probable}.
+{Le baromètre descend|La pression est en baisse} : {temps moins beau à prévoir|le temps devrait tourner}.
+
+# Stable : pas de changement à attendre.
+[stable]
+La pression est stable : {pas de changement à attendre|le temps ne devrait pas changer}.
+{Baromètre stable|Pression stable} : {le temps reste comme il est|rien ne bouge}.
+{Rien ne bouge au baromètre|La pression ne bouge pas}. {Même temps pour les heures qui viennent|Pas de changement en vue}.
+La pression ne varie pas : {le temps devrait rester le même|rien à signaler}.
+Pression stable : {pas de changement prévu|le temps ne devrait pas bouger}.
+{Le baromètre ne bouge pas|La pression est constante} : {temps inchangé|rien de nouveau à attendre}.
+
+# Hausse : le temps s'améliore.
+[hausse]
+La pression monte : {le temps devrait s'améliorer|une amélioration est probable}.
+{Baromètre en hausse|Pression en hausse} : {le ciel devrait se dégager|bon signe pour la suite}.
+{Ça monte au baromètre|La pression remonte}. {Le temps devrait s'arranger|Une éclaircie est possible}.
+La pression monte doucement : {le temps s'améliore|le beau temps pourrait revenir}.
+Hausse de la pression : {le temps devrait se dégager|une amélioration est en vue}.
+{Le baromètre remonte|La pression est en hausse} : {temps plus calme à prévoir|le temps devrait s'arranger}.
+
+# Hausse rapide : amélioration nette.
+[bond]
+La pression monte vite : {le temps s'améliore nettement|une belle amélioration arrive}.
+{Baromètre en forte hausse|Forte hausse de pression} : {le ciel devrait vite se dégager|le beau temps revient sans doute}.
+{Ça grimpe au baromètre|La pression bondit}. {Le temps change en mieux|L'amélioration devrait être rapide}.
+{Bonne nouvelle|Bon signe}, la pression monte très vite : le temps devrait s'arranger {bientôt|dans les heures qui viennent}.
+Hausse rapide de la pression : {amélioration probable|le temps va changer vite, en mieux}.
+{Le baromètre grimpe|La pression s'envole} : {beau temps en vue|amélioration probable}.

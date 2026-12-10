@@ -49,6 +49,7 @@
 #include "ForecastTools.h"     // Composant "tools" : get_forecast et get_rain, branchés sur les prévisions
 #include "WeatherTool.h"       // Composant "tools" : l'outil get_weather, branché sur la vraie météo
 #include "EnvironmentTool.h"   // Composant "tools" : l'outil read_environment, branché sur le capteur
+#include "PressureTool.h"      // Composant "tools" : l'outil get_pressure, branché sur le baromètre
 #include "SoundService.h"       // Composant "audio" : les sons du haut-parleur
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
@@ -159,11 +160,12 @@ static FakeTool outilPomodoroDebut("start_pomodoro", "ok");
 static FakeTool outilPomodoroFin("stop_pomodoro", "ok");
 static FakeTool outilPrevision("get_forecast", "ok");
 static FakeTool outilPluie("get_rain", "ok");
+static FakeTool outilPression("get_pressure", "ok");
 
 // Le tableau donné à l'orchestrateur : des pointeurs vers l'INTERFACE.
 static ITool* const kOutils[] = {
     &outilMeteo, &outilAir, &outilPomodoroDebut, &outilPomodoroFin,
-    &outilPrevision, &outilPluie,
+    &outilPrevision, &outilPluie, &outilPression,
 };
 
 // ---------------------------------------------------------------------------
@@ -283,6 +285,7 @@ static companion::tools::RainTool vraiPluie(meteo);           // get_rain : le r
 // Le capteur d'ambiance BME680 (température, humidité, qualité de l'air) et son outil.
 static companion::sensors::EnvironmentService ambiance;
 static companion::tools::EnvironmentTool vraiAir(ambiance);
+static companion::tools::PressureTool vraiPression(ambiance);   // get_pressure : le baromètre
 
 // L'historique des mesures, pour les courbes : une mesure toutes les 5 minutes (toutes les
 // 10 secondes pendant l'essai du capteur ou des copies d'écran). Il vit en mémoire vive.
@@ -304,7 +307,7 @@ static bool journalOuvert = false;
 // l'intérêt de l'interface.
 static ITool* const kOutilsReels[] = {
     &vraiMeteo, &vraiAir, &vraiPomodoroDebut, &vraiPomodoroFin,
-    &vraiPrevision, &vraiPluie,
+    &vraiPrevision, &vraiPluie, &vraiPression,
 };
 
 // Règle ce que les faux outils rendront pour ce scénario.
@@ -313,7 +316,7 @@ static void ReglerOutils(const Scenario& scenario)
     outilMeteo.SetResult(scenario.meteo);
     outilAir.SetResult(scenario.air);
     // "for (x : {a, b, c})" : boucle sur une petite liste écrite sur place.
-    for (FakeTool* outil : {&outilPomodoroDebut, &outilPomodoroFin, &outilPrevision, &outilPluie})
+    for (FakeTool* outil : {&outilPomodoroDebut, &outilPomodoroFin, &outilPrevision, &outilPluie, &outilPression})
     {
         outil->SetResult(scenario.autre);
     }
@@ -400,6 +403,8 @@ static const Scenario kCasControle[] = {
     // aerer : deux outils, ou un seul si l'autre moitié est déjà dans la demande, ou aucun.
     {"<intent=aerer>",                                           "meteo=pluie;temp_ext=9",    "temp=22;hum=45;cov=haut", "ok"},
     {"<intent=aerer>",                                           "meteo=soleil;temp_ext=18",  "temp=29;hum=40;cov=bas",  "ok"},
+    // Pièce chaude et pas frais dehors : ouvrir ne rafraîchirait pas, le modèle doit le dire.
+    {"<intent=aerer>",                                           "meteo=soleil;temp_ext=31",  "temp=29;hum=40;cov=bas",  "ok"},
     {"<intent=aerer;meteo=neige;temp_ext=-3>",                   "ok",                        "temp=21;hum=40;cov=bas",  "ok"},
     {"<intent=aerer;temp=24;hum=50;cov=haut>",                   "meteo=nuages;temp_ext=15",  "ok",                      "ok"},
     {"<intent=aerer;meteo=soleil;temp_ext=20;temp=22;hum=50;cov=bas>", "ok",                  "ok",                      "ok"},
@@ -410,6 +415,10 @@ static const Scenario kCasControle[] = {
     {"<intent=parapluie>",                                       "ok",                        "ok",                      "risque=85"},
     {"<intent=parapluie>",                                       "ok",                        "ok",                      "risque=40"},
     {"<intent=parapluie;risque=5>",                              "ok",                        "ok",                      "ok"},
+    // Le baromètre : la tendance de la pression, lue par l'outil ou déjà dans la demande.
+    {"<intent=barometre>",                                       "ok",                        "ok",                      "tendance=baisse"},
+    {"<intent=barometre>",                                       "ok",                        "ok",                      "tendance=bond"},
+    {"<intent=barometre;tendance=chute>",                        "ok",                        "ok",                      "ok"},
 };
 
 // Phrase affichée quand la réponse du modèle est refusée par MarkerFormatter (chiffre
@@ -1101,6 +1110,23 @@ static void SuivreCapteur()
            mesure.temperature, mesure.humidity, mesure.gasOhms, ambiance.Baseline(),
            companion::sensors::ToCorpusWord(mesure.air),
            ambiance.IsWarmingUp() ? " (stabilisation)" : "");
+
+    // Le baromètre, sur sa propre ligne : la pression de cette mesure, la moyenne en cours,
+    // puis la variation ramenée à trois heures et la tendance, une fois connues.
+    //   BAROMETRE|pression|moyenne|minutes observées|variation|tendance
+    const companion::sensors::PressureTrend& barometre = ambiance.Barometer();
+    float variation = 0.0f;
+    if (barometre.ChangePerThreeHours(variation))
+    {
+        printf("BAROMETRE|%.2f hPa|moyenne %.2f hPa|%d min|%+.2f hPa en 3 h|%s\n",
+               mesure.pressureHpa, barometre.CurrentHpa(), barometre.SpanMinutes(), variation,
+               companion::sensors::ToCorpusWord(barometre.Tendency()));
+    }
+    else
+    {
+        printf("BAROMETRE|%.2f hPa|moyenne %.2f hPa|%d min|tendance pas encore connue\n",
+               mesure.pressureHpa, barometre.CurrentHpa(), barometre.SpanMinutes());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1441,6 +1467,22 @@ static const char* MotMeteo(const char* sorte)
            mot == "neige" ? "Neige" : mot == "orage" ? "Orage" : mot == "brouillard" ? "Brouillard" : "";
 }
 
+// La tendance du baromètre en clair, pour l'écran : « baisse », « stable »… Chaîne vide
+// tant qu'elle n'est pas connue.
+static const char* MotTendance(companion::sensors::PressureTendency tendance)
+{
+    using companion::sensors::PressureTendency;
+    switch (tendance)
+    {
+        case PressureTendency::FallingFast: return "forte baisse";
+        case PressureTendency::Falling:     return "baisse";
+        case PressureTendency::Steady:      return "stable";
+        case PressureTendency::Rising:      return "hausse";
+        case PressureTendency::RisingFast:  return "forte hausse";
+        default:                            return "";
+    }
+}
+
 static void AfficherPrevisions(AgentRuntime& agent)
 {
     using companion::ui::CompanionScreen;
@@ -1476,19 +1518,20 @@ static void AfficherPrevisions(AgentRuntime& agent)
         pluieMax = std::max(pluieMax, previsions.rainPercent[i]);
     }
 
-    // Les titres des deux graphiques. Les températures sont en dixièmes de degré : on les
-    // arrondit à l'entier pour l'affichage (lround : au plus proche).
+    // Les légendes des deux graphiques, écrites côte à côte : elles doivent rester courtes.
+    // Les températures sont en dixièmes de degré : on les arrondit à l'entier pour
+    // l'affichage (lround : au plus proche).
     char titreTemperature[64];
-    snprintf(titreTemperature, sizeof(titreTemperature), "Temp\xC3\xA9rature \xC2\xB7 de %ld\xC2\xB0 \xC3\xA0 %ld\xC2\xB0",
+    snprintf(titreTemperature, sizeof(titreTemperature), "Temp\xC3\xA9rature \xC2\xB7 %ld\xC2\xB0 \xC3\xA0 %ld\xC2\xB0",
              std::lround(froid / 10.0), std::lround(chaud / 10.0));
     char titrePluie[64];
     if (pluieMax == 0)
     {
-        snprintf(titrePluie, sizeof(titrePluie), "Pluie \xC2\xB7 aucune pr\xC3\xA9vue");
+        snprintf(titrePluie, sizeof(titrePluie), "Pluie \xC2\xB7 aucune");
     }
     else
     {
-        snprintf(titrePluie, sizeof(titrePluie), "Pluie \xC2\xB7 jusqu'\xC3\xA0 %d %% de risque", pluieMax);
+        snprintf(titrePluie, sizeof(titrePluie), "Pluie \xC2\xB7 %d %% max", pluieMax);
     }
 
     // Les heures écrites sous les graphiques : quatre repères, un toutes les six heures.
@@ -1515,19 +1558,37 @@ static void AfficherPrevisions(AgentRuntime& agent)
             lignes[jour].day = "Dans 2 jours";   // l'heure n'est pas encore connue : pas de nom de jour
         }
 
-        lignes[jour].summary = MotMeteo(prevu.kind);
-        char valeurs[40];
-        snprintf(valeurs, sizeof(valeurs), "%d\xC2\xB0 / %d\xC2\xB0 \xC2\xB7 %d %%", prevu.low, prevu.high, prevu.rainPercent);
-        lignes[jour].values = valeurs;
+        lignes[jour].kind = prevu.kind;   // le mot de météo : l'écran en tire l'icône
+        lignes[jour].low = prevu.low;
+        lignes[jour].high = prevu.high;
+        lignes[jour].rainPercent = prevu.rainPercent;
     }
 
-    const std::string titre = meteo.City().empty() ? std::string("Pr\xC3\xA9visions") : "Pr\xC3\xA9visions \xC2\xB7 " + meteo.City();
     const size_t n = static_cast<size_t>(previsions.hourCount);
-    // Le commentaire du modèle, écrit au bas du panneau. Une ouverture sur deux, il parle
-    // de demain (get_forecast) ; l'autre, du risque de pluie des prochaines heures (get_rain).
-    // Les deux outils relisent les prévisions que l'on vient d'obtenir : pas de seconde requête.
+    // La ligne du baromètre : la pression mesurée par la carte et sa tendance sur trois
+    // heures. Sans tendance (première heure après le démarrage), la pression seule ; sans
+    // capteur, pas de ligne.
+    using companion::sensors::PressureTendency;
+    const companion::sensors::PressureTrend& barometre = ambiance.Barometer();
+    const PressureTendency tendance = barometre.Tendency();
+    CompanionScreen::ForecastBarometer ligneBarometre;
+    if (barometre.CurrentHpa() > 0.0f)
+    {
+        ligneBarometre.pressure = std::to_string(std::lround(barometre.CurrentHpa())) + " hPa";
+        ligneBarometre.trend = MotTendance(tendance);
+        ligneBarometre.direction =
+            tendance == PressureTendency::FallingFast || tendance == PressureTendency::Falling ? -1 :
+            tendance == PressureTendency::RisingFast || tendance == PressureTendency::Rising ? 1 : 0;
+    }
+
+    // Le commentaire du modèle, écrit au bas du panneau. D'une ouverture à l'autre, il parle
+    // de demain (get_forecast), du risque de pluie des prochaines heures (get_rain), puis du
+    // baromètre (get_pressure) quand sa tendance est connue. Les deux premiers outils
+    // relisent les prévisions que l'on vient d'obtenir : pas de seconde requête.
     static int ouvertures = 0;
-    const char* demande = ouvertures++ % 2 == 0 ? "<intent=prevision>" : "<intent=parapluie>";
+    const int sujets = tendance == companion::sensors::PressureTendency::Unknown ? 2 : 3;
+    const int sujet = ouvertures++ % sujets;
+    const char* demande = sujet == 0 ? "<intent=prevision>" : sujet == 1 ? "<intent=parapluie>" : "<intent=barometre>";
     const uint64_t graine = static_cast<uint64_t>(esp_timer_get_time()) | 1;
     const AgentAnswer commentaire = agent.Run(demande, /*temperature*/ 0.8f, /*topP*/ 0.9f, graine);
     if (!commentaire.success)
@@ -1536,8 +1597,9 @@ static void AfficherPrevisions(AgentRuntime& agent)
     }
 
     const std::string pied = commentaire.success ? commentaire.text : std::string("Touche l'\xC3\xA9" "cran pour revenir.");
-    ecran.ShowForecast(titre, titreTemperature, std::span<const int32_t>(temperatures, n), titrePluie,
-                       std::span<const int32_t>(pluies, n), heures, lignes, pied, SurReveil, kDemandeReveil);
+    ecran.ShowForecast(meteo.City(), titreTemperature, std::span<const int32_t>(temperatures, n), titrePluie,
+                       std::span<const int32_t>(pluies, n), heures, lignes, ligneBarometre, pied, SurReveil,
+                       kDemandeReveil);
     printf("TUILE|%s|%s|%d outil(s)\n", commentaire.transcript.c_str(), pied.c_str(), commentaire.toolCalls);
 
     // Le log ne contient ni la ville ni la position.
@@ -1545,9 +1607,10 @@ static void AfficherPrevisions(AgentRuntime& agent)
            titrePluie);
     for (int jour = 0; jour < previsions.dayCount; jour++)
     {
-        printf("|%s %s %s", lignes[jour].day.c_str(), lignes[jour].summary.c_str(), lignes[jour].values.c_str());
+        printf("|%s %s %d/%d %d %%", lignes[jour].day.c_str(), MotMeteo(lignes[jour].kind.c_str()), lignes[jour].low,
+               lignes[jour].high, lignes[jour].rainPercent);
     }
-    printf("\n");
+    printf("|barometre %s %s\n", ligneBarometre.pressure.c_str(), ligneBarometre.trend.c_str());
 }
 
 // ---------------------------------------------------------------------------

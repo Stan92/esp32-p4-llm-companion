@@ -9,7 +9,7 @@ Il pleut et il fait <TEMP_EXT> : prends {un|ton} parapluie !
 {Il pleut dehors|La pluie tombe}. {Parapluie obligatoire|Sors couvert} !
 <TEMP_EXT> et de la pluie : {prends de quoi te couvrir|un imperméable ne sera pas de trop}.
 {Ça mouille|Il pleut}, {emporte un parapluie|mets une capuche}.
-Avant de sortir : parapluie{, il pleut|, ça tombe fort|} !
+Avant de sortir : parapluie{, il pleut|, ça mouille|} !
 
 [neige]
 Il neige et il fait <TEMP_EXT> : {couvre-toi bien|sors bien couvert} !
@@ -31,7 +31,7 @@ Avant de sortir : {regarde le ciel|écoute}, l'orage est là.
 {Il y a du brouillard|Le brouillard est là} : {sois prudent|fais attention} sur la route.
 Brouillard et <TEMP_EXT> : {roule doucement|prends ton temps}.
 {On n'y voit pas grand-chose|C'est bouché} dehors, {prudence|sois prudent}.
-{Temps brumeux|Brouillard épais}, {allume tes feux|sois bien visible} si tu roules.
+{Temps brumeux|Brouillard dehors}, {allume tes feux|sois bien visible} si tu roules.
 {Pars un peu plus tôt|Prévois un peu de marge}, il y a du brouillard.
 Avant de sortir : {prudence|attention}, la visibilité est mauvaise.
 
@@ -56,7 +56,7 @@ Avant de sortir : {de l'eau|une gourde}, il fait chaud.
 # Temps sec, entre les deux.
 [doux]
 Il fait <TEMP_EXT>, {rien de spécial à prévoir|tu peux sortir tranquille}.
-{Temps agréable|Temps calme} dehors, <TEMP_EXT>. {Bonne sortie|Profites-en} !
+{Temps agréable|Temps correct} dehors, <TEMP_EXT>. {Bonne sortie|Profites-en} !
 <TEMP_EXT> et pas de pluie : {une petite veste suffit|rien à signaler}.
 {Tout va bien dehors|Rien à signaler}, il fait <TEMP_EXT>.
 {Tu peux y aller|Tu peux sortir}, il fait <TEMP_EXT> et il ne pleut pas.

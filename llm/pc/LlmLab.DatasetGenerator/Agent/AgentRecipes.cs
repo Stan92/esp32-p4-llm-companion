@@ -27,7 +27,8 @@ public static class AgentRecipes
 {
     /// <summary>
     /// Une recette par intention : les sept de <see cref="IntentCatalog.All"/>, <c>aerer</c> qui
-    /// enchaîne deux outils, et les deux intentions des prévisions (<c>prevision</c>, <c>parapluie</c>).
+    /// enchaîne deux outils, les deux intentions des prévisions (<c>prevision</c>, <c>parapluie</c>)
+    /// et le baromètre (<c>barometre</c>).
     /// </summary>
     public static IReadOnlyList<AgentRecipe> All { get; } =
     [
@@ -49,6 +50,9 @@ public static class AgentRecipes
         // Les prévisions (tuile « Prévisions » de la carte) : demain, puis le risque de pluie.
         new(new PrevisionIntent(), [ToolCatalog.GetForecast]),
         new(new ParapluieIntent(), [ToolCatalog.GetRain]),
+
+        // Le baromètre de la carte : la tendance de la pression, sans réseau.
+        new(new BarometreIntent(), [ToolCatalog.GetPressure]),
     ];
 
     /// <summary>Les intentions du mode agent (pour vérifier les gabarits et juger les réponses).</summary>
