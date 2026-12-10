@@ -28,7 +28,7 @@ namespace companion::audio {
         PomodoroDone,   // le Pomodoro est terminé : quatre notes, plus posées
         AirAlert,       // alerte sur l'air : deux notes douces
         Feedback,       // une note brève : fait entendre le volume pendant qu'on le règle
-        Alarm,          // le réveil : une phrase de neuf notes, que l'appelant répète tant qu'il sonne
+        Alarm,          // le réveil : un air d'une douzaine de secondes, que l'appelant relance tant qu'il sonne
     };
 
     class SoundService
@@ -51,6 +51,13 @@ namespace companion::audio {
         // de sons en retard).
         void Play(Sound sound);
 
+        // Coupe le son en cours (en un cinquième de seconde) et oublie ceux qui attendaient.
+        // Sert au réveil : sa mélodie est longue, elle doit se taire dès qu'on le lui dit.
+        void Stop();
+
+        // true pendant qu'un son est joué ou attend de l'être.
+        bool Busy() const { return busy_; }
+
         // Change le volume, de 0 (muet : Play() ne joue plus rien) à 100. Le nouveau
         // volume vaut dès le prochain son. Peut être appelée depuis n'importe quelle tâche.
         void SetVolume(int volume);
@@ -66,6 +73,8 @@ namespace companion::audio {
         int16_t* buffer_ = nullptr;   // les échantillons du son en cours (PSRAM)
         volatile uint32_t played_ = 0;
         std::atomic<int> volume_{kVolume};   // lu par la tâche du son, écrit par les autres
+        std::atomic<bool> stop_{false};      // demande de se taire, lue par la tâche du son
+        std::atomic<bool> busy_{false};      // un son est demandé ou en cours
 
         static void Task(void* self);   // le corps de la tâche
         void PlayNow(Sound sound);      // fabrique et envoie un son (dans la tâche)

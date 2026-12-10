@@ -29,13 +29,32 @@ namespace companion::audio {
         constexpr Note kPomodoroDone[] = {{0, 60}, {523, 160}, {659, 160}, {784, 160}, {1047, 420}};
         constexpr Note kAirAlert[] = {{0, 60}, {698, 180}, {0, 40}, {523, 300}};
         constexpr Note kFeedback[] = {{0, 60}, {784, 140}};
-        // Le réveil : l'accord de do majeur monte (mi5, sol5, do6, mi6), une respiration,
-        // puis la phrase redescend et se pose sur le do6 (ré6 = 1175, mi6 = 1319).
-        constexpr Note kAlarm[] = {{0, 60},     {659, 170},  {784, 170}, {1047, 170}, {1319, 340},
-                                   {0, 110},    {1175, 170}, {1047, 170}, {784, 170}, {1047, 480}};
+        // Le réveil : « When the Saints Go Marching In », air traditionnel de La
+        // Nouvelle-Orléans, en do majeur (ré5 = 587). Les durées se comptent en temps :
+        // kBeat millisecondes par temps, la mesure en compte quatre. Une note tenue est
+        // raccourcie d'un demi-temps de silence quand la même note revient juste après.
+        constexpr int kBeat = 190;
+        constexpr int kDo = 523, kRe = 587, kMi = 659, kFa = 698, kSol = 784;
+        constexpr Note kAlarm[] = {
+            {0, 60},
+            // Les trois premières phrases partent des trois mêmes notes.
+            {kDo, kBeat}, {kMi, kBeat}, {kFa, kBeat}, {kSol, 4 * kBeat}, {0, kBeat},
+            {kDo, kBeat}, {kMi, kBeat}, {kFa, kBeat}, {kSol, 4 * kBeat}, {0, kBeat},
+            {kDo, kBeat}, {kMi, kBeat}, {kFa, kBeat}, {kSol, 2 * kBeat}, {kMi, 2 * kBeat},
+            {kDo, 2 * kBeat}, {kMi, 2 * kBeat}, {kRe, 4 * kBeat}, {0, kBeat},
+            // La seconde moitié redescend, remonte au sol, puis conclut sur le do.
+            {kMi, kBeat - 20}, {0, 20}, {kMi, kBeat}, {kRe, kBeat}, {kDo, 3 * kBeat - 20}, {0, 20}, {kDo, kBeat},
+            {kMi, 2 * kBeat}, {kSol, 2 * kBeat - 20}, {0, 20}, {kSol, kBeat}, {kFa, 3 * kBeat}, {0, 2 * kBeat},
+            {kMi, kBeat}, {kFa, kBeat}, {kSol, 2 * kBeat}, {kMi, 2 * kBeat},
+            {kDo, 2 * kBeat}, {kRe, 2 * kBeat}, {kDo, 4 * kBeat}};
 
-        // La plus longue mélodie (le réveil) dure un peu plus de deux secondes : on en prévoit trois.
-        constexpr size_t kBufferSamples = 3 * ToneSynth::kSampleRate;
+        // La plus longue mélodie (le réveil) dure douze secondes : on en prévoit quatorze
+        // (600 Ko, en PSRAM).
+        constexpr size_t kBufferSamples = 14 * ToneSynth::kSampleRate;
+
+        // Un son part vers le haut-parleur par tranches d'un cinquième de seconde : entre
+        // deux tranches, on regarde si l'on a demandé le silence.
+        constexpr size_t kChunkSamples = ToneSynth::kSampleRate / 5;
 
         // Deux sons en attente au plus.
         constexpr int kQueueLength = 2;
@@ -112,7 +131,21 @@ namespace companion::audio {
         }
 
         // Délai d'attente 0 : si la file est pleine, on abandonne sans bloquer.
-        xQueueSend(static_cast<QueueHandle_t>(queue_), &sound, 0);
+        if (xQueueSend(static_cast<QueueHandle_t>(queue_), &sound, 0) == pdTRUE)
+        {
+            busy_ = true;
+        }
+    }
+
+    void SoundService::Stop()
+    {
+        if (!ready_)
+        {
+            return;
+        }
+
+        xQueueReset(static_cast<QueueHandle_t>(queue_));   // les sons en attente sont oubliés
+        stop_ = true;                                      // celui qui joue s'arrête à sa prochaine tranche
     }
 
     void SoundService::SetVolume(int volume)
@@ -138,6 +171,7 @@ namespace companion::audio {
     {
         auto codec = static_cast<esp_codec_dev_handle_t>(codec_);
         const int64_t start = esp_timer_get_time();
+        stop_ = false;   // une demande de silence visait le son précédent, pas celui-ci
 
         // 1. Fabriquer les échantillons de la mélodie.
         const size_t samples = ToneSynth::Render(MelodyFor(sound), kAmplitude, std::span<int16_t>(buffer_, kBufferSamples));
@@ -153,9 +187,14 @@ namespace companion::audio {
         {
             esp_codec_dev_set_out_vol(codec, volume_);
 
-            // 3. Envoyer. L'appel ne rend la main que lorsque tout est parti : c'est lui
-            //    qui dure le temps de la mélodie. La longueur est en OCTETS (2 par échantillon).
-            result = esp_codec_dev_write(codec, buffer_, static_cast<int>(samples * sizeof(int16_t)));
+            // 3. Envoyer, tranche par tranche. Chaque appel ne rend la main que lorsque sa
+            //    tranche est partie : la boucle dure le temps de la mélodie, sauf si l'on
+            //    demande le silence en route. La longueur est en OCTETS (2 par échantillon).
+            for (size_t sent = 0; sent < samples && result == ESP_CODEC_DEV_OK && !stop_; sent += kChunkSamples)
+            {
+                const size_t count = samples - sent < kChunkSamples ? samples - sent : kChunkSamples;
+                result = esp_codec_dev_write(codec, buffer_ + sent, static_cast<int>(count * sizeof(int16_t)));
+            }
 
             // Les derniers échantillons sont encore en route : on leur laisse le temps de
             // sortir avant d'éteindre l'amplificateur.
@@ -167,6 +206,9 @@ namespace companion::audio {
         {
             played_ = played_ + 1;
         }
+
+        // Plus rien n'attend dans la file : le service est de nouveau libre.
+        busy_ = uxQueueMessagesWaiting(static_cast<QueueHandle_t>(queue_)) > 0;
 
         printf("SON|%s|%u echantillons|%d ms|%s\n", NameOf(sound), static_cast<unsigned>(samples),
                static_cast<int>((esp_timer_get_time() - start) / 1000), result == ESP_CODEC_DEV_OK ? "ok" : "ECHEC");

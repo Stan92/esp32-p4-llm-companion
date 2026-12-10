@@ -185,6 +185,7 @@ Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llam
 
 ## Limites
 
+- Sans le capteur BME680, la carte fonctionne quand même : les tuiles Air et Courbes sont grisées, la page web le signale, et il n'y a ni baromètre ni alerte sur l'air. Le capteur n'est cherché qu'au démarrage.
 - Le modèle ne parle que français, et seulement des onze sujets pour lesquels il a été entraîné.
 - Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.
 - Les seuils de qualité de l'air sont des réglages de départ, pas encore validés sur la durée ; un BME680 neuf demande plusieurs jours de rodage.

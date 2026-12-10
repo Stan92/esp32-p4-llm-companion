@@ -146,11 +146,12 @@ static constexpr int kDemandeReglages = -6;
 
 // Le réveil : on a touché l'heure de la barre d'état (ouvrir le panneau), changé une valeur
 // du panneau, refermé le panneau ; puis les deux boutons de l'écran de sonnerie.
-static constexpr int kDemandeAlarmeOuvrir = -7;
-static constexpr int kDemandeAlarmeChange = -8;
-static constexpr int kDemandeAlarmeFermer = -9;
-static constexpr int kDemandeAlarmeArret = -10;
-static constexpr int kDemandeAlarmeReport = -11;
+// (Numéros à partir de -21 : -10 sert déjà à dire « aucune tuile ».)
+static constexpr int kDemandeAlarmeOuvrir = -21;
+static constexpr int kDemandeAlarmeChange = -22;
+static constexpr int kDemandeAlarmeFermer = -23;
+static constexpr int kDemandeAlarmeArret = -24;
+static constexpr int kDemandeAlarmeReport = -25;
 
 // Un cas du contrôle de démarrage : la demande à donner au modèle, et ce que les FAUX outils
 // rendront s'il les appelle. (Les tuiles, elles, n'utilisent que de vrais outils.)
@@ -298,6 +299,11 @@ static companion::tools::RainTool vraiPluie(meteo);           // get_rain : le r
 
 // Le capteur d'ambiance BME680 (température, humidité, qualité de l'air) et son outil.
 static companion::sensors::EnvironmentService ambiance;
+// false : le capteur n'a pas répondu au démarrage (il n'est pas branché). La carte
+// fonctionne quand même : les tuiles Air et Courbes sont alors hors service, la phrase
+// d'accueil est écrite par le code et la page web le signale.
+static bool capteurPresent = false;
+static bool mesureConnue = false;   // true dès que le capteur a donné une première mesure
 static companion::tools::EnvironmentTool vraiAir(ambiance);
 static companion::tools::PressureTool vraiPression(ambiance);   // get_pressure : le baromètre
 
@@ -1200,6 +1206,7 @@ static void SuivreCapteur()
     // La mesure est gardée pour l'alerte d'aération, examinée par Surveiller().
     derniereMesure = mesure;
     nouvelleMesure = true;
+    mesureConnue = true;
 
     // L'historique des courbes : une mesure toutes les 5 minutes (toutes les 10 secondes
     // pendant l'essai, pour voir une courbe sans attendre). La première attend une minute
@@ -2119,9 +2126,15 @@ static void AppliquerAlarme(const companion::tools::AlarmSettings& reglage)
         return;
     }
 
+    const bool sonnait = alarme.Ringing();
     alarme.Set(reglage);
     alarmeASauver = true;
-    ecran.HideRinging();   // Set() fait taire une sonnerie en cours : son écran s'en va avec
+    if (sonnait)
+    {
+        // Set() fait taire une sonnerie en cours : son écran et sa mélodie s'en vont avec.
+        ecran.HideRinging();
+        sons.Stop();
+    }
     ecran.SetAlarmArmed(alarme.Settings().enabled && alarme.Settings().days != 0);
     PublierReglagesWeb();
 }
@@ -2191,7 +2204,7 @@ static void SuivreAlarme()
         return;   // pas d'heure, pas de réveil
     }
 
-    static int64_t dernierSon = 0;   // quand la mélodie a été lancée pour la dernière fois
+    static int silence = 0;   // secondes écoulées depuis la fin de la mélodie
     using companion::tools::AlarmEvent;
     const AlarmEvent evenement = alarme.Update(maintenant);
     if (evenement == AlarmEvent::Ring)
@@ -2200,23 +2213,25 @@ static void SuivreAlarme()
         QuitterVeille();
         ecran.ShowRinging(horloge.FormatTime(meteo.UtcOffsetSeconds()), horloge.FormatDate(meteo.UtcOffsetSeconds()),
                           SurAlarme, kDemandeAlarmeArret, kDemandeAlarmeReport);
-        dernierSon = 0;
+        silence = 2;   // la mélodie part tout de suite
         printf("REVEIL|sonne|%s\n", horloge.FormatTime(meteo.UtcOffsetSeconds()).c_str());
     }
     else if (evenement == AlarmEvent::Timeout)
     {
         ecran.HideRinging();
+        sons.Stop();
         printf("REVEIL|arret sans reponse\n");
     }
 
     if (alarme.Ringing())
     {
-        // La mélodie dure un peu plus de deux secondes : on la relance toutes les trois
-        // secondes. Tant que le réveil sonne, l'écran ne retourne pas en veille.
+        // La mélodie dure douze secondes : on la relance deux secondes après sa fin.
+        // Tant que le réveil sonne, l'écran ne retourne pas en veille.
         secondesSansDemande = 0;
-        if (maintenant - dernierSon >= 3)
+        silence = sons.Busy() ? 0 : silence + 1;
+        if (silence >= 2)
         {
-            dernierSon = maintenant;
+            silence = 0;
             sons.Play(companion::audio::Sound::Alarm);
         }
     }
@@ -2236,6 +2251,7 @@ static void RepondreAlarme(bool reporter)
     }
 
     ecran.HideRinging();
+    sons.Stop();   // la mélodie se tait tout de suite, sans aller au bout
     printf("REVEIL|%s\n", reporter ? "reporte de 10 min" : "arrete");
 }
 
@@ -2336,8 +2352,10 @@ static void AppliquerChangementWeb()
     }
 }
 
-// Recopie les mesures du moment pour la page web. Appelée à chaque nouvelle mesure, par
-// la tâche principale ; le serveur web lira cette copie quand un navigateur la demandera.
+// Recopie les mesures du moment pour la page web. Appelée à chaque nouvelle mesure et, de
+// toute façon, toutes les dix secondes (sans capteur il n'y a jamais de mesure, mais la
+// page doit quand même connaître le nom de la carte, le lieu et l'heure), par la tâche
+// principale ; le serveur web lira cette copie quand un navigateur la demandera.
 static void ActualiserEtatWeb()
 {
     using companion::sensors::PressureTendency;
@@ -2347,7 +2365,8 @@ static void ActualiserEtatWeb()
     companion::web::WebStatus etat;
     etat.name = NomCarte();
     etat.city = meteo.City();
-    etat.measured = true;
+    etat.sensor = capteurPresent;
+    etat.measured = mesureConnue;
     etat.temperatureTenths = derniereMesure.temperatureTenths;
     etat.humidity = derniereMesure.humidity;
     // Pendant la mise en chauffe du capteur de gaz, le niveau n'est pas encore fiable.
@@ -2372,6 +2391,12 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
     AppliquerChangementWeb();
     SynchroniserAlarme();
     SuivreAlarme();
+
+    static int passages = 0;
+    if (passages++ % 10 == 0)
+    {
+        ActualiserEtatWeb();
+    }
 
     // 0. Le capteur d'ambiance : Tick() lance une mesure toutes les 10 secondes et lit son
     //    résultat au passage suivant, sans jamais bloquer.
@@ -2731,6 +2756,17 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
     if (demande.tuile == kTuileReglages)
     {
         OuvrirReglages();
+        ecran.SetBusy(false);
+        return;
+    }
+
+    if (demande.tuile == kDemandeAccueil && !capteurPresent)
+    {
+        // Le premier mot de la carte parle d'habitude de l'air de la pièce. Sans capteur,
+        // c'est le code qui dit bonjour, et qui explique les deux tuiles pâles.
+        tuileAffichee = kAucuneTuile;
+        ecran.ShowPhrase("Bonjour ! Mon capteur d'ambiance n'est pas branch\xC3\xA9.");
+        ecran.ShowCaption("");
         ecran.SetBusy(false);
         return;
     }
@@ -3132,7 +3168,8 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
     // Le capteur d'ambiance, sur le bus I2C de la carte (celui du tactile). S'il est absent,
     // la carte continue : la tuile Air le dira.
-    if (ambiance.Init(bsp_i2c_get_handle()))
+    capteurPresent = ambiance.Init(bsp_i2c_get_handle());
+    if (capteurPresent)
     {
         // Une première mesure tout de suite, pour que la phrase d'accueil ait des valeurs :
         // on la lance, on lui laisse le temps de se faire, on la lit.
@@ -3216,6 +3253,12 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
     // Le compagnon est prêt : les tuiles apparaissent.
     ecran.ShowTiles(kTuiles, SurTuile);
+    if (!capteurPresent)
+    {
+        // Sans capteur, ces deux tuiles n'ont rien à montrer.
+        ecran.SetTileEnabled(kTuileAir, false);
+        ecran.SetTileEnabled(kTuileCourbes, false);
+    }
     ecran.ShowWifiButton(SurBoutonWifi, kDemandeWifi);
     ecran.ShowClockButton(SurAlarme, kDemandeAlarmeOuvrir);   // un appui sur l'heure : le réveil
     ecran.SetAlarmArmed(alarme.Settings().enabled && alarme.Settings().days != 0);
