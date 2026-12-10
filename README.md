@@ -14,10 +14,10 @@ Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quant
 |---|---|
 | Taille du modèle | 1,25 million de paramètres, 1,4 Mo en int8 |
 | Choix du bon outil | 100 % sur 4 000 demandes absentes du corpus d'entraînement (mêmes intentions, autres valeurs) |
-| Phrases correctes | 100 % sur ces mêmes demandes |
+| Phrases correctes | 99,8 % sur ces mêmes demandes |
 | Temps de réponse sur la carte | 0,6 à 0,75 s par demande, appel d'outil compris |
 | Démarrage | écran utilisable 3 s après la mise sous tension |
-| Carte et PC | mêmes outils, mêmes arguments et mêmes phrases sur les 27 demandes de contrôle |
+| Carte et PC | mêmes outils, mêmes arguments et mêmes phrases sur les 29 demandes de contrôle |
 | Tests | 445 tests automatiques côté C# |
 
 Une « phrase correcte » est une phrase que le jeu de données aurait pu produire pour ces valeurs : le banc d'évaluation vérifie chaque réponse, il ne se contente pas de mesurer une ressemblance.
@@ -101,15 +101,15 @@ Le C# sert de référence : chaque brique du moteur y est écrite et testée d'a
 Les fichiers du modèle et les jeux de données ne sont pas dans le dépôt. Pour les refaire, depuis `llm/pc` :
 
 ```
-dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v2-agent
+dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v3-agent
 ```
 
 puis, sur une machine avec PyTorch et [llama2.c](https://github.com/karpathy/llama2.c) (les scripts de `training/` décrivent leur usage en tête de fichier) :
 
 ```
-COMPANION_NAME=companion-v2-agent bash prepare_companion.sh 512
-COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v2-agent FOREGROUND=1 bash train_companion.sh companion-v2-agent-mask 512 128 6 8 8 6000 64 128 32
-PYTHONPATH=. python export_q8.py companion-v2-agent-mask
+COMPANION_NAME=companion-v3-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v3-agent FOREGROUND=1 bash train_companion.sh companion-v3-agent-mask 512 128 6 8 8 6000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v3-agent-mask
 ```
 
 L'architecture est celle de llama2.c (dimension 128, 6 couches, 8 têtes, vocabulaire de 512 tokens), quantifiée en int8 : 1,4 Mo.

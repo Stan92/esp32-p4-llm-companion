@@ -16,18 +16,18 @@
 //   -e <entier>    nombre d'erreurs détaillées à afficher (défaut : 15)
 //
 // Banc du mode agent (module 4) : la boucle complète avec de faux outils.
-//   dotnet run -c Release --project LlmLab.Evaluation -- -f agent -m models/companion-v2-final/companion-v2-final.bin -x simd
+//   dotnet run -c Release --project LlmLab.Evaluation -- -f agent -m models/companion-v3-final/companion-v3-final.bin -x simd
 //   -f agent       format agent (jeu de test par défaut : training\data\companion-agent\test.txt)
 //   -g <réglage>   décodage contraint : none (aucun), digits (défaut : appels valides, argument libre)
 //                  ou exact (l'argument est imposé par la demande)
 //
 // Contrôle carte / PC de l'agent (module 5) : rejoue en C# chaque ligne AGENT| d'un journal de la carte.
-//   dotnet run -c Release --project LlmLab.Evaluation -- -c sortie.log -m models/companion-v2-final-q8/companion-v2-final-q8.bin
+//   dotnet run -c Release --project LlmLab.Evaluation -- -c sortie.log -m models/companion-v3-final-q8/companion-v3-final-q8.bin
 //   (le MÊME modèle que celui flashé sur la carte ; température 0, grammaire exacte, comme la carte)
 //
 // Autre usage (module 4, étape 5) : vérifier que le C# découpe les lignes du mode agent en
 // tokens exactement comme sentencepiece l'a fait à l'entraînement :
-//   dotnet run --project LlmLab.Evaluation -- -k models/companion-v2-agent-mask/tokcheck.tsv -z models/companion-v2-agent-mask/tok512.bin
+//   dotnet run --project LlmLab.Evaluation -- -k models/companion-v3-agent-mask/tokcheck.tsv -z models/companion-v3-agent-mask/tok512.bin
 //
 // Code de sortie : 0 si au moins 95 % des réponses sont valides (critère du module 2), 2 sinon.
 

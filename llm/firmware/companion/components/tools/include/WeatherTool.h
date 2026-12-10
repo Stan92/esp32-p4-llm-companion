@@ -4,6 +4,11 @@
 // Même principe que les outils de RealTools.h : une fine enveloppe autour d'un
 // service. Elle rend au modèle « meteo=pluie;temp_ext=9 ».
 //
+// Le modèle connaît sept mots de météo : les six du service (soleil, nuages, pluie,
+// neige, orage, brouillard) et « nuit », le ciel dégagé quand il fait nuit. Sans ce
+// septième mot, il annoncerait « grand soleil » à 23 heures. C'est ici que la
+// traduction se fait : « soleil » de nuit devient « nuit ».
+//
 // Deux précautions :
 //   - la température est BORNÉE à la plage vue par le modèle à l'entraînement
 //     (-20 à 45 degrés) : hors de cette plage, il répond faux sans prévenir ;
@@ -40,7 +45,8 @@ namespace companion::tools {
 
             // std::clamp(valeur, min, max) ≈ Math.Clamp.
             const int temperature = std::clamp(now.temperature, kMinOutdoorTemperature, kMaxOutdoorTemperature);
-            return "meteo=" + now.kind + ";temp_ext=" + std::to_string(temperature);
+            const std::string kind = (now.kind == "soleil" && !now.isDay) ? "nuit" : now.kind;
+            return "meteo=" + kind + ";temp_ext=" + std::to_string(temperature);
         }
 
     private:

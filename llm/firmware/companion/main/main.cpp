@@ -388,6 +388,9 @@ static const Scenario kCasControle[] = {
     {"<intent=sortie>",                                          "meteo=soleil;temp_ext=37",  "ok",                      "ok"},
     {"<intent=sortie;meteo=soleil;temp_ext=2>",                  "ok",                        "ok",                      "ok"},
     {"<intent=sortie>",                                          "meteo=nuages;temp_ext=12",  "ok",                      "ok"},
+    // Le ciel dégagé de nuit : un mot de météo à part, sans soleil dans la phrase.
+    {"<intent=meteo>",                                           "meteo=nuit;temp_ext=11",    "ok",                      "ok"},
+    {"<intent=sortie>",                                          "meteo=nuit;temp_ext=3",     "ok",                      "ok"},
     {"<intent=air_etat>",                                        "ok",                        "temp=22;hum=45;cov=bas",  "ok"},
     {"<intent=air_etat;temp=26;hum=27;cov=haut>",                "ok",                        "ok",                      "ok"},
     {"<intent=air_conseil>",                                     "ok",                        "temp=31;hum=50;cov=haut", "ok"},

@@ -16,10 +16,10 @@ The project covers the whole chain: tokenizer, transformer, training, int8 quant
 |---|---|
 | Model size | 1.25 million parameters, 1.4 MB in int8 |
 | Right tool chosen | 100% on 4,000 requests absent from the training corpus (same intents, other values) |
-| Correct sentences | 100% on the same requests |
+| Correct sentences | 99.8% on the same requests |
 | Response time on the board | 0.6 to 0.75 s per request, tool call included |
 | Boot | screen usable 3 s after power-on |
-| Board vs PC | same tools, same arguments and same sentences on the 27 check requests |
+| Board vs PC | same tools, same arguments and same sentences on the 29 check requests |
 | Tests | 445 automated tests on the C# side |
 
 A "correct sentence" is one the dataset could have produced for those values: the evaluation bench checks every answer, it does not just measure similarity.
@@ -103,15 +103,15 @@ The C# code is the reference: each building block of the engine is written and t
 The model files and the datasets are not in the repository. To rebuild them, from `llm/pc`:
 
 ```
-dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v2-agent
+dotnet run --project LlmLab.DatasetGenerator -- -n 120000 -s 42 -f agent -o training/data/companion-v3-agent
 ```
 
 then, on a machine with PyTorch and [llama2.c](https://github.com/karpathy/llama2.c) (each script in `training/` documents its usage in its header):
 
 ```
-COMPANION_NAME=companion-v2-agent bash prepare_companion.sh 512
-COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v2-agent FOREGROUND=1 bash train_companion.sh companion-v2-agent-mask 512 128 6 8 8 6000 64 128 32
-PYTHONPATH=. python export_q8.py companion-v2-agent-mask
+COMPANION_NAME=companion-v3-agent bash prepare_companion.sh 512
+COMPANION_MASK=1 COMPANION_DATA_DIR=~/llm/data/companion-v3-agent FOREGROUND=1 bash train_companion.sh companion-v3-agent-mask 512 128 6 8 8 6000 64 128 32
+PYTHONPATH=. python export_q8.py companion-v3-agent-mask
 ```
 
 The architecture is that of llama2.c (dimension 128, 6 layers, 8 heads, 512-token vocabulary), quantized to int8: 1.4 MB.
