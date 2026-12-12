@@ -125,7 +125,7 @@ namespace companion::ui {
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
         lv_image_dsc_t iconWifi = {};
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
-        lv_image_dsc_t iconSettings[6] = {};  // les lignes des réglages, de haut en bas
+        lv_image_dsc_t iconSettings[7] = {};  // les lignes des réglages, de haut en bas
         lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
         lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
         lv_image_dsc_t iconBarometer = {};
@@ -323,6 +323,7 @@ namespace companion::ui {
         DescribeIcon(iconSettings[3], icons::kMoon, icons::kMoonSize);
         DescribeIcon(iconSettings[4], icons::kScreen, icons::kScreenSize);
         DescribeIcon(iconSettings[5], icons::kGlobe, icons::kGlobeSize);
+        DescribeIcon(iconSettings[6], icons::kPerson, icons::kPersonSize);
         DescribeIcon(iconChevron, icons::kChevron, icons::kChevronSize);
         DescribeIcon(iconWeather[0], icons::kDaySun, icons::kDaySunSize);
         DescribeIcon(iconWeather[1], icons::kDayCloud, icons::kDayCloudSize);
@@ -1998,12 +1999,12 @@ namespace companion::ui {
         constexpr int kSettingsPad = 14;             // marge intérieure de la carte, à gauche et à droite
         constexpr int kSettingsChip = 34;            // la pastille carrée qui porte l'icône
         constexpr int kSettingsTextX = kSettingsPad + kSettingsChip + 10;   // où commencent les mots
-        constexpr int kSettingsSliderRow = 70;       // hauteur d'une ligne à curseur
-        constexpr int kSettingsValueRow = 58;        // hauteur d'une ligne à bouton ou à interrupteur
+        constexpr int kSettingsSliderRow = 60;       // hauteur d'une ligne à curseur
+        constexpr int kSettingsValueRow = 50;        // hauteur d'une ligne à bouton ou à interrupteur
         constexpr int kSettingsControlHeight = 36;   // hauteur d'un bouton de durée
         constexpr int kSettingsDurationWidth = 84;   // sa largeur : de quoi écrire « Jamais » et la pointe
         constexpr int kSettingsKnob = 18;            // diamètre du bouton rond d'un curseur
-        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 4 * kSettingsValueRow + 5;   // + 5 filets
+        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 5 * kSettingsValueRow + 6;   // + 6 filets
 
         // Le panneau « Page web » : le code QR dans un carré blanc, au milieu d'une carte.
         constexpr int kWebCardHeight = 300;
@@ -2166,7 +2167,7 @@ namespace companion::ui {
         lv_obj_center(CreateLabel(done, fontSmallBold, kColorBackground, "Termin\xC3\xA9"));
         lv_obj_add_event_cb(done, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
 
-        // --- La carte : les six lignes. Tout ce qui suit se place par rapport à elle. ---
+        // --- La carte : les sept lignes. Tout ce qui suit se place par rapport à elle. ---
         lv_obj_t* card = CreateBox(settings_, kColorCard, 16);
         lv_obj_set_size(card, kContentWidth, kSettingsCardHeight);
         lv_obj_set_pos(card, kMargin, kSettingsCardY);
@@ -2179,9 +2180,9 @@ namespace companion::ui {
         // Ligne 1 : le volume.
         int y = 0;
         CreateChip(card, y, kSettingsSliderRow, iconSettings[0]);
-        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Volume"), kSettingsTextX, y + 12);
+        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Volume"), kSettingsTextX, y + 8);
         volumeValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
-        volumeSlider_ = CreateSlider(card, sliderX, y + 46, sliderWidth, 0, 100);
+        volumeSlider_ = CreateSlider(card, sliderX, y + 40, sliderWidth, 0, 100);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeChanged, LV_EVENT_VALUE_CHANGED, this);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeReleased, LV_EVENT_RELEASED, this);
         y += kSettingsSliderRow;
@@ -2189,9 +2190,9 @@ namespace companion::ui {
 
         // Ligne 2 : la luminosité.
         CreateChip(card, y, kSettingsSliderRow, iconSettings[1]);
-        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Luminosit\xC3\xA9"), kSettingsTextX, y + 12);
+        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Luminosit\xC3\xA9"), kSettingsTextX, y + 8);
         brightnessValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
-        brightnessSlider_ = CreateSlider(card, sliderX, y + 46, sliderWidth, kMinBrightness, 100);
+        brightnessSlider_ = CreateSlider(card, sliderX, y + 40, sliderWidth, kMinBrightness, 100);
         lv_obj_add_event_cb(brightnessSlider_, OnBrightnessChanged, LV_EVENT_VALUE_CHANGED, this);
         y += kSettingsSliderRow;
         CreateDivider(card, y++);
@@ -2220,7 +2221,16 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 6 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
+        // Ligne 6 : le détecteur de mouvement rallume l'écran et le garde allumé tant que
+        // quelqu'un bouge devant lui. Sans détecteur branché, l'interrupteur est sans effet.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[6]);
+        motionText_ = CreateRowLabel(card, y, "R\xC3\xA9veil au mouvement");
+        motionSwitch_ = CreateSwitch(card, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
+        lv_obj_add_event_cb(motionSwitch_, OnMotionSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
+
+        // Ligne 7 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
         // ligne répond au doigt et ouvre le panneau du code QR.
         CreateChip(card, y, kSettingsValueRow, iconSettings[5]);
         CreateRowLabel(card, y, "Page web");
@@ -2256,35 +2266,48 @@ namespace companion::ui {
         lv_label_set_text_fmt(brightnessValue_, "%d %%", settingBrightness_.load());
 
         // Alignées à droite dans la carte ; à refaire à chaque fois, la largeur du texte change.
-        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, 14);
-        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, kSettingsSliderRow + 1 + 14);
+        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, 10);
+        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, kSettingsSliderRow + 1 + 10);
 
         // Les deux durées, écrites sur leur bouton.
         SetDurationText(idleValue_, settingIdleSeconds_);
         SetDurationText(offValue_, settingOffSeconds_);
 
-        // L'interrupteur. Veille automatique coupée : la ligne du délai d'extinction pâlit
-        // et ne répond plus au doigt, pour montrer qu'elle ne sert à rien.
+        // L'interrupteur. Veille automatique coupée : les lignes du délai d'extinction et du
+        // réveil au mouvement pâlissent et ne répondent plus au doigt, pour montrer qu'elles
+        // ne servent à rien (un écran qui ne s'endort pas n'a pas à être réveillé).
         const bool automatic = settingAutoStandby_;
         if (automatic)
         {
             lv_obj_add_state(standbySwitch_, LV_STATE_CHECKED);
             lv_obj_add_flag(offButton_, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_flag(motionSwitch_, LV_OBJ_FLAG_CLICKABLE);
         }
         else
         {
             lv_obj_remove_state(standbySwitch_, LV_STATE_CHECKED);
             lv_obj_remove_flag(offButton_, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_remove_flag(motionSwitch_, LV_OBJ_FLAG_CLICKABLE);
         }
 
         const lv_opa_t opacity = automatic ? LV_OPA_COVER : LV_OPA_40;
         lv_obj_set_style_opa(offText_, opacity, 0);
         lv_obj_set_style_opa(offButton_, opacity, 0);
+        lv_obj_set_style_opa(motionText_, opacity, 0);
+        lv_obj_set_style_opa(motionSwitch_, opacity, 0);
+        if (settingWakeOnMotion_)
+        {
+            lv_obj_add_state(motionSwitch_, LV_STATE_CHECKED);
+        }
+        else
+        {
+            lv_obj_remove_state(motionSwitch_, LV_STATE_CHECKED);
+        }
 
         // La page web : son adresse, ou « Sans Wi-Fi » (la ligne ne répond alors plus au doigt).
         const bool online = !web_.address.empty();
         lv_label_set_text(webValue_, online ? web_.address.c_str() : "Sans Wi-Fi");
-        const int webRowY = 2 * kSettingsSliderRow + 3 * kSettingsValueRow + 5;   // sous cinq lignes et cinq filets
+        const int webRowY = 2 * kSettingsSliderRow + 4 * kSettingsValueRow + 6;   // sous six lignes et six filets
         lv_obj_align(webValue_, LV_ALIGN_TOP_RIGHT, -(kSettingsPad + 12 + 6), webRowY + (kSettingsValueRow - 16) / 2);
         if (online)
         {
@@ -2442,6 +2465,12 @@ namespace companion::ui {
         screen->RefreshSettings();
     }
 
+    void CompanionScreen::OnMotionSwitchChanged(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingWakeOnMotion_ = lv_obj_has_state(screen->motionSwitch_, LV_STATE_CHECKED);
+    }
+
     void CompanionScreen::OnSettingsCloseClicked(lv_event_t* event)
     {
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
@@ -2480,6 +2509,7 @@ namespace companion::ui {
         settingIdleSeconds_ = settings.idleSeconds;
         settingAutoStandby_ = settings.autoStandby;
         settingOffSeconds_ = settings.offSeconds;
+        settingWakeOnMotion_ = settings.wakeOnMotion;
         lv_slider_set_value(volumeSlider_, settingVolume_, LV_ANIM_OFF);
         lv_slider_set_value(brightnessSlider_, settingBrightness_, LV_ANIM_OFF);
         RefreshSettings();
@@ -2502,6 +2532,7 @@ namespace companion::ui {
         settings.idleSeconds = settingIdleSeconds_;
         settings.autoStandby = settingAutoStandby_;
         settings.offSeconds = settingOffSeconds_;
+        settings.wakeOnMotion = settingWakeOnMotion_;
         return settings;
     }
 

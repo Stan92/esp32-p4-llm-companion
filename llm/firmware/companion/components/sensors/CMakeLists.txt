@@ -13,6 +13,7 @@
 #   PartitionStorage   : la partition de la flash où ce journal est écrit
 #   AirAlertPolicy     : décide quand la carte prévient d'elle-même (alerte d'aération)
 #   WindowWatch        : reconnaît une fenêtre restée ouverte à la chute de la température
+#   MotionSensor       : le détecteur de mouvement infrarouge (type AM312), sur une broche
 #
 # Le dossier host_test contient trois programmes d'essai (le journal, la pression et le
 # baromètre, la fenêtre ouverte) qui se compilent et se lancent sur PC ; ils ne font pas
@@ -20,13 +21,14 @@
 #
 # REQUIRES :
 #   esp_driver_i2c : le bus I2C (i2c_master_transmit…)
+#   esp_driver_gpio: les broches d'entrée et leurs interruptions (détecteur de mouvement)
 #   esp_timer      : esp_timer_get_time(), l'horloge en microsecondes
 #   nvs_flash      : la mémoire permanente (référence « air propre »)
 #   esp_partition  : lire, écrire et effacer une partition de la flash
 # =============================================================================
 
 idf_component_register(
-    SRCS "Bme680Math.cpp"
+    SRCS "MotionSensor.cpp" "Bme680Math.cpp"
          "Bme680.cpp"
          "AirQualityEstimator.cpp"
          "PressureTrend.cpp"
@@ -36,6 +38,7 @@ idf_component_register(
          "PartitionStorage.cpp"
          "AirAlertPolicy.cpp"
          "WindowWatch.cpp"
+         "MotionSensor.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES esp_driver_i2c esp_timer nvs_flash esp_partition
+    REQUIRES esp_driver_i2c esp_driver_gpio esp_timer nvs_flash esp_partition
 )

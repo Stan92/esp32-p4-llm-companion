@@ -248,10 +248,11 @@ namespace companion::web {
             char numbers[260];
             snprintf(numbers, sizeof(numbers),
                      "\"volume\":%d,\"luminosite\":%d,\"horloge\":%d,\"veille\":%s,\"extinction\":%d,"
-                     "\"reveil\":%s,\"heure\":%d,\"minute\":%d,\"jours\":%d",
+                     "\"mouvement\":%s,\"reveil\":%s,\"heure\":%d,\"minute\":%d,\"jours\":%d",
                      settings.volume, settings.brightness, settings.idleSeconds, settings.autoStandby ? "true" : "false",
-                     settings.offSeconds, settings.alarmEnabled ? "true" : "false", settings.alarmHour,
-                     settings.alarmMinute, settings.alarmDays);
+                     settings.offSeconds, settings.wakeOnMotion ? "true" : "false",
+                     settings.alarmEnabled ? "true" : "false", settings.alarmHour, settings.alarmMinute,
+                     settings.alarmDays);
             const std::string json = "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," +
                                      numbers + "}";
             httpd_resp_set_type(request, "application/json");
@@ -323,6 +324,10 @@ namespace companion::web {
             if (ReadNumber(body, "veille", 0, 1, flag))
             {
                 settings.autoStandby = flag != 0;
+            }
+            if (ReadNumber(body, "mouvement", 0, 1, flag))
+            {
+                settings.wakeOnMotion = flag != 0;
             }
             if (ReadNumber(body, "reveil", 0, 1, flag))
             {

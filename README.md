@@ -42,9 +42,9 @@ Ce n'est pas un assistant généraliste : il ne connaît que les douze intention
 | Prévisions | Le code dessine 24 heures et 3 jours ; une ligne donne la pression mesurée par le capteur et sa tendance sur trois heures ; le modèle commente les prévisions ou le baromètre (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité, gaz et pression des dernières 24 heures |
-| Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran, adresse de la page web et son code QR |
+| Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran, réveil au mouvement, adresse de la page web et son code QR |
 
-S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
+S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume, ou un mouvement si le détecteur est branché), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 
 La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, le journal des mesures à télécharger en CSV, le réveil et les réglages. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures et changer les réglages.
 
@@ -98,6 +98,18 @@ Le capteur se branche sur le bus I2C de la carte (celui du tactile, GPIO 7 et 8)
 | GND | GND |
 | SCL | SCL |
 | SDA | SDA |
+
+- Détecteur de mouvement infrarouge **AM312**, facultatif ([Amazon](https://www.amazon.fr/dp/B0CPY6N7WM)).
+
+Avec lui, l'écran en veille se rallume quand on s'approche, et ne s'endort pas tant que quelqu'un bouge devant la carte. Il a trois broches, dont l'ordre change d'un fabricant à l'autre : se fier aux marquages du module ou à la fiche du vendeur.
+
+| Broche du détecteur | Broche de la carte |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| OUT | 2 (GPIO2) |
+
+Le connecteur de la carte n'a qu'une broche 3V3, déjà prise par le BME680 : les deux se la partagent, par exemple avec une plaque d'essai. Ne pas alimenter le détecteur par la broche 5V voisine sans avoir vérifié que sa sortie reste à 3,3 V. Sans détecteur, rien à régler : la carte ne voit simplement jamais de mouvement.
 
 Les autres broches du module restent libres. Sans capteur, la carte fonctionne quand même : la tuile Air le signale.
 
@@ -193,6 +205,7 @@ Les tests du transformer comparent les résultats du C# à ceux de `run.c` (llam
 
 ## Limites
 
+- Le détecteur de mouvement ne voit que ce qui bouge : une personne immobile devant la carte laisse l'écran s'endormir. Sur notre montage, il réagit à une cinquantaine de centimètres. Il ne réveille que l'écran : le processeur et le Wi-Fi restent en marche.
 - Sans le capteur BME680, la carte fonctionne quand même : les tuiles Air et Courbes sont grisées, la page web le signale, et il n'y a ni baromètre ni alerte sur l'air. Le capteur n'est cherché qu'au démarrage.
 - Le modèle ne parle que français, et seulement des douze sujets pour lesquels il a été entraîné.
 - Hors des plages de valeurs vues à l'entraînement (5 à 40 degrés à l'intérieur, -20 à 45 dehors, 10 à 95 % d'humidité), il répondrait faux sans prévenir : le code borne donc toutes les valeurs avant de les lui donner.

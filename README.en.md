@@ -44,9 +44,9 @@ It is not a general-purpose assistant: it only knows the twelve intents it was t
 | Forecast | The code draws 24 hours and 3 days; one line gives the pressure measured by the sensor and its trend over three hours; the model comments on the forecast or on the barometer (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity, gas and pressure over the last 24 hours |
-| Settings | Volume, brightness, idle-clock delay, automatic screen standby, address of the web page and its QR code |
+| Settings | Volume, brightness, idle-clock delay, automatic screen standby, wake on motion, address of the web page and its QR code |
 
-On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
+On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it, or a movement if the motion detector is connected), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 
 The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, the readings log to download as CSV, the alarm and the settings. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements and change the settings.
 
@@ -100,6 +100,18 @@ The sensor plugs into the board's I2C bus (the touch controller's bus, GPIO 7 an
 | GND | GND |
 | SCL | SCL |
 | SDA | SDA |
+
+- **AM312** infrared motion detector, optional ([Amazon](https://www.amazon.fr/dp/B0CPY6N7WM)).
+
+With it, the sleeping screen wakes when you come close, and stays on as long as someone moves in front of the board. It has three pins, whose order differs from one manufacturer to another: rely on the markings of the module or on the seller's page.
+
+| Detector pin | Board pin |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| OUT | 2 (GPIO2) |
+
+The board header has a single 3V3 pin, already used by the BME680: both share it, for instance through a breadboard. Do not power the detector from the neighbouring 5V pin without checking that its output stays at 3.3 V. Without a detector there is nothing to configure: the board simply never sees any motion.
 
 The module's other pins stay unconnected. Without the sensor the board still works: the Air tile says so.
 
@@ -195,6 +207,7 @@ The transformer tests compare the C# results with those of `run.c` (llama2.c); t
 
 ## Limitations
 
+- The motion detector only sees what moves: someone sitting still in front of the board lets the screen go to sleep. On our setup it reacts at about fifty centimetres. It only wakes the screen: the processor and Wi-Fi keep running.
 - Without the BME680 sensor the board still works: the Air and Charts tiles are greyed out, the web page says so, and there is no barometer and no air alert. The sensor is only looked for at startup.
 - The model only speaks French, and only about the twelve topics it was trained on.
 - Outside the value ranges seen in training (5 to 40 degrees indoors, -20 to 45 outdoors, 10 to 95% humidity) it would answer wrongly without warning, so the code clamps every value before handing it over.
