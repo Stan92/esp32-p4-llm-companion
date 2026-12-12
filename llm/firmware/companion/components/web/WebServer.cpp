@@ -398,10 +398,13 @@ namespace companion::web {
         // clair. Un navigateur y écrit une espace « + » et tout caractère spécial « %XX »
         // (son code en hexadécimal) : on défait les deux. false si la clé est absente ou
         // la valeur trop longue.
-        bool FormValue(const char* body, const char* key, std::string& value)
+        //   capacity : la place accordée à la valeur telle qu'elle est écrite dans le corps
+        //              (un caractère accentué y occupe six octets : « %C3%A9 »).
+        bool FormValue(const char* body, const char* key, std::string& value, size_t capacity = 200)
         {
-            char raw[200];
-            if (httpd_query_key_value(body, key, raw, sizeof(raw)) != ESP_OK)
+            std::string buffer(capacity, '\0');   // sur le tas : la pile de la tâche est petite
+            char* raw = buffer.data();
+            if (httpd_query_key_value(body, key, raw, capacity) != ESP_OK)
             {
                 return false;
             }
@@ -556,6 +559,81 @@ namespace companion::web {
             return httpd_resp_send(request, "{}", 2);
         }
 
+        // « /api/message », en lecture : combien de messages attendent d'être lus.
+        esp_err_t SendMessages(httpd_req_t* request, IWebSource* source, const char* result)
+        {
+            int waiting = 0;
+            int capacity = 0;
+            source->Messages(waiting, capacity);
+            char json[96];
+            const int length = snprintf(json, sizeof(json), "{\"resultat\":\"%s\",\"attente\":%d,\"max\":%d}",
+                                        result, waiting, capacity);
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+            return httpd_resp_send(request, json, length);
+        }
+
+        esp_err_t OnMessagesRead(httpd_req_t* request)
+        {
+            return SendMessages(request, static_cast<IWebSource*>(request->user_ctx), "");
+        }
+
+        // « /api/message », en écriture : un message à montrer sur la carte. Le corps est
+        // celui d'un formulaire : « texte=…&detail=…&etat=… ». Seul « texte » est obligatoire.
+        // La page web l'envoie ainsi, et une ligne de commande aussi :
+        //     curl http://la-carte.local/api/message -d "texte=Compilation terminée" -d "etat=ok"
+        // Un refus répond par un code d'erreur HTTP ET par la raison en JSON : un script
+        // peut se contenter du code, la page lit la raison.
+        esp_err_t OnMessageWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+
+            // Le corps peut être long (un caractère accentué y prend six octets) : sur le tas.
+            constexpr size_t kMaxBody = 2400;
+            std::string body(kMaxBody, '\0');
+            if (!ReadBody(request, body.data(), kMaxBody))
+            {
+                return ESP_FAIL;
+            }
+
+            std::string text;
+            std::string detail;
+            std::string state;
+            if (!FormValue(body.c_str(), "texte", text, 1500))
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendMessages(request, source, "vide");
+            }
+
+            FormValue(body.c_str(), "detail", detail, 800);
+            FormValue(body.c_str(), "etat", state, 16);
+
+            int waiting = 0;
+            const char* result = "ajoute";
+            switch (source->PostMessage(text, detail, state, waiting))
+            {
+            case WebMessageResult::Added:
+                break;
+            case WebMessageResult::Replaced:
+                result = "remplace";
+                break;
+            case WebMessageResult::Full:
+                result = "plein";
+                httpd_resp_set_status(request, "409 Conflict");
+                break;
+            case WebMessageResult::Empty:
+                result = "vide";
+                httpd_resp_set_status(request, "400 Bad Request");
+                break;
+            case WebMessageResult::TooLong:
+                result = "trop_long";
+                httpd_resp_set_status(request, "400 Bad Request");
+                break;
+            }
+
+            return SendMessages(request, source, result);
+        }
+
         // Une adresse que le serveur ne connaît pas. En temps normal : l'erreur 404.
         // Quand la carte a créé son propre réseau, un téléphone qui le rejoint teste
         // l'accès à Internet en demandant une page connue de son fabricant ; grâce au
@@ -619,6 +697,8 @@ namespace companion::web {
             {.uri = "/api/wifi/vu", .method = HTTP_POST, .handler = OnResultSeen, .user_ctx = source_},
             {.uri = "/api/reseaux", .method = HTTP_GET, .handler = OnNetworks, .user_ctx = source_},
             {.uri = "/api/heure", .method = HTTP_POST, .handler = OnTime, .user_ctx = source_},
+            {.uri = "/api/message", .method = HTTP_GET, .handler = OnMessagesRead, .user_ctx = source_},
+            {.uri = "/api/message", .method = HTTP_POST, .handler = OnMessageWrite, .user_ctx = source_},
         };
         for (const httpd_uri_t& route : routes)
         {

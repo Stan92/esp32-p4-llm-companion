@@ -96,6 +96,16 @@ namespace companion::web {
         int alarmDays = 0b0011111;   // un bit par jour coché : bit 0 = lundi … bit 6 = dimanche
     };
 
+    // Ce que la carte a fait d'un message envoyé par « /api/message ».
+    enum class WebMessageResult
+    {
+        Added,      // ajouté à la file des messages à lire
+        Replaced,   // une annonce : elle a remplacé l'annonce non lue
+        Full,       // refusé : la carte a déjà son compte de messages non lus
+        Empty,      // refusé : aucun caractère affichable
+        TooLong,    // refusé : texte ou précision trop longs
+    };
+
     // Ce que le serveur demande au reste du programme. Les méthodes sont appelées
     // depuis la tâche du serveur web : elles doivent rendre des copies.
     class IWebSource
@@ -143,6 +153,17 @@ namespace companion::web {
         // Donne à la carte l'heure du navigateur : secondes depuis 1970 (heure
         // universelle) et décalage du lieu. Elle ne s'en sert que si elle n'a pas l'heure.
         virtual void SetTime(uint32_t epochSeconds, int utcOffsetSeconds) = 0;
+
+        // Dépose un message à montrer sur l'écran de la carte.
+        //   state : vide pour un mot écrit à la main ; « ok », « echec » ou « info » pour
+        //           l'annonce d'un programme ;
+        //   detail : une ligne de précision sous une annonce (peut être vide).
+        // "waiting" reçoit le nombre de messages non lus après l'appel.
+        virtual WebMessageResult PostMessage(const std::string& text, const std::string& detail,
+                                             const std::string& state, int& waiting) = 0;
+
+        // Le nombre de messages non lus, et le nombre que la carte accepte de garder.
+        virtual void Messages(int& waiting, int& capacity) = 0;
     };
 
     class WebServer

@@ -48,7 +48,15 @@ It is not a general-purpose assistant: it only knows the twelve intents it was t
 
 On top of that: an idle clock (digital or analog, with the date, the room's temperature and humidity, and a quote), a screen that dims and then turns off when unused (a touch wakes it, or a movement if the motion detector is connected), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 
-The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, the readings log to download as CSV, the alarm and the settings. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements and change the settings.
+The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, a note to leave on the screen, the readings log to download as CSV, the alarm and the settings. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements, change the settings and send a message.
+
+You can **leave a note** on the board from that page (120 characters at most): two notes announce it, the screen wakes up and shows it in a speech bubble until someone touches "Vu" (seen). A program can do the same, to announce the end of a long job, with a green, red or blue badge depending on `etat` (`ok`, `echec`, `info`):
+
+```
+curl http://compagnon-xxxx.local/api/message -d "texte=Build finished" -d "detail=465 tests passed" -d "etat=ok"
+```
+
+Messages are read one at a time, oldest first, and survive a reboot. The board keeps five at most: beyond that it refuses, and the page says so (the server answers 409). An announcement replaces the previous one if it has not been read; a hand-written note is never replaced. The screen only shows the characters of its font (Latin alphabet, accents, punctuation): emoji are removed.
 
 An **alarm** is set by touching the time in the status bar, or from the web page: a time, the days of the week, a switch. When it rings, the screen wakes up with two buttons, "Arrêter" (stop) and "Reporter de 10 minutes" (snooze); left unanswered, it goes quiet after five minutes. The board has no battery-backed clock: without Wi-Fi it does not know the time, and the alarm does not ring.
 
@@ -80,7 +88,11 @@ Screenshots taken on the board itself (320 × 480 pixels), with real measurement
 <tr>
 <td align="center"><img src="images/reveil.png" width="200" alt="Setting the alarm"><br>Setting the alarm</td>
 <td align="center"><img src="images/sonnerie.png" width="200" alt="The alarm rings"><br>The alarm rings</td>
-<td align="center"><img src="images/page-web.png" width="200" alt="Web page: readings and charts"><br>Web page: readings and charts</td>
+<td align="center"><img src="images/message.png" width="200" alt="A note left from the web page"><br>A note left from the web page</td>
+<td align="center"><img src="images/annonce.png" width="200" alt="An announcement sent by a program"><br>An announcement sent by a program</td>
+</tr>
+<tr>
+<td align="center"><img src="images/page-web.png" width="200" alt="Web page: a note to leave, the readings"><br>Web page: a note to leave, the readings</td>
 <td align="center"><img src="images/page-web-reglages.png" width="200" alt="Web page: alarm and settings"><br>Web page: alarm and settings</td>
 </tr>
 </table>

@@ -328,6 +328,34 @@ namespace companion::ui {
                          int snoozeIndex);
         void HideRinging();
 
+        // ---- Les messages ----
+
+        // Ce que montre l'écran d'un message.
+        struct MessageView
+        {
+            // La pastille d'une ANNONCE envoyée par un programme. None : ce n'est pas une
+            // annonce mais un MOT écrit à la main, montré dans une bulle au-dessus du visage.
+            enum class Badge { None, Ok, Error, Info };
+
+            std::string header;   // « Message », « Message 1 / 3 », « Annonce »
+            std::string time;     // l'heure d'arrivée, en haut à droite (peut être vide)
+            std::string text;     // le message
+            std::string detail;   // une ligne de précision sous une annonce (peut être vide)
+            Badge badge = Badge::None;
+        };
+
+        // Recouvre l'écran d'un message et d'un bouton « Vu ». Rappelée, elle change le
+        // message montré. Le bouton appelle onSeen(index) (tâche LVGL) ; l'écran ne se
+        // referme pas seul : c'est à l'appelant de montrer le message suivant ou d'appeler
+        // HideMessage.
+        void ShowMessage(const MessageView& view, TileHandler onSeen, int index);
+        void HideMessage();
+
+        // Le texte tel que l'écran saura l'écrire : les caractères absents de la police
+        // (émoticônes, autres alphabets) et les retours à la ligne sont retirés, les espaces
+        // en trop aussi. Fonction pure : elle peut être appelée depuis n'importe quelle tâche.
+        static std::string Printable(const std::string& text);
+
         // Fonction appelée avec une valeur (tâche LVGL : rester bref, ne pas rappeler l'écran).
         using ValueHandler = void (*)(int value);
 
@@ -354,11 +382,11 @@ namespace companion::ui {
         //   - Veille automatique : un interrupteur ;
         //   - Page web : l'adresse de la page que sert la carte ; le toucher ouvre un
         //     panneau qui montre un code QR à scanner avec un téléphone (voir WebAccess).
-        // Le bouton « Terminé », en haut à droite, referme le panneau.
+        // La croix, en haut à droite, referme le panneau.
         //   - la luminosité s'applique à l'écran pendant que le doigt glisse ;
         //   - onVolume(volume) est appelée quand le doigt lâche le curseur du volume (pour
         //     faire entendre le nouveau réglage) ;
-        //   - « Terminé » referme le panneau et appelle onClose(index).
+        //   - la croix referme le panneau et appelle onClose(index).
         // Les valeurs choisies se lisent avec CurrentSettings().
         void ShowSettings(const Settings& settings, ValueHandler onVolume, TileHandler onClose, int index,
                           const WebAccess& web = {});
@@ -443,6 +471,25 @@ namespace companion::ui {
         static void OnRingingStopClicked(lv_event_t* event);
         static void OnRingingSnoozeClicked(lv_event_t* event);
         void CreateRinging();
+
+        // ---- Les messages ----
+        lv_obj_t* message_ = nullptr;           // le panneau
+        lv_obj_t* messageHeader_ = nullptr;
+        lv_obj_t* messageTime_ = nullptr;
+        lv_obj_t* messageBubble_ = nullptr;     // un mot : la bulle, son texte, sa pointe, le visage
+        lv_obj_t* messageBubbleText_ = nullptr;
+        lv_obj_t* messageTail_ = nullptr;
+        lv_obj_t* messageEyes_[2] = {};
+        lv_obj_t* messageSmile_ = nullptr;
+        lv_obj_t* messageCard_ = nullptr;       // une annonce : la carte, sa pastille, ses deux textes
+        lv_obj_t* messageBadge_ = nullptr;
+        lv_obj_t* messageBadgeIcon_ = nullptr;
+        lv_obj_t* messageTitle_ = nullptr;
+        lv_obj_t* messageDetail_ = nullptr;
+        TileHandler messageHandler_ = nullptr;
+        int messageIndex_ = 0;
+        static void OnMessageSeenClicked(lv_event_t* event);
+        void CreateMessage();
 
         // ---- La carte ----
         lv_obj_t* phraseLabel_ = nullptr;

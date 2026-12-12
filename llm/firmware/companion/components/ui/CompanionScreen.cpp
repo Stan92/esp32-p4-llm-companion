@@ -134,6 +134,8 @@ namespace companion::ui {
         lv_image_dsc_t iconArrows[2] = {};    // la pression baisse, la pression monte
         lv_image_dsc_t iconThermometer = {};  // l'horloge de veille : la température de la pièce
         lv_image_dsc_t iconDroplet = {};      // ... et son humidité
+        lv_image_dsc_t iconTail = {};         // la pointe de la bulle d'un message
+        lv_image_dsc_t iconBadges[3] = {};    // la pastille d'une annonce : coche, croix, « i »
 
         // L'image de la caméra (écran de visée).
         lv_image_dsc_t viewDescription = {};
@@ -334,6 +336,10 @@ namespace companion::ui {
         DescribeIcon(iconSettings[8], icons::kSmile, icons::kSmileSize);
         DescribeIcon(iconThermometer, icons::kThermometer, icons::kThermometerSize);
         DescribeIcon(iconDroplet, icons::kDroplet, icons::kDropletSize);
+        DescribeIcon(iconTail, icons::kTail, icons::kTailSize);
+        DescribeIcon(iconBadges[0], icons::kBigCheck, icons::kBigCheckSize);
+        DescribeIcon(iconBadges[1], icons::kBigCross, icons::kBigCrossSize);
+        DescribeIcon(iconBadges[2], icons::kBigInfo, icons::kBigInfoSize);
         DescribeIcon(iconChevron, icons::kChevron, icons::kChevronSize);
         DescribeIcon(iconWeather[0], icons::kDaySun, icons::kDaySunSize);
         DescribeIcon(iconWeather[1], icons::kDayCloud, icons::kDayCloudSize);
@@ -508,7 +514,8 @@ namespace companion::ui {
         // panneau trente fois par seconde pour rien.
         bool covered = false;
         for (lv_obj_t* cover :
-             {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, alarm_, ringing_, standbyCover_})
+             {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, alarm_, ringing_, message_,
+              standbyCover_})
         {
             // Un panneau pas encore créé vaut nullptr.
             covered = covered || (cover != nullptr && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN));
@@ -2193,7 +2200,7 @@ namespace companion::ui {
 
         constexpr int kMinBrightness = 10;   // en dessous, l'écran deviendrait illisible
 
-        // La mise en page, en points d'écran. Le panneau : un titre et le bouton « Terminé »,
+        // La mise en page, en points d'écran. Le panneau : un titre et la croix de fermeture,
         // qui restent en place, puis une liste qui défile sous le doigt. La liste contient
         // une carte de neuf lignes, séparées par un filet, plus haute que l'écran.
         constexpr int kSettingsHeaderY = 10;
@@ -2219,7 +2226,7 @@ namespace companion::ui {
         constexpr int kWebCardHeight = 300;
         constexpr int kWebQrBox = 212;    // le carré blanc
         constexpr int kWebQrSize = 200;   // le code lui-même, marge blanche comprise
-        constexpr uint32_t kColorDonePressed = 0xA9DAF7;   // le bouton « Terminé » sous le doigt
+        constexpr uint32_t kColorDonePressed = 0xA9DAF7;   // un bouton bleu (« Arrêter », « Vu ») sous le doigt
 
         // Écrit une durée sur un libellé : « 5 min », « 1 h », ou « Jamais » pour zéro.
         void SetDurationText(lv_obj_t* label, int seconds)
@@ -2361,21 +2368,22 @@ namespace companion::ui {
         lv_obj_set_pos(settings_, 0, 0);
         lv_obj_add_flag(settings_, LV_OBJ_FLAG_CLICKABLE);
 
-        // --- L'en-tête : le titre à gauche, le bouton « Terminé » à droite ---
+        // --- L'en-tête : le titre à gauche, la croix de fermeture à droite, comme sur les
+        // autres panneaux. Refermer garde ce qui a été réglé.
         lv_obj_t* title = CreateLabel(settings_, fontTitle, kColorText, "R\xC3\xA9glages");
         lv_obj_set_pos(title, kMargin + 4, kSettingsHeaderY + 9);
 
-        lv_obj_t* done = lv_button_create(settings_);
-        lv_obj_remove_style_all(done);
-        lv_obj_set_size(done, 86, 36);
-        lv_obj_align(done, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsHeaderY + 2);
-        lv_obj_set_style_radius(done, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_opa(done, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(done, lv_color_hex(kColorAccent), 0);
-        lv_obj_set_style_bg_color(done, lv_color_hex(kColorDonePressed), LV_STATE_PRESSED);
-        lv_obj_set_ext_click_area(done, 8);
-        lv_obj_center(CreateLabel(done, fontSmallBold, kColorBackground, "Termin\xC3\xA9"));
-        lv_obj_add_event_cb(done, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
+        lv_obj_t* close = lv_button_create(settings_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, 40, 40);
+        lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -kMargin, kSettingsHeaderY);
+        lv_obj_set_style_radius(close, 12, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_set_ext_click_area(close, 8);
+        lv_obj_center(CreateIcon(close, iconClose, kColorText));
+        lv_obj_add_event_cb(close, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
 
         // --- La liste : une fenêtre sur un contenu plus haut qu'elle (≈ un ScrollViewer).
         // Le doigt la fait défiler de haut en bas, avec les deux effets d'un téléphone :
@@ -3255,6 +3263,244 @@ namespace companion::ui {
         DisplayLock lock;
         lv_obj_set_hidden(ringing_, true);
         UpdateScene();
+    }
+
+    // -----------------------------------------------------------------------
+    // Les messages
+    // -----------------------------------------------------------------------
+    namespace {
+        // La mise en page, en points d'écran.
+        constexpr int kMessageBubbleX = 20;        // la bulle : marge à gauche et à droite
+        constexpr int kMessageBubbleY = 60;
+        constexpr int kMessageBubblePadX = 20;     // marges intérieures de la bulle
+        constexpr int kMessageBubblePadY = 22;
+        constexpr int kMessageEye = 26;            // diamètre d'un œil du visage, sous la bulle
+        constexpr int kMessageEyeGap = 36;         // du milieu de l'écran au centre d'un œil
+        constexpr int kMessageSmile = 46;          // côté du carré qui porte le sourire
+        constexpr int kMessageFaceBelow = 70;      // du bas de la bulle au centre des yeux
+        constexpr int kMessageButtonHeight = 52;
+        constexpr int kMessageButtonY = kScreenHeight - 24 - kMessageButtonHeight;
+        constexpr int kMessageFaceMaxY = kMessageButtonY - 62;   // le sourire ne touche pas le bouton
+        constexpr int kMessageCardHeight = kMessageButtonY - 16 - kPanelCardY;
+        constexpr int kMessageBadge = 76;          // diamètre de la pastille d'une annonce
+        constexpr uint32_t kColorError = 0xF0736B; // la pastille « échec »
+    }
+
+    std::string CompanionScreen::Printable(const std::string& text)
+    {
+        std::string printable;
+        bool space = false;   // une espace attend d'être écrite (jamais en tête, jamais deux de suite)
+        size_t position = 0;
+        while (position < text.size())
+        {
+            const size_t start = position;
+            const uint32_t letter = NextCodePoint(text, position);
+            if (letter == ' ' || letter == '\n' || letter == '\r' || letter == '\t' || letter == 0xA0)
+            {
+                space = !printable.empty();
+                continue;
+            }
+            if (!InFont(letter))
+            {
+                continue;   // un caractère que la police ne sait pas dessiner : retiré
+            }
+            if (space)
+            {
+                printable += ' ';
+                space = false;
+            }
+
+            printable.append(text, start, position - start);
+        }
+
+        return printable;
+    }
+
+    void CompanionScreen::CreateMessage()
+    {
+        // Un panneau plein écran, qui ne se referme que par son bouton : un message ne doit
+        // pas s'effacer parce qu'un doigt a frôlé l'écran.
+        message_ = CreateBox(lv_screen_active(), kColorBackground, 0);
+        lv_obj_set_size(message_, kScreenWidth, kScreenHeight);
+        lv_obj_set_pos(message_, 0, 0);
+        lv_obj_add_flag(message_, LV_OBJ_FLAG_CLICKABLE);
+
+        // --- L'en-tête : ce que c'est à gauche, l'heure d'arrivée à droite ---
+        messageHeader_ = CreateLabel(message_, fontTitle, kColorText, "");
+        lv_obj_set_pos(messageHeader_, kMargin + 4, kSettingsHeaderY + 9);
+        messageTime_ = CreateLabel(message_, fontSmall, kColorMuted, "");
+        lv_obj_align(messageTime_, LV_ALIGN_TOP_RIGHT, -(kMargin + 4), kSettingsHeaderY + 13);
+
+        // --- Un MOT : une bulle claire, le texte en sombre. Sa hauteur suit le texte
+        // (LV_SIZE_CONTENT) ; sa pointe et le visage sont placés dessous à chaque affichage.
+        messageBubble_ = CreateBox(message_, kColorText, 22);
+        lv_obj_set_width(messageBubble_, kScreenWidth - 2 * kMessageBubbleX);
+        lv_obj_set_height(messageBubble_, LV_SIZE_CONTENT);
+        lv_obj_set_pos(messageBubble_, kMessageBubbleX, kMessageBubbleY);
+        lv_obj_set_style_pad_hor(messageBubble_, kMessageBubblePadX, 0);
+        lv_obj_set_style_pad_ver(messageBubble_, kMessageBubblePadY, 0);
+
+        messageBubbleText_ = CreateLabel(messageBubble_, fontPhrase, kColorBackground, "");
+        lv_obj_set_width(messageBubbleText_, kScreenWidth - 2 * kMessageBubbleX - 2 * kMessageBubblePadX);
+        lv_label_set_long_mode(messageBubbleText_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(messageBubbleText_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_line_space(messageBubbleText_, 4, 0);
+
+        messageTail_ = CreateIcon(message_, iconTail, kColorText);
+
+        // Le visage qui « dit » le mot : deux yeux et un sourire.
+        for (lv_obj_t*& eye : messageEyes_)
+        {
+            eye = CreateBox(message_, kColorText, LV_RADIUS_CIRCLE);
+            lv_obj_set_size(eye, kMessageEye, kMessageEye);
+        }
+
+        // Le sourire : un arc de LVGL réduit à son trait (angles : 0 à droite, 90 en bas).
+        messageSmile_ = lv_arc_create(message_);
+        lv_obj_set_size(messageSmile_, kMessageSmile, kMessageSmile);
+        lv_obj_remove_style(messageSmile_, nullptr, LV_PART_KNOB);
+        lv_obj_remove_style(messageSmile_, nullptr, LV_PART_INDICATOR);
+        lv_obj_set_clickable(messageSmile_, false);
+        lv_obj_set_style_arc_color(messageSmile_, lv_color_hex(kColorText), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(messageSmile_, 5, LV_PART_MAIN);
+        lv_obj_set_style_arc_rounded(messageSmile_, true, LV_PART_MAIN);
+        lv_arc_set_bg_angles(messageSmile_, 25, 155);
+
+        // --- Une ANNONCE : une carte, une pastille de couleur, un titre, une précision ---
+        messageCard_ = CreateBox(message_, kColorCard, 16);
+        lv_obj_set_size(messageCard_, kContentWidth, kMessageCardHeight);
+        lv_obj_set_pos(messageCard_, kMargin, kPanelCardY);
+
+        messageBadge_ = CreateBox(messageCard_, kColorOk, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(messageBadge_, kMessageBadge, kMessageBadge);
+        lv_obj_align(messageBadge_, LV_ALIGN_TOP_MID, 0, 44);
+        messageBadgeIcon_ = CreateIcon(messageBadge_, iconBadges[0], kColorBackground);
+        lv_obj_center(messageBadgeIcon_);
+
+        messageTitle_ = CreateLabel(messageCard_, fontPhrase, kColorText, "");
+        lv_obj_set_width(messageTitle_, kContentWidth - 32);
+        lv_label_set_long_mode(messageTitle_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(messageTitle_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_line_space(messageTitle_, 4, 0);
+        lv_obj_align(messageTitle_, LV_ALIGN_TOP_MID, 0, 44 + kMessageBadge + 24);
+
+        messageDetail_ = CreateLabel(messageCard_, fontLabel, kColorMuted, "");
+        lv_obj_set_width(messageDetail_, kContentWidth - 32);
+        lv_label_set_long_mode(messageDetail_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(messageDetail_, LV_TEXT_ALIGN_CENTER, 0);
+
+        // --- Le bouton « Vu » ---
+        lv_obj_t* seen = lv_button_create(message_);
+        lv_obj_remove_style_all(seen);
+        lv_obj_set_size(seen, kContentWidth, kMessageButtonHeight);
+        lv_obj_set_pos(seen, kMargin, kMessageButtonY);
+        lv_obj_set_style_radius(seen, 14, 0);
+        lv_obj_set_style_bg_opa(seen, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(seen, lv_color_hex(kColorAccent), 0);
+        lv_obj_set_style_bg_color(seen, lv_color_hex(kColorDonePressed), LV_STATE_PRESSED);
+        lv_obj_center(CreateLabel(seen, fontTitle, kColorBackground, "Vu"));
+        lv_obj_add_event_cb(seen, OnMessageSeenClicked, LV_EVENT_CLICKED, this);
+    }
+
+    void CompanionScreen::OnMessageSeenClicked(lv_event_t* event)
+    {
+        // Tâche LVGL, verrou déjà pris : on prévient, sans toucher à l'écran. C'est la
+        // tâche principale qui montrera le message suivant, ou refermera le panneau.
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (screen->messageHandler_ != nullptr)
+        {
+            screen->messageHandler_(screen->messageIndex_);
+        }
+    }
+
+    void CompanionScreen::ShowMessage(const MessageView& view, TileHandler onSeen, int index)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        messageHandler_ = onSeen;
+        messageIndex_ = index;
+        if (message_ == nullptr)
+        {
+            CreateMessage();
+        }
+
+        lv_label_set_text(messageHeader_, view.header.c_str());
+        lv_label_set_text(messageTime_, view.time.c_str());
+
+        const bool note = view.badge == MessageView::Badge::None;
+        lv_obj_set_hidden(messageBubble_, !note);
+        lv_obj_set_hidden(messageTail_, !note);
+        lv_obj_set_hidden(messageSmile_, !note);
+        for (lv_obj_t* eye : messageEyes_)
+        {
+            lv_obj_set_hidden(eye, !note);
+        }
+        lv_obj_set_hidden(messageCard_, note);
+
+        // Le panneau doit être visible AVANT de mesurer : LVGL ne calcule pas la taille
+        // des objets cachés.
+        lv_obj_move_foreground(message_);
+        lv_obj_set_hidden(message_, false);
+
+        if (note)
+        {
+            lv_label_set_text(messageBubbleText_, view.text.c_str());
+            lv_obj_update_layout(messageBubble_);   // la bulle prend la hauteur de son texte
+            const int bottom = kMessageBubbleY + lv_obj_get_height(messageBubble_);
+
+            // La pointe, à cheval d'un point sur le bas de la bulle pour ne laisser aucun jour.
+            lv_obj_set_pos(messageTail_, kScreenWidth / 2 - 12, bottom - 1);
+
+            // Le visage, sous la bulle ; il ne descend pas jusqu'au bouton. Un message très
+            // long donne une bulle si haute qu'il n'a plus sa place : il s'efface.
+            const int eyesY = std::min(bottom + kMessageFaceBelow, kMessageFaceMaxY);
+            const bool room = eyesY - kMessageEye / 2 >= bottom + 30;
+            lv_obj_set_hidden(messageSmile_, !room);
+            for (lv_obj_t* eye : messageEyes_)
+            {
+                lv_obj_set_hidden(eye, !room);
+            }
+            lv_obj_set_pos(messageEyes_[0], kScreenWidth / 2 - kMessageEyeGap - kMessageEye / 2, eyesY - kMessageEye / 2);
+            lv_obj_set_pos(messageEyes_[1], kScreenWidth / 2 + kMessageEyeGap - kMessageEye / 2, eyesY - kMessageEye / 2);
+            lv_obj_set_pos(messageSmile_, (kScreenWidth - kMessageSmile) / 2, eyesY + 6);
+        }
+        else
+        {
+            const int kind = view.badge == MessageView::Badge::Ok ? 0 : view.badge == MessageView::Badge::Error ? 1 : 2;
+            constexpr uint32_t kBadgeColors[3] = {kColorOk, kColorError, kColorAccent};
+            lv_obj_set_style_bg_color(messageBadge_, lv_color_hex(kBadgeColors[kind]), 0);
+            lv_image_set_src(messageBadgeIcon_, &iconBadges[kind]);
+
+            lv_label_set_text(messageTitle_, view.text.c_str());
+            lv_label_set_text(messageDetail_, view.detail.c_str());
+            // La précision se place sous le titre, dont la hauteur dépend du texte.
+            lv_obj_update_layout(messageCard_);
+            lv_obj_align_to(messageDetail_, messageTitle_, LV_ALIGN_OUT_BOTTOM_MID, 0, 12);
+        }
+
+        UpdateScene();   // la scène météo se met en pause
+
+        // Écran atténué : le voile qui capte le doigt doit rester devant.
+        if (standby_ && standbyCover_ != nullptr)
+        {
+            lv_obj_move_foreground(standbyCover_);
+        }
+    }
+
+    void CompanionScreen::HideMessage()
+    {
+        if (!started_ || message_ == nullptr)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        lv_obj_set_hidden(message_, true);
+        UpdateScene();   // la scène météo reprend
     }
 
     void CompanionScreen::SetBrightness(int percent)
