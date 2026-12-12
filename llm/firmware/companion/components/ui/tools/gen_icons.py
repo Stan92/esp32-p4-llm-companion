@@ -279,6 +279,30 @@ def droplet(c):
     c.draw.polygon([(12 * c.k, 2.5 * c.k), (6.2 * c.k, 12 * c.k), (17.8 * c.k, 12 * c.k)], fill=255)
 
 
+# --- L'écran des messages ---
+
+def tail(c):
+    # La pointe d'une bulle de dialogue : un triangle plein, pointe en bas.
+    c.draw.polygon([(1 * c.k, 0), (23 * c.k, 0), (12 * c.k, 15 * c.k)], fill=255)
+
+
+def big_check(c):
+    # Une coche : l'annonce dit que tout va bien.
+    c.line(6, 12.5, 10.5, 17, 18, 7.5)
+
+
+def big_cross(c):
+    # Une croix : l'annonce dit que quelque chose a échoué.
+    c.line(7, 7, 17, 17)
+    c.line(17, 7, 7, 17)
+
+
+def big_info(c):
+    # Un « i » : une annonce sans bonne ni mauvaise nouvelle.
+    c.dot(12, 6.5, r=1.5)
+    c.line(12, 11, 12, 18)
+
+
 # nom dans le code C++, fonction de dessin, taille en points d'écran
 ICONS = [
     ('Wifi', wifi, 18),
@@ -316,6 +340,10 @@ ICONS = [
     ('Bell', bell, 14),
     ('Thermometer', thermometer, 14),
     ('Droplet', droplet, 14),
+    ('Tail', tail, 24),
+    ('BigCheck', big_check, 44),
+    ('BigCross', big_cross, 44),
+    ('BigInfo', big_info, 44),
 ]
 
 

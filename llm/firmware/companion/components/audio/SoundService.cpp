@@ -29,6 +29,7 @@ namespace companion::audio {
         constexpr Note kPomodoroDone[] = {{0, 60}, {523, 160}, {659, 160}, {784, 160}, {1047, 420}};
         constexpr Note kAirAlert[] = {{0, 60}, {698, 180}, {0, 40}, {523, 300}};
         constexpr Note kFeedback[] = {{0, 60}, {784, 140}};
+        constexpr Note kMessage[] = {{0, 60}, {659, 110}, {0, 30}, {988, 240}};
         // Le réveil : « When the Saints Go Marching In », air traditionnel de La
         // Nouvelle-Orléans, en do majeur (ré5 = 587). Les durées se comptent en temps :
         // kBeat millisecondes par temps, la mesure en compte quatre. Une note tenue est
@@ -65,6 +66,7 @@ namespace companion::audio {
             {
             case Sound::PomodoroDone: return kPomodoroDone;
             case Sound::AirAlert:     return kAirAlert;
+            case Sound::Message:      return kMessage;
             case Sound::Alarm:        return kAlarm;
             default:                  return kFeedback;   // Sound::Feedback
             }
@@ -76,6 +78,7 @@ namespace companion::audio {
             {
             case Sound::PomodoroDone: return "pomodoro";
             case Sound::AirAlert:     return "alerte air";
+            case Sound::Message:      return "message";
             case Sound::Alarm:        return "reveil";
             default:                  return "essai du volume";   // Sound::Feedback
             }

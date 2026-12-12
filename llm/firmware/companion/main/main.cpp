@@ -61,6 +61,7 @@
 #include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
 #include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
+#include "MessageQueue.h"       // Composant "tools" : la file des messages reçus par la page web
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
 #include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
@@ -156,6 +157,10 @@ static constexpr int kDemandeAlarmeChange = -22;
 static constexpr int kDemandeAlarmeFermer = -23;
 static constexpr int kDemandeAlarmeArret = -24;
 static constexpr int kDemandeAlarmeReport = -25;
+
+// Les messages envoyés à la carte : un message vient d'arriver ; on a touché « Vu ».
+static constexpr int kDemandeMessageArrive = -31;
+static constexpr int kDemandeMessageVu = -32;
 
 // Un cas du contrôle de démarrage : la demande à donner au modèle, et ce que les FAUX outils
 // rendront s'il les appelle. (Les tuiles, elles, n'utilisent que de vrais outils.)
@@ -429,6 +434,17 @@ static std::optional<HeureWeb> heureWeb;
 static std::atomic<bool> resultatVu{false};
 static companion::web::WebWifi etatWifiWeb;
 
+// ---------------------------------------------------------------------------
+// Les messages envoyés à la carte par sa page web : un mot écrit à la main, ou l'annonce
+// d'un programme. Ils attendent ici d'être lus, un par un (voir MessageQueue.h).
+// La file est écrite par la tâche du serveur web (un message arrive) et par la tâche
+// principale (« Vu ») : chaque accès se fait sous verrouMessages.
+// ---------------------------------------------------------------------------
+static std::mutex verrouMessages;
+static companion::tools::MessageQueue messages;
+static constexpr size_t kMessageCaracteres = 120;   // longueur maximale d'un message
+static constexpr size_t kPrecisionCaracteres = 60;  // ... et de la précision d'une annonce
+
 // Le nom d'origine : « compagnon- » suivi de la fin de l'identifiant matériel de la
 // carte, écrit en usine et différent pour chacune. Deux cartes sur le même réseau portent
 // ainsi deux noms différents, toujours les mêmes.
@@ -533,6 +549,17 @@ public:
     {
         std::lock_guard<std::mutex> verrou(verrouEtat);
         heureWeb = HeureWeb{epochSeconds, utcOffsetSeconds};
+    }
+
+    // Les messages : écrites plus bas, après les objets dont elles ont besoin.
+    companion::web::WebMessageResult PostMessage(const std::string& text, const std::string& detail,
+                                                 const std::string& state, int& waiting) override;
+
+    void Messages(int& waiting, int& capacity) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouMessages);
+        waiting = messages.Count();
+        capacity = companion::tools::MessageQueue::kCapacity;
     }
 };
 
@@ -2785,6 +2812,217 @@ static void RetenirSalutations()
 }
 
 // ---------------------------------------------------------------------------
+// Les messages
+// ---------------------------------------------------------------------------
+static bool messageAffiche = false;        // true : le panneau d'un message est à l'écran
+static uint32_t versionMessageAffiche = 0; // la version de la file que montre l'écran
+
+// Nombre de caractères d'un texte en UTF-8 : on compte les octets qui ne sont pas des
+// octets « de suite » (ceux-là commencent par les bits 10).
+static size_t NombreCaracteres(const std::string& texte)
+{
+    size_t nombre = 0;
+    for (const char c : texte)
+    {
+        nombre += (static_cast<unsigned char>(c) & 0xC0) != 0x80 ? 1 : 0;
+    }
+
+    return nombre;
+}
+
+// Écrit la file en mémoire permanente : un message non lu doit survivre à une coupure.
+// "texte" est la file déjà mise en forme (prise sous verrou par l'appelant).
+static void EnregistrerMessages(const std::string& texte)
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) != ESP_OK)
+    {
+        return;
+    }
+
+    nvs_set_blob(memoire, "msgs", texte.data(), texte.size());
+    nvs_commit(memoire);
+    nvs_close(memoire);
+}
+
+// Au démarrage : relit les messages qui n'avaient pas été lus.
+static void ChargerMessages()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) != ESP_OK)
+    {
+        return;
+    }
+
+    size_t taille = 0;
+    if (nvs_get_blob(memoire, "msgs", nullptr, &taille) == ESP_OK && taille > 0 && taille < 4096)
+    {
+        std::string texte(taille, '\0');
+        if (nvs_get_blob(memoire, "msgs", texte.data(), &taille) == ESP_OK)
+        {
+            std::lock_guard<std::mutex> verrou(verrouMessages);
+            messages.Deserialize(texte);
+        }
+    }
+
+    nvs_close(memoire);
+    printf("MESSAGE|relus|%d en attente\n", messages.Count());
+}
+
+// Tâche du SERVEUR WEB : un message arrive. On le nettoie (l'écran ne sait écrire que les
+// caractères de sa police), on le range dans la file, puis on prévient la tâche principale
+// par une demande, comme le ferait une tuile. Le contenu du message ne va dans aucun log.
+companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text, const std::string& detail,
+                                                        const std::string& state, int& waiting)
+{
+    using companion::tools::AddResult;
+    using companion::tools::MessageKind;
+    using companion::web::WebMessageResult;
+
+    companion::tools::Message message;
+    message.text = companion::ui::CompanionScreen::Printable(text);
+    message.detail = companion::ui::CompanionScreen::Printable(detail);
+    message.kind = state == "ok" ? MessageKind::Ok : state == "echec" ? MessageKind::Error :
+                   state.empty() ? MessageKind::Note : MessageKind::Info;
+    if (message.kind == MessageKind::Note)
+    {
+        message.detail.clear();   // un mot n'a pas de ligne de précision
+    }
+
+    {
+        std::lock_guard<std::mutex> verrou(verrouMessages);
+        waiting = messages.Count();
+    }
+    if (message.text.empty())
+    {
+        return WebMessageResult::Empty;
+    }
+    if (NombreCaracteres(message.text) > kMessageCaracteres || NombreCaracteres(message.detail) > kPrecisionCaracteres)
+    {
+        return WebMessageResult::TooLong;
+    }
+
+    // L'heure d'arrivée, si la carte la connaît.
+    if (horloge.IsSet() && meteo.UtcOffsetKnown())
+    {
+        message.time = horloge.FormatTime(meteo.UtcOffsetSeconds());
+    }
+
+    AddResult resultat;
+    std::string aGarder;
+    {
+        std::lock_guard<std::mutex> verrou(verrouMessages);
+        resultat = messages.Add(message);
+        waiting = messages.Count();
+        aGarder = messages.Serialize();
+    }
+
+    printf("MESSAGE|recu|%s|%s|%d en attente\n", message.kind == MessageKind::Note ? "mot" : "annonce",
+           resultat == AddResult::Added ? "ajoute" : resultat == AddResult::Replaced ? "remplace" : "refuse, file pleine",
+           waiting);
+    if (resultat == AddResult::Full)
+    {
+        return WebMessageResult::Full;
+    }
+
+    EnregistrerMessages(aGarder);
+    DeposerDemande(kDemandeMessageArrive);
+    return resultat == AddResult::Added ? WebMessageResult::Added : WebMessageResult::Replaced;
+}
+
+// Tâche LVGL : on a touché « Vu ». Comme pour une tuile, on dépose une demande.
+static bool SurMessageVu(int /*numero*/)
+{
+    return DeposerDemande(kDemandeMessageVu);
+}
+
+// Met l'écran d'accord avec la file : montre le message de tête, ou referme le panneau
+// s'il n'en reste aucun. Pendant que le réveil sonne, rien ne doit recouvrir ses boutons :
+// le message attendra la fin de la sonnerie (SuivreMessages y revient chaque seconde).
+static void AfficherMessage()
+{
+    companion::tools::Message tete;
+    int nombre = 0;
+    {
+        std::lock_guard<std::mutex> verrou(verrouMessages);
+        nombre = messages.Count();
+        versionMessageAffiche = messages.Version();
+        if (nombre > 0)
+        {
+            tete = messages.Front();
+        }
+    }
+
+    if (nombre == 0)
+    {
+        if (messageAffiche)
+        {
+            messageAffiche = false;
+            ecran.HideMessage();
+        }
+        return;
+    }
+
+    if (alarme.Ringing())
+    {
+        versionMessageAffiche--;   // pas montré : on y reviendra
+        return;
+    }
+
+    using Pastille = companion::ui::CompanionScreen::MessageView::Badge;
+    using companion::tools::MessageKind;
+    companion::ui::CompanionScreen::MessageView vue;
+    const bool mot = tete.kind == MessageKind::Note;
+    vue.header = mot ? "Message" : "Annonce";
+    if (nombre > 1)
+    {
+        vue.header += " 1 / " + std::to_string(nombre);
+    }
+    vue.time = tete.time;
+    vue.text = tete.text;
+    vue.detail = tete.detail;
+    vue.badge = mot ? Pastille::None : tete.kind == MessageKind::Ok ? Pastille::Ok :
+                tete.kind == MessageKind::Error ? Pastille::Error : Pastille::Info;
+    ecran.ShowMessage(vue, SurMessageVu, kDemandeMessageVu);
+    messageAffiche = true;
+}
+
+// On a touché « Vu » : le message de tête est effacé, le suivant apparaît.
+static void MessageVu()
+{
+    std::string aGarder;
+    int reste = 0;
+    {
+        std::lock_guard<std::mutex> verrou(verrouMessages);
+        messages.Dismiss();
+        reste = messages.Count();
+        aGarder = messages.Serialize();
+    }
+
+    EnregistrerMessages(aGarder);
+    printf("MESSAGE|vu|%d en attente\n", reste);
+    AfficherMessage();
+}
+
+// Appelée une fois par seconde : rattrape ce que les demandes n'ont pas pu montrer (un
+// message relu au démarrage, arrivé pendant une sonnerie ou pendant la visée du code Wi-Fi).
+static void SuivreMessages()
+{
+    uint32_t version = 0;
+    int nombre = 0;
+    {
+        std::lock_guard<std::mutex> verrou(verrouMessages);
+        version = messages.Version();
+        nombre = messages.Count();
+    }
+
+    if (version != versionMessageAffiche || (nombre > 0 && !messageAffiche))
+    {
+        AfficherMessage();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Les citations de l'horloge de veille
 // ---------------------------------------------------------------------------
 
@@ -3416,6 +3654,21 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
         return;
     }
 
+    if (demande.tuile == kDemandeMessageArrive)
+    {
+        // Un message vient d'arriver : une petite mélodie, et il passe à l'écran s'il est
+        // en tête de file. (Toute demande sort aussi la carte de la veille et rallume l'écran.)
+        sons.Play(companion::audio::Sound::Message);
+        AfficherMessage();
+        return;
+    }
+
+    if (demande.tuile == kDemandeMessageVu)
+    {
+        MessageVu();
+        return;
+    }
+
     if (demande.tuile == kTuileCourbes)
     {
         // Pas de modèle ici : le code dessine. L'appui a grisé les tuiles ; on les rend.
@@ -3656,6 +3909,34 @@ static void CapturerEcrans(LlmEngine& moteur, AgentRuntime& agent)
                       kDemandeAlarmeReport);
     photographier("sonnerie");
     ecran.HideRinging();
+
+    // Les messages : un mot écrit à la main, puis l'annonce d'un programme. Des exemples
+    // montrés par l'écran seul : rien n'entre dans la file.
+    {
+        using Vue = companion::ui::CompanionScreen::MessageView;
+        Vue mot;
+        mot.header = "Message 1 / 2";
+        mot.time = "18:42";
+        mot.text = "N\xE2\x80\x99oublie pas le pain en rentrant\xC2\xA0!";
+        ecran.ShowMessage(mot, nullptr, 0);
+        photographier("message");
+
+        Vue annonce;
+        annonce.header = "Annonce";
+        annonce.time = "18:47";
+        annonce.text = "Compilation termin\xC3\xA9" "e";
+        annonce.detail = "465 tests verts en 2 min 14 s";
+        annonce.badge = Vue::Badge::Ok;
+        ecran.ShowMessage(annonce, nullptr, 0);
+        photographier("annonce");
+
+        annonce.text = "Tests en \xC3\xA9" "chec";
+        annonce.detail = "3 tests rouges sur 465";
+        annonce.badge = Vue::Badge::Error;
+        ecran.ShowMessage(annonce, nullptr, 0);
+        photographier("annonce-echec");
+        ecran.HideMessage();
+    }
 
     // L'horloge de veille, sous ses deux aspects. L'aspect retenu en mémoire permanente
     // n'est pas modifié : on le remet à la fin.
@@ -3950,6 +4231,11 @@ static void TacheLlm(void* /*parametre inutilise*/)
                 QuitterVeille();
             }
         }
+        else if (messageAffiche)
+        {
+            // Un message attend d'être lu : l'horloge de veille ne vient pas le recouvrir.
+            // L'écran, lui, peut s'atténuer et s'éteindre : le message y sera au réveil.
+        }
         else if (SommeilApresSecondes() > 0 && secondesSansDemande >= SommeilApresSecondes())
         {
             if (!enVeille)
@@ -3979,6 +4265,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // La réserve de citations, renouvelée une fois par jour.
         SuivreCitations();
+
+        // Un message à montrer, que les demandes n'auraient pas déjà mis à l'écran.
+        SuivreMessages();
     }
 }
 
@@ -4023,6 +4312,7 @@ extern "C" void app_main(void)
     ChargerReglages();        // volume, luminosité, délai de veille : les derniers choisis
     ChargerSalutations();     // le jour du dernier bonjour et du dernier bonsoir
     citations.Load();         // les citations gardées du dernier jour connecté
+    ChargerMessages();        // les messages reçus et pas encore lus
     ChargerNomCarte();        // le nom choisi depuis la page web, s'il y en a un
     ChargerAlarme();          // le réveil
     PublierReglagesWeb();     // la page web pourra les lire

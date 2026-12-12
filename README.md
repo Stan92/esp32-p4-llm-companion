@@ -46,7 +46,15 @@ Ce n'est pas un assistant généraliste : il ne connaît que les douze intention
 
 S'y ajoutent une horloge de veille (numérique ou analogique, avec la date, l'ambiance de la pièce et une citation), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume, ou un mouvement si le détecteur est branché), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 
-La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, le journal des mesures à télécharger en CSV, le réveil et les réglages. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures et changer les réglages.
+La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, un mot à laisser sur l'écran, le journal des mesures à télécharger en CSV, le réveil et les réglages. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures, changer les réglages et envoyer un message.
+
+On peut **laisser un mot** sur la carte depuis cette page (120 caractères au plus) : deux notes l'annoncent, l'écran se rallume et le montre dans une bulle, jusqu'à ce qu'on touche « Vu ». Un programme peut faire de même, pour annoncer la fin d'un travail long, avec une pastille verte, rouge ou bleue selon `etat` (`ok`, `echec`, `info`) :
+
+```
+curl http://compagnon-xxxx.local/api/message -d "texte=Compilation terminée" -d "detail=465 tests verts" -d "etat=ok"
+```
+
+Les messages se lisent un par un, du plus ancien au plus récent, et survivent à un redémarrage. La carte en garde cinq au plus : au-delà elle refuse, et la page le dit (le serveur répond 409). Une annonce remplace l'annonce précédente si elle n'a pas été lue ; un mot écrit à la main n'est jamais remplacé. L'écran n'affiche que les caractères de sa police (alphabet latin, accents, ponctuation) : les émoticônes sont retirées.
 
 Un **réveil** se règle en touchant l'heure de la barre d'état, ou depuis la page web : une heure, les jours de la semaine, un interrupteur. Quand il sonne, l'écran se rallume avec deux boutons, « Arrêter » et « Reporter de 10 minutes » ; sans réponse, il se tait après cinq minutes. La carte n'a pas de pile : sans Wi-Fi elle ne connaît pas l'heure, et le réveil ne sonne pas.
 
@@ -78,7 +86,11 @@ Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vrai
 <tr>
 <td align="center"><img src="images/reveil.png" width="200" alt="Réglage du réveil"><br>Réglage du réveil</td>
 <td align="center"><img src="images/sonnerie.png" width="200" alt="Le réveil sonne"><br>Le réveil sonne</td>
-<td align="center"><img src="images/page-web.png" width="200" alt="Page web : mesures et courbes"><br>Page web : mesures et courbes</td>
+<td align="center"><img src="images/message.png" width="200" alt="Un mot laissé depuis la page web"><br>Un mot laissé depuis la page web</td>
+<td align="center"><img src="images/annonce.png" width="200" alt="Une annonce envoyée par un programme"><br>Une annonce envoyée par un programme</td>
+</tr>
+<tr>
+<td align="center"><img src="images/page-web.png" width="200" alt="Page web : un mot à laisser, les mesures"><br>Page web : un mot à laisser, les mesures</td>
 <td align="center"><img src="images/page-web-reglages.png" width="200" alt="Page web : réveil et réglages"><br>Page web : réveil et réglages</td>
 </tr>
 </table>

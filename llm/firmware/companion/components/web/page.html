@@ -90,6 +90,17 @@
   .petit:hover { background: #A9DAF7; }
   :focus-visible { outline: 2px solid var(--bleu); outline-offset: 2px; }
   #nom-message a { color: var(--bleu); }
+
+  /* Le mot à laisser sur la carte. */
+  .mot { gap: 10px; padding: 14px; }
+  textarea { width: 100%; height: 92px; resize: none; padding: 10px 12px; border: 0; border-radius: 12px;
+             background: var(--tuile); color: var(--texte); font: inherit; font-size: 15px; line-height: 1.45; }
+  .mot .bas { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .petit:disabled { background: var(--tuile); color: var(--gris); cursor: default; }
+  pre { margin: 0; padding: 12px; border-radius: 10px; background: #0A0F14; color: var(--vert); font-size: 12px;
+        line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+  details summary { cursor: pointer; font-size: 15px; font-weight: 500; }
+  details[open] summary { margin-bottom: 10px; }
 </style>
 </head>
 <body>
@@ -109,6 +120,16 @@
       <span class="discret">Elle a créé son propre réseau, celui que tu as rejoint. Sans Internet : ni météo ni prévisions.</span>
     </div>
     <a class="bouton" href="/wifi">Connecter la carte au Wi-Fi</a>
+  </div>
+
+  <!-- Un mot à laisser sur l'écran de la carte. -->
+  <h2>Laisser un mot</h2>
+  <div class="carte mot">
+    <textarea id="mot" maxlength="120" placeholder="N’oublie pas le pain…" aria-label="Le mot à afficher sur la carte"></textarea>
+    <div class="bas">
+      <span class="discret" id="mot-etat">Affiché sur la carte jusqu'à ce qu'on touche « Vu ».</span>
+      <button class="petit" id="mot-envoyer" disabled>Envoyer</button>
+    </div>
   </div>
 
   <!-- Montrée à la place des mesures et des courbes quand la carte n'a pas son capteur. -->
@@ -170,6 +191,16 @@
     <div class="ligne"><label for="citations">Citation sous l'horloge</label><input type="checkbox" class="bascule" id="citations"></div>
   </div>
   <span class="discret centre">Chaque changement est appliqué tout de suite par la carte.</span>
+
+  <!-- La même chose depuis un programme : une ligne de commande. -->
+  <div class="carte">
+    <details>
+      <summary>Envoyer une annonce depuis un PC</summary>
+      <span class="discret">Une commande suffit, par exemple à la fin d'un script de compilation.
+        « etat » vaut ok, echec ou info ; « detail » ajoute une ligne de précision.</span>
+      <pre id="commande"></pre>
+    </details>
+  </div>
 
   <footer id="pied">Page servie par la carte</footer>
 </main>
@@ -409,7 +440,7 @@ $("veille").onchange = (e) => envoyer({ veille: e.target.checked ? 1 : 0 });
 $("horloge").onchange = (e) => envoyer({ horloge: e.target.value });
 $("extinction").onchange = (e) => envoyer({ extinction: e.target.value });
 $("mouvement").onchange = (e) => envoyer({ mouvement: e.target.checked ? 1 : 0 });
-  $("accueil").onchange = (e) => envoyer({ accueil: e.target.checked ? 1 : 0 });
+$("accueil").onchange = (e) => envoyer({ accueil: e.target.checked ? 1 : 0 });
 $("citations").onchange = (e) => envoyer({ citations: e.target.checked ? 1 : 0 });
 // Un curseur : le pourcentage suit le doigt, la valeur part quand on le lâche.
 for (const nom of ["volume", "luminosite"]) {
@@ -443,6 +474,43 @@ $("renommer").onclick = async () => {
     message.textContent = "La carte a refusé ce nom.";
   }
 };
+
+// ---------------------------------------------------------------------------
+// Le mot à laisser sur la carte
+// ---------------------------------------------------------------------------
+// La carte garde cinq messages non lus au plus. Elle répond toujours par un petit objet :
+// « resultat » (ajoute, remplace, plein, vide, trop_long), « attente » (le nombre de
+// messages non lus) et « max ».
+function direAttente(reponse) {
+  if (reponse.attente === 0) return "Affiché sur la carte jusqu'à ce qu'on touche « Vu ».";
+  return reponse.attente === 1 ? "1 message attend d'être lu sur la carte."
+                               : reponse.attente + " messages attendent d'être lus sur la carte.";
+}
+
+$("mot").oninput = (e) => { $("mot-envoyer").disabled = e.target.value.trim() === ""; };
+$("mot-envoyer").onclick = async () => {
+  const etat = $("mot-etat");
+  $("mot-envoyer").disabled = true;
+  try {
+    const reponse = await (await fetch("/api/message", { method: "POST",
+                                 body: new URLSearchParams({ texte: $("mot").value }) })).json();
+    if (reponse.resultat === "ajoute") {
+      $("mot").value = "";
+      etat.textContent = "Envoyé. " + direAttente(reponse);
+      return;
+    }
+    etat.textContent = reponse.resultat === "plein"
+      ? "La carte a déjà " + reponse.max + " messages non lus : touche « Vu » sur son écran, puis renvoie."
+      : reponse.resultat === "vide" ? "Ce mot ne contient rien que la carte sache écrire (pas d'émoticônes)."
+                                    : "Ce mot est trop long pour la carte.";
+  } catch (erreur) {
+    etat.textContent = "La carte ne répond pas.";
+  }
+  $("mot-envoyer").disabled = $("mot").value.trim() === "";
+};
+
+// La commande à copier : avec l'adresse par laquelle on est venu, elle marchera telle quelle.
+$("commande").textContent = 'curl http://' + location.host + '/api/message -d "texte=Compilation terminée" -d "etat=ok"';
 
 // ---------------------------------------------------------------------------
 // Le Wi-Fi
