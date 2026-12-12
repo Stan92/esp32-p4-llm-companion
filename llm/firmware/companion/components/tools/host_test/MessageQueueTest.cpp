@@ -31,12 +31,12 @@ static void Verifier(bool condition, const char* quoi)
 
 static Message Mot(const char* texte)
 {
-    return Message{MessageKind::Note, texte, "", "14:32"};
+    return Message{MessageKind::Note, texte, "", "14:32", ""};
 }
 
 static Message Annonce(MessageKind sorte, const char* texte, const char* precision = "")
 {
-    return Message{sorte, texte, precision, "14:40"};
+    return Message{sorte, texte, precision, "14:40", ""};
 }
 
 int main()
@@ -124,7 +124,7 @@ int main()
         MessageQueue file;
         file.Add(Mot("N\xE2\x80\x99oublie pas le pain !"));
         file.Add(Annonce(MessageKind::Error, "Tests en \xC3\xA9" "chec", "3 tests rouges"));
-        file.Add(Message{MessageKind::Note, "sans heure", "", ""});
+        file.Add(Message{MessageKind::Note, "sans heure", "", "", ""});
 
         MessageQueue relue;
         relue.Deserialize(file.Serialize());
@@ -161,10 +161,36 @@ int main()
     // Un séparateur glissé dans un champ ne casse pas le format.
     {
         MessageQueue file;
-        file.Add(Message{MessageKind::Note, "ligne 1\nligne 2\x1F" "fin", "", "10:00"});
+        file.Add(Message{MessageKind::Note, "ligne 1\nligne 2\x1F" "fin", "", "10:00", ""});
         MessageQueue relue;
         relue.Deserialize(file.Serialize());
         Verifier(relue.Count() == 1 && relue.Front().text == "ligne 1 ligne 2 fin", "separateurs dans un champ : remplaces par des espaces");
+    }
+
+    // Un mot dessiné : le dessin fait l'aller et retour, avec ou sans légende ; la forme
+    // d'avant les dessins (quatre champs) se relit toujours.
+    {
+        MessageQueue file;
+        file.Add(Message{MessageKind::Note, "Bonne nuit", "", "21:05", "10a0b2040.3ffff"});
+        file.Add(Message{MessageKind::Note, "", "", "21:06", "0000000ff"});
+        file.Add(Mot("sans dessin"));
+
+        MessageQueue relue;
+        relue.Deserialize(file.Serialize());
+        Verifier(relue.Count() == 3, "dessins : trois messages relus");
+        Verifier(relue.Front().text == "Bonne nuit" && relue.Front().drawing == "10a0b2040.3ffff" &&
+                     relue.Front().time == "21:05",
+                 "dessin avec legende");
+        relue.Dismiss();
+        Verifier(relue.Front().text.empty() && relue.Front().drawing == "0000000ff", "dessin sans legende : garde");
+        relue.Dismiss();
+        Verifier(relue.Front().text == "sans dessin" && relue.Front().drawing.empty(), "mot sans dessin");
+
+        relue.Deserialize("0\x1F" "12:00\x1F" "ancien\x1F\n" "1\x1F" "12:01\x1F" "annonce\x1F" "detail\n");
+        Verifier(relue.Count() == 2 && relue.Front().text == "ancien" && relue.Front().drawing.empty(),
+                 "forme d'avant les dessins : relue");
+        relue.Dismiss();
+        Verifier(relue.Front().detail == "detail", "forme d'avant les dessins : la precision est entiere");
     }
 
     printf("\n%s (%d echec(s))\n", echecs == 0 ? "TOUT EST JUSTE" : "IL Y A DES ECHECS", echecs);

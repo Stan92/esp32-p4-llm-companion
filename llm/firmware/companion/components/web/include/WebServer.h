@@ -123,6 +123,7 @@ namespace companion::web {
         Full,       // refusé : la carte a déjà son compte de messages non lus
         Empty,      // refusé : aucun caractère affichable
         TooLong,    // refusé : texte ou précision trop longs
+        BadDrawing, // refusé : le dessin n'a pas la forme attendue, ou il est trop grand
     };
 
     // Ce que le serveur demande au reste du programme. Les méthodes sont appelées
@@ -176,10 +177,13 @@ namespace companion::web {
         // Dépose un message à montrer sur l'écran de la carte.
         //   state : vide pour un mot écrit à la main ; « ok », « echec » ou « info » pour
         //           l'annonce d'un programme ;
-        //   detail : une ligne de précision sous une annonce (peut être vide).
+        //   detail : une ligne de précision sous une annonce (peut être vide) ;
+        //   drawing : un mot DESSINÉ, sous forme de traits (vide sinon). "text" est alors
+        //             sa légende, et peut être vide.
         // "waiting" reçoit le nombre de messages non lus après l'appel.
         virtual WebMessageResult PostMessage(const std::string& text, const std::string& detail,
-                                             const std::string& state, int& waiting) = 0;
+                                             const std::string& state, const std::string& drawing,
+                                             int& waiting) = 0;
 
         // La mémoire de la carte, relevée par le programme toutes les dix secondes.
         virtual void Health(WebHealth& health) = 0;

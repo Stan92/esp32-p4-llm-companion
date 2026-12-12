@@ -5,12 +5,17 @@
 # le nom, le type, le sous-type, l'adresse de début et la taille. Une adresse
 # vide = « juste après la partition précédente ».
 #
-# Les trois dernières partitions sont les nôtres, sans système de fichiers.
+# Les quatre dernières partitions sont les nôtres ; les trois premières sont sans
+# système de fichiers.
 # "tokenizer" et "model" contiennent des fichiers bruts, écrits tels quels par
 # esptool. "history" est écrite par la carte elle-même : c'est le journal des
 # mesures du capteur (256 Ko = 64 secteurs de 340 mesures, soit environ 75 jours
 # à une mesure toutes les 5 minutes).
 # Sous-types 0x40 à 0x42 : numéros libres, réservés aux applications.
+#
+# "messages" est une seconde mémoire clé → valeur (comme "nvs"), réservée aux messages
+# reçus et pas encore lus : un message peut porter un dessin de quelques kilo-octets, et
+# cinq dessins ne tiendraient pas dans "nvs" à côté des réglages.
 #
 # Les adresses réelles sont affichées par : idf.py partition-table
 # =============================================================================
@@ -21,3 +26,4 @@ factory,    app,  factory,  0x10000,  4M
 tokenizer,  data, 0x41,     0x410000, 64K
 model,      data, 0x40,     0x420000, 10M
 history,    data, 0x42,     0xE20000, 256K
+messages,   data, nvs,      0xE60000, 64K

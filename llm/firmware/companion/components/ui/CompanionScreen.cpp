@@ -3284,6 +3284,19 @@ namespace companion::ui {
         constexpr int kMessageCardHeight = kMessageButtonY - 16 - kPanelCardY;
         constexpr int kMessageBadge = 76;          // diamètre de la pastille d'une annonce
         constexpr uint32_t kColorError = 0xF0736B; // la pastille « échec »
+
+// Un dessin : une carte carrée sous l'en-tête, la surface de tracé au milieu, la légende
+// entre la carte et le bouton.
+constexpr int kDrawingCardY = 56;
+constexpr int kDrawingCard = kContentWidth;   // côté de la carte
+constexpr int kDrawingSize = 280;             // côté de la surface de tracé
+constexpr int kDrawingPen = 5;                // épaisseur du trait
+constexpr int kDrawingPad = 4;                // marge intérieure : un trait au bord n'est pas rogné
+constexpr int kDrawingLegendY = kDrawingCardY + kDrawingCard + 8;
+constexpr int kDrawingTickMs = 30;            // un battement du tracé
+constexpr int kDrawingTicks = 80;             // le dessin entier se trace en 80 battements (2,4 s)
+// Les six couleurs proposées par la page web, dans le même ordre.
+constexpr uint32_t kDrawingColors[6] = {kColorText, kColorAccent, kColorSelected, kColorOk, kColorError, kColorPressure};
     }
 
     std::string CompanionScreen::Printable(const std::string& text)
@@ -3402,6 +3415,139 @@ namespace companion::ui {
         lv_obj_add_event_cb(seen, OnMessageSeenClicked, LV_EVENT_CLICKED, this);
     }
 
+    // La partie « dessin » du panneau, créée au premier dessin reçu : sa surface de tracé
+    // occupe 157 Ko de PSRAM, inutile de les prendre pour qui n'envoie que des mots.
+    void CompanionScreen::CreateDrawing()
+    {
+        messageDrawCard_ = CreateBox(message_, kColorCard, 16);
+        lv_obj_set_size(messageDrawCard_, kDrawingCard, kDrawingCard);
+        lv_obj_set_pos(messageDrawCard_, kMargin, kDrawingCardY);
+
+        // Un canevas est une image dans laquelle on trace soi-même : ce qui y est tracé
+        // reste, il suffit d'ajouter les segments au fur et à mesure. (Autant d'objets
+        // « ligne » que de traits obligerait LVGL à tout redessiner à chaque battement.)
+        messageDrawBuffer_ = lv_draw_buf_create(kDrawingSize, kDrawingSize, LV_COLOR_FORMAT_RGB565, 0);
+        messageCanvas_ = lv_canvas_create(messageDrawCard_);
+        if (messageDrawBuffer_ != nullptr)
+        {
+            lv_canvas_set_draw_buf(messageCanvas_, messageDrawBuffer_);
+        }
+        lv_obj_center(messageCanvas_);
+
+        messageLegend_ = CreateLabel(message_, fontLabel, kColorText, "");
+        lv_obj_set_width(messageLegend_, kContentWidth - 16);
+        lv_label_set_long_mode(messageLegend_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(messageLegend_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(messageLegend_, kMargin + 8, kDrawingLegendY);
+    }
+
+    // Efface la surface et lance le tracé du dessin, du premier trait au dernier.
+    void CompanionScreen::StartDrawing(const std::vector<MessageView::Stroke>& strokes)
+    {
+        drawingStrokes_ = strokes;
+        drawingStroke_ = 0;
+        drawingPoint_ = 0;
+        if (messageDrawBuffer_ == nullptr)
+        {
+            return;   // pas de mémoire pour la surface : la légende seule sera montrée
+        }
+
+        lv_canvas_fill_bg(messageCanvas_, lv_color_hex(kColorCard), LV_OPA_COVER);
+
+        // Un trait de n points fait n - 1 segments ; un point posé compte pour un.
+        size_t segments = 0;
+        for (const MessageView::Stroke& stroke : drawingStrokes_)
+        {
+            segments += std::max<size_t>(1, stroke.points.size() - 1);
+        }
+        drawingStep_ = std::max(1, static_cast<int>((segments + kDrawingTicks - 1) / kDrawingTicks));
+
+        if (drawingTimer_ == nullptr)
+        {
+            drawingTimer_ = lv_timer_create(OnDrawingTimer, kDrawingTickMs, this);
+        }
+        lv_timer_resume(drawingTimer_);
+    }
+
+    void CompanionScreen::StopDrawing()
+    {
+        drawingStrokes_.clear();
+        if (drawingTimer_ != nullptr)
+        {
+            lv_timer_pause(drawingTimer_);
+        }
+    }
+
+    void CompanionScreen::OnDrawingTimer(lv_timer_t* timer)
+    {
+        // Tâche LVGL, verrou déjà pris.
+        static_cast<CompanionScreen*>(lv_timer_get_user_data(timer))->DrawNextSegments();
+    }
+
+    // Un battement du tracé : ajoute quelques segments à la surface, là où le tracé en était.
+    void CompanionScreen::DrawNextSegments()
+    {
+        // Du carré gradué de 0 à 255 aux points de la surface.
+        const auto place = [](uint8_t value) {
+            return static_cast<lv_value_precise_t>(kDrawingPad + value * (kDrawingSize - 1 - 2 * kDrawingPad) / 255);
+        };
+
+        // Pour tracer dans un canevas, on ouvre un « calque », on y dépose les tracés, puis
+        // on le referme : c'est à ce moment que LVGL les reporte dans l'image.
+        lv_layer_t layer;
+        lv_canvas_init_layer(messageCanvas_, &layer);
+        for (int count = 0; count < drawingStep_ && drawingStroke_ < drawingStrokes_.size(); count++)
+        {
+            const MessageView::Stroke& stroke = drawingStrokes_[drawingStroke_];
+            const lv_color_t color = lv_color_hex(kDrawingColors[std::clamp(stroke.color, 0, 5)]);
+            if (stroke.points.size() < 2)
+            {
+                // Un point posé : un disque de l'épaisseur du trait.
+                if (!stroke.points.empty())
+                {
+                    lv_draw_rect_dsc_t dot;
+                    lv_draw_rect_dsc_init(&dot);
+                    dot.bg_color = color;
+                    dot.radius = LV_RADIUS_CIRCLE;
+                    const int x = static_cast<int>(place(stroke.points[0].x));
+                    const int y = static_cast<int>(place(stroke.points[0].y));
+                    const lv_area_t area = {x - kDrawingPen / 2 - 1, y - kDrawingPen / 2 - 1, x + kDrawingPen / 2 + 1,
+                                            y + kDrawingPen / 2 + 1};
+                    lv_draw_rect(&layer, &dot, &area);
+                }
+                drawingStroke_++;
+                drawingPoint_ = 0;
+                continue;
+            }
+
+            // Un segment, aux bouts arrondis : mis bout à bout, ils font un trait sans cassure.
+            lv_draw_line_dsc_t line;
+            lv_draw_line_dsc_init(&line);
+            line.color = color;
+            line.width = kDrawingPen;
+            line.round_start = 1;
+            line.round_end = 1;
+            line.p1.x = place(stroke.points[drawingPoint_].x);
+            line.p1.y = place(stroke.points[drawingPoint_].y);
+            line.p2.x = place(stroke.points[drawingPoint_ + 1].x);
+            line.p2.y = place(stroke.points[drawingPoint_ + 1].y);
+            lv_draw_line(&layer, &line);
+
+            drawingPoint_++;
+            if (drawingPoint_ + 1 >= stroke.points.size())
+            {
+                drawingStroke_++;
+                drawingPoint_ = 0;
+            }
+        }
+        lv_canvas_finish_layer(messageCanvas_, &layer);
+
+        if (drawingStroke_ >= drawingStrokes_.size())
+        {
+            lv_timer_pause(drawingTimer_);   // le dessin est entier
+        }
+    }
+
     void CompanionScreen::OnMessageSeenClicked(lv_event_t* event)
     {
         // Tâche LVGL, verrou déjà pris : on prévient, sans toucher à l'écran. C'est la
@@ -3431,7 +3577,18 @@ namespace companion::ui {
         lv_label_set_text(messageHeader_, view.header.c_str());
         lv_label_set_text(messageTime_, view.time.c_str());
 
-        const bool note = view.badge == MessageView::Badge::None;
+        // Trois aspects : un dessin, un mot dans sa bulle, une annonce dans sa carte.
+        const bool drawing = !view.strokes.empty();
+        const bool note = !drawing && view.badge == MessageView::Badge::None;
+        if (drawing && messageDrawCard_ == nullptr)
+        {
+            CreateDrawing();
+        }
+        if (messageDrawCard_ != nullptr)
+        {
+            lv_obj_set_hidden(messageDrawCard_, !drawing);
+            lv_obj_set_hidden(messageLegend_, !drawing);
+        }
         lv_obj_set_hidden(messageBubble_, !note);
         lv_obj_set_hidden(messageTail_, !note);
         lv_obj_set_hidden(messageSmile_, !note);
@@ -3439,14 +3596,35 @@ namespace companion::ui {
         {
             lv_obj_set_hidden(eye, !note);
         }
-        lv_obj_set_hidden(messageCard_, note);
+        lv_obj_set_hidden(messageCard_, note || drawing);
 
         // Le panneau doit être visible AVANT de mesurer : LVGL ne calcule pas la taille
         // des objets cachés.
+        const bool shown = !lv_obj_has_flag(message_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(message_);
         lv_obj_set_hidden(message_, false);
 
-        if (note)
+        if (drawing)
+        {
+            lv_label_set_text(messageLegend_, view.text.c_str());
+
+            // Le même dessin déjà à l'écran (seul l'en-tête change, parce qu'un autre
+            // message vient d'arriver derrière lui) : on ne le rejoue pas.
+            if (!shown || view.strokes != drawingStrokes_)
+            {
+                StartDrawing(view.strokes);
+            }
+        }
+        else
+        {
+            StopDrawing();
+        }
+
+        if (drawing)
+        {
+            // Rien d'autre à placer.
+        }
+        else if (note)
         {
             lv_label_set_text(messageBubbleText_, view.text.c_str());
             lv_obj_update_layout(messageBubble_);   // la bulle prend la hauteur de son texte
@@ -3500,6 +3678,7 @@ namespace companion::ui {
 
         DisplayLock lock;
         lv_obj_set_hidden(message_, true);
+        StopDrawing();
         UpdateScene();   // la scène météo reprend
     }
 

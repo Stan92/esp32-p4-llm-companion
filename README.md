@@ -56,6 +56,8 @@ curl http://compagnon-xxxx.local/api/message -d "texte=Compilation terminée" -d
 
 Les messages se lisent un par un, du plus ancien au plus récent, et survivent à un redémarrage. La carte en garde cinq au plus : au-delà elle refuse, et la page le dit (le serveur répond 409). Une annonce remplace l'annonce précédente si elle n'a pas été lue ; un mot écrit à la main n'est jamais remplacé. L'écran n'affiche que les caractères de sa police (alphabet latin, accents, ponctuation) : les émoticônes sont retirées.
 
+On peut aussi **dessiner** : l'onglet « Dessiner » offre une toile, six couleurs, « Annuler », « Effacer » et une légende facultative. La page n'envoie pas une image mais les traits, dans l'ordre où ils ont été tracés (quelques centaines d'octets) : la carte rejoue le dessin trait par trait, en deux à trois secondes. Un dessin se range avec les mots : même file de cinq messages, même bouton « Vu ».
+
 Un **réveil** se règle en touchant l'heure de la barre d'état, ou depuis la page web : une heure, les jours de la semaine, un interrupteur. Quand il sonne, l'écran se rallume avec deux boutons, « Arrêter » et « Reporter de 10 minutes » ; sans réponse, il se tait après cinq minutes. La carte n'a pas de pile : sans Wi-Fi elle ne connaît pas l'heure, et le réveil ne sonne pas.
 
 La carte parle aussi **sans qu'on la touche**. Elle se pose alors elle-même la demande, et c'est encore le modèle qui formule la phrase, annoncée par deux notes :
@@ -92,6 +94,8 @@ Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vrai
 <tr>
 <td align="center"><img src="images/page-web.png" width="200" alt="Page web : un mot à laisser, les mesures"><br>Page web : un mot à laisser, les mesures</td>
 <td align="center"><img src="images/page-web-reglages.png" width="200" alt="Page web : réveil et réglages"><br>Page web : réveil et réglages</td>
+<td align="center"><img src="images/page-web-dessin.png" width="200" alt="Page web : un dessin à envoyer"><br>Page web : un dessin à envoyer</td>
+<td align="center"><img src="images/dessin.png" width="200" alt="Le dessin, rejoué trait par trait sur la carte"><br>Le dessin, rejoué trait par trait sur la carte</td>
 </tr>
 </table>
 
@@ -196,7 +200,7 @@ idf.py build
 python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <modele-q8.bin>
 ```
 
-Le tokenizer et le modèle ont chacun leur partition (`partitions.csv`) : ils ne se reflashent que s'ils changent.
+Le tokenizer et le modèle ont chacun leur partition (`partitions.csv`) : ils ne se reflashent que s'ils changent. Quand `partitions.csv` change (une partition ajoutée), la table des partitions se reflashe aussi : `0x8000 build/partition_table/partition-table.bin`.
 
 ## Défaut connu de l'ESP32-P4 et contournement
 

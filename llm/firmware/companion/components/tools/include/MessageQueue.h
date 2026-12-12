@@ -2,7 +2,8 @@
 // MessageQueue.h — La file des messages reçus, en attente d'être lus
 // ============================================================================
 // On peut envoyer deux sortes de messages à la carte :
-//   - un MOT, écrit à la main dans la page web (« N'oublie pas le pain ») ;
+//   - un MOT, écrit à la main dans la page web (« N'oublie pas le pain »), ou DESSINÉ
+//     au doigt : il porte alors un dessin, et son texte n'est plus qu'une légende ;
 //   - une ANNONCE, envoyée par un programme (« Compilation terminée »), qui dit en
 //     plus si tout va bien, si quelque chose a échoué, ou rien de particulier.
 //
@@ -43,6 +44,7 @@ namespace companion::tools {
         std::string text;     // le message lui-même
         std::string detail;   // une ligne de précision, pour une annonce (peut être vide)
         std::string time;     // l'heure d'arrivée, déjà écrite (« 14:32 ») ; vide si inconnue
+        std::string drawing;  // un mot dessiné : ses traits, au format de Drawing.h (sinon vide)
     };
 
     enum class AddResult
@@ -73,8 +75,9 @@ namespace companion::tools {
         uint32_t Version() const { return version_; }
 
         // La file sous forme de texte, pour la garder en mémoire permanente, et l'inverse.
-        // Un message par ligne ; ses quatre champs sont séparés par le caractère de code 31
+        // Un message par ligne ; ses cinq champs sont séparés par le caractère de code 31
         // (« séparateur d'unités »), que ni un clavier ni un navigateur ne produisent.
+        // Le cinquième, le dessin, peut manquer : c'est la forme d'avant les dessins.
         std::string Serialize() const;
         void Deserialize(std::string_view text);
 
