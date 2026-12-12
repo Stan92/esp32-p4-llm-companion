@@ -4,12 +4,18 @@
   programme (JavaScript). Elle ne contient aucune mesure : le programme, en bas, les
   demande à la carte et remplit les cases.
 
-    /api/etat      toutes les dix secondes : les mesures du moment
-    /api/courbes   toutes les cinq minutes : les dernières 24 heures
+    /api/etat      les mesures du moment
+    /api/courbes   les dernières 24 heures
     /journal.csv   le lien du bouton : tout le journal
-    /api/reglages  lue toutes les dix secondes ; écrite à chaque réglage changé
-    /api/wifi      lue toutes les dix secondes : la carte a-t-elle créé son propre réseau ?
+    /api/reglages  les réglages et le réveil ; écrite à chaque réglage changé
+    /api/wifi      la carte a-t-elle créé son propre réseau ?
+    /api/message   le nombre de messages en attente ; écrite pour laisser un mot
     /api/heure     écrite une fois, si la carte n'a pas l'heure
+    /ws            le canal permanent (websocket)
+
+  Chaque adresse est lue une fois au chargement. Ensuite la page reste branchée sur /ws,
+  par où la carte lui pousse ce qui change ; si ce canal tombe, elle relit les adresses à
+  intervalles réguliers jusqu'à ce qu'il revienne.
 
   Quand la carte a créé son propre réseau, faute d'en avoir un où se connecter, un
   bandeau mène à la page /wifi (wifi.html), par laquelle on lui donne celui de la maison.
@@ -352,8 +358,11 @@ function dessiner(numero, mesures) {
     " à " + virgule(haut, c.decimales) + c.unite;
 }
 
+let mesuresCourbes = [];   // les mesures tracées, gardées pour pouvoir en ajouter une au bout
+const MESURES_MAX = 288;   // 24 heures à une mesure toutes les cinq minutes : ce que la carte garde
+
 function afficherCourbes(reponse) {
-  const mesures = reponse.mesures;
+  const mesures = mesuresCourbes = reponse.mesures;
   for (let i = 0; i < courbes.length; i++) dessiner(i, mesures);
 
   // Les heures sous chaque courbe : cinq repères, de la première mesure à la dernière.
@@ -367,6 +376,17 @@ function afficherCourbes(reponse) {
     $("titre-courbes").textContent = heures >= 2 ? "Dernières " + heures + " heures" : "Dernière heure";
   }
   for (let i = 0; i < courbes.length; i++) $("heures-" + i).innerHTML = reperes;
+}
+
+// Une nouvelle mesure, poussée par la carte : elle s'ajoute au bout des courbes, et la plus
+// ancienne sort quand les 24 heures sont pleines. Une mesure déjà tracée (la carte peut
+// l'annoncer juste après que la page a chargé les courbes) est ignorée.
+function ajouterPoint(point) {
+  const derniere = mesuresCourbes[mesuresCourbes.length - 1];
+  if (derniere && (derniere.join() === point.join() || (point[0] > 0 && derniere[0] >= point[0]))) return;
+  mesuresCourbes.push(point);
+  if (mesuresCourbes.length > MESURES_MAX) mesuresCourbes.shift();
+  afficherCourbes({ mesures: mesuresCourbes });
 }
 
 async function lireCourbes() {
@@ -504,16 +524,25 @@ function direAttente(reponse) {
 
 // La ligne sous le champ dit combien de messages attendent sur la carte. Ce nombre change
 // sans que la page y soit pour rien (on touche « Vu » sur l'écran, un programme envoie une
-// annonce) : la page le redemande donc régulièrement. Après un envoi, la réponse (« Envoyé »,
+// annonce) : la carte le pousse par le canal permanent. Après un envoi, la réponse (« Envoyé »,
 // ou la raison d'un refus) reste affichée quelques secondes avant d'être remplacée.
 let reponseVisibleJusqua = 0;
 function garderReponse() { reponseVisibleJusqua = Date.now() + 6000; }
 
+// Montre le nombre de messages en attente ; si une réponse est encore à l'écran, attend
+// qu'elle ait fait son temps.
+let attenteRecue = null;
+function afficherAttente(reponse) {
+  attenteRecue = reponse;
+  const reste = reponseVisibleJusqua - Date.now();
+  if (reste > 0) { setTimeout(() => afficherAttente(attenteRecue), reste + 50); return; }
+  $("mot-etat").textContent = direAttente(reponse);
+}
+
 async function lireMessages() {
   if (Date.now() < reponseVisibleJusqua) return;
   try {
-    const reponse = await (await fetch("/api/message")).json();
-    if (Date.now() >= reponseVisibleJusqua) $("mot-etat").textContent = direAttente(reponse);
+    afficherAttente(await (await fetch("/api/message")).json());
   } catch (erreur) {
     // La pastille signale déjà une carte injoignable.
   }
@@ -531,6 +560,7 @@ $("mot-envoyer").onclick = async () => {
       $("mot").value = "";
       etat.textContent = "Envoyé. " + direAttente(reponse);
       garderReponse();
+      afficherAttente(reponse);   // prendra la place de « Envoyé » dans quelques secondes
       return;
     }
     etat.textContent = reponse.resultat === "plein"
@@ -552,27 +582,114 @@ $("commande").textContent = 'curl http://' + location.host + '/api/message -d "t
 // ---------------------------------------------------------------------------
 // Quand la carte n'a pas de réseau, elle crée le sien : un bandeau le dit, et mène à la
 // page /wifi, par laquelle on lui donne le réseau de la maison.
+function afficherWifi(w) { $("wifi").hidden = !w.point_acces; }
+
 async function lireWifi() {
   try {
-    $("wifi").hidden = !(await (await fetch("/api/wifi")).json()).point_acces;
+    afficherWifi(await (await fetch("/api/wifi")).json());
   } catch (erreur) {
     // La pastille signale déjà une carte injoignable.
   }
 }
 
 // ---------------------------------------------------------------------------
-// Au chargement : l'état d'abord (il donne le décalage horaire), puis les courbes ;
-// ensuite chacun à son rythme.
+// Le canal permanent
 // ---------------------------------------------------------------------------
-lireEtat().then(lireCourbes);
+// Plutôt que de redemander sans cesse « du nouveau ? », la page garde une connexion ouverte
+// avec la carte (un websocket, à l'adresse /ws) et la carte y POUSSE ce qui change, à
+// l'instant où ça change. Chaque envoi est un petit texte JSON : un « sujet » et ses
+// « donnees », les mêmes que celles des adresses /api/… :
+//   etat, reglages, messages, wifi, et point (une mesure de plus au bout des courbes).
+//
+// La page, elle, n'écrit qu'un mot sur le canal : « tout ». La carte répond par les quatre
+// sujets. Ce mot part au branchement, puis toutes les vingt secondes : si plus rien ne
+// revient, c'est que la carte n'est plus là (éteinte, hors de portée), ce qu'une connexion
+// restée ouverte ne dit pas d'elle-même.
+//
+// Tant que le canal n'est pas branché (carte qui redémarre, navigateur qui ne sait pas),
+// la page se rabat sur l'ancienne méthode : elle relit chaque adresse à intervalles réguliers.
+const recevoir = {
+  etat: (d) => { afficherEtat(d); afficherLien(true); },
+  reglages: afficherReglages,
+  messages: afficherAttente,
+  wifi: afficherWifi,
+  point: ajouterPoint,
+};
+
+let canal = null;
+let canalOuvert = false;    // true : la carte pousse, inutile de relire
+let canalDejaOuvert = false;
+let dernierRecu = 0;        // l'heure du dernier envoi reçu de la carte
+
+function ouvrirCanal() {
+  let socket;
+  try {
+    socket = new WebSocket("ws://" + location.host + "/ws");
+  } catch (erreur) {
+    return;   // navigateur sans websocket : la relecture périodique continue
+  }
+  canal = socket;
+
+  socket.onopen = () => {
+    canalOuvert = true;
+    dernierRecu = Date.now();
+    socket.send("tout");
+    // Rebranchée après une coupure : des mesures ont pu passer entre-temps.
+    if (canalDejaOuvert) lireCourbes();
+    canalDejaOuvert = true;
+  };
+  socket.onmessage = (evenement) => {
+    dernierRecu = Date.now();
+    try {
+      const envoi = JSON.parse(evenement.data);
+      if (recevoir[envoi.sujet]) recevoir[envoi.sujet](envoi.donnees);
+    } catch (erreur) {
+      // Un envoi illisible est ignoré : le suivant remettra la page à jour.
+    }
+  };
+  // Fermé (par la carte, le réseau, ou par surveillerCanal) : on réessaie dans trois
+  // secondes. Le test « socket === canal » évite de rebrancher deux fois.
+  socket.onclose = () => {
+    if (socket !== canal) return;
+    canalOuvert = false;
+    canal = null;
+    setTimeout(ouvrirCanal, 3000);
+  };
+}
+
+function surveillerCanal() {
+  if (!canalOuvert) return;
+  if (Date.now() - dernierRecu > 45 * 1000) {
+    // Plus rien depuis trois quarts de minute : on tient la carte pour perdue, sans
+    // attendre que le navigateur s'en aperçoive, et on rebranche.
+    const perdu = canal;
+    canalOuvert = false;
+    canal = null;
+    afficherLien(false);
+    try { perdu.close(); } catch (erreur) { /* déjà fermé */ }
+    setTimeout(ouvrirCanal, 3000);
+    return;
+  }
+  canal.send("tout");
+}
+
+// La relecture de secours : seulement quand le canal n'est pas branché.
+const sansCanal = (lire) => () => { if (!canalOuvert) lire(); };
+
+// ---------------------------------------------------------------------------
+// Au chargement : tout est lu une fois par les adresses ordinaires (l'état d'abord, il
+// donne le décalage horaire dont les courbes ont besoin), puis le canal prend le relais.
+// ---------------------------------------------------------------------------
+lireEtat().then(lireCourbes).then(ouvrirCanal);
 lireReglages();
 lireWifi();
 lireMessages();
-setInterval(lireMessages, 4 * 1000);
-setInterval(lireWifi, 10 * 1000);
-setInterval(lireEtat, 10 * 1000);
-setInterval(lireReglages, 10 * 1000);
-setInterval(lireCourbes, 5 * 60 * 1000);
+setInterval(surveillerCanal, 20 * 1000);
+setInterval(sansCanal(lireMessages), 4 * 1000);
+setInterval(sansCanal(lireWifi), 10 * 1000);
+setInterval(sansCanal(lireEtat), 10 * 1000);
+setInterval(sansCanal(lireReglages), 10 * 1000);
+setInterval(sansCanal(lireCourbes), 5 * 60 * 1000);
 </script>
 </body>
 </html>

@@ -4268,6 +4268,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // Un message à montrer, que les demandes n'auraient pas déjà mis à l'écran.
         SuivreMessages();
+
+        // Les pages web ouvertes : leur envoyer ce qui a changé depuis la seconde d'avant.
+        serveurWeb.Publish();
     }
 }
 

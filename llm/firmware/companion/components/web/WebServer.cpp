@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <vector>
 
 #include "HostName.h"          // IsValidHostName : le nom de la carte est aussi une adresse
 
@@ -82,10 +83,19 @@ namespace companion::web {
             return httpd_resp_send(request, kWifiPageStart, kWifiPageEnd - kWifiPageStart - 1);
         }
 
-        // « /api/etat » : les mesures du moment.
-        esp_err_t OnStatus(httpd_req_t* request)
+        // Envoie un JSON déjà écrit comme réponse à une requête.
+        esp_err_t SendJson(httpd_req_t* request, const std::string& json)
         {
-            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            httpd_resp_set_type(request, "application/json");
+            NoCache(request);
+            return httpd_resp_send(request, json.c_str(), json.size());
+        }
+
+        // Les mesures du moment en JSON. Les quatre fonctions « …Json » servent deux fois :
+        // comme réponse à une requête ordinaire (/api/…) et comme contenu d'un envoi sur le
+        // canal permanent (/ws). La page reçoit donc exactement la même chose des deux côtés.
+        std::string StatusJson(IWebSource* source)
+        {
             WebStatus status;
             source->Status(status);
 
@@ -99,12 +109,25 @@ namespace companion::web {
                      static_cast<unsigned long>(status.epochSeconds), status.utcOffsetSeconds,
                      status.clockSet ? "true" : "false");
 
-            const std::string json = "{\"nom\":" + JsonText(status.name) + ",\"lieu\":" + JsonText(status.city) +
-                                     ",\"air\":" + JsonText(status.air) + ",\"tendance\":" + JsonText(status.trend) + "," +
-                                     numbers + "}";
-            httpd_resp_set_type(request, "application/json");
-            NoCache(request);
-            return httpd_resp_send(request, json.c_str(), json.size());
+            return "{\"nom\":" + JsonText(status.name) + ",\"lieu\":" + JsonText(status.city) +
+                   ",\"air\":" + JsonText(status.air) + ",\"tendance\":" + JsonText(status.trend) + "," + numbers + "}";
+        }
+
+        // « /api/etat » : les mesures du moment.
+        esp_err_t OnStatus(httpd_req_t* request)
+        {
+            return SendJson(request, StatusJson(static_cast<IWebSource*>(request->user_ctx)));
+        }
+
+        // Une mesure des courbes : [heure, température en dixièmes, humidité, gaz en
+        // centaines d'ohms, pression en dixièmes d'hectopascal].
+        std::string SampleJson(const sensors::HistorySample& sample)
+        {
+            char one[56];
+            snprintf(one, sizeof(one), "[%lu,%d,%d,%d,%u]", static_cast<unsigned long>(sample.epochSeconds),
+                     sample.temperatureTenths, sample.humidity, sample.gasHundredOhms,
+                     static_cast<unsigned>(sample.pressureTenths));
+            return one;
         }
 
         // « /api/courbes » : les dernières 24 heures. Chaque mesure est un petit tableau
@@ -129,12 +152,11 @@ namespace companion::web {
             std::string chunk = "{\"mesures\":[";
             for (int i = 0; i < count; i++)
             {
-                char one[56];
-                snprintf(one, sizeof(one), "%s[%lu,%d,%d,%d,%u]", i == 0 ? "" : ",",
-                         static_cast<unsigned long>(samples[i].epochSeconds), samples[i].temperatureTenths,
-                         samples[i].humidity, samples[i].gasHundredOhms,
-                         static_cast<unsigned>(samples[i].pressureTenths));
-                chunk += one;
+                if (i > 0)
+                {
+                    chunk += ',';
+                }
+                chunk += SampleJson(samples[i]);
                 if (chunk.size() > 1000)
                 {
                     httpd_resp_send_chunk(request, chunk.c_str(), chunk.size());
@@ -238,8 +260,8 @@ namespace companion::web {
             return httpd_resp_send_chunk(request, nullptr, 0);
         }
 
-        // Les réglages en JSON : la réponse de /api/reglages, lue ou écrite.
-        esp_err_t SendSettings(httpd_req_t* request, IWebSource* source)
+        // Les réglages en JSON.
+        std::string SettingsJson(IWebSource* source)
         {
             WebSettings settings;
             std::string hint;
@@ -255,11 +277,13 @@ namespace companion::web {
                      settings.greetings ? "true" : "false", settings.quotes ? "true" : "false",
                      settings.alarmEnabled ? "true" : "false", settings.alarmHour, settings.alarmMinute,
                      settings.alarmDays);
-            const std::string json = "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," +
-                                     numbers + "}";
-            httpd_resp_set_type(request, "application/json");
-            NoCache(request);
-            return httpd_resp_send(request, json.c_str(), json.size());
+            return "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," + numbers + "}";
+        }
+
+        // La réponse de /api/reglages, lue ou écrite.
+        esp_err_t SendSettings(httpd_req_t* request, IWebSource* source)
+        {
+            return SendJson(request, SettingsJson(source));
         }
 
         // « /api/reglages », en lecture.
@@ -432,21 +456,24 @@ namespace companion::web {
             return true;
         }
 
-        // L'état du Wi-Fi en JSON : la réponse de /api/wifi, lue ou écrite.
-        esp_err_t SendWifi(httpd_req_t* request, IWebSource* source)
+        // L'état du Wi-Fi en JSON.
+        std::string WifiJson(IWebSource* source)
         {
             WebWifi wifi;
             source->Wifi(wifi);
             WebStatus status;
             source->Status(status);   // pour le nom de la carte, qui donne son adresse « nom.local »
-            const std::string json = std::string("{\"carte\":") + JsonText(status.name) +
-                                     ",\"point_acces\":" + (wifi.accessPoint ? "true" : "false") +
-                                     ",\"connecte\":" + (wifi.connected ? "true" : "false") +
-                                     ",\"reseau\":" + JsonText(wifi.network) + ",\"adresse\":" + JsonText(wifi.address) +
-                                     ",\"essai\":" + JsonText(wifi.attempt) + "}";
-            httpd_resp_set_type(request, "application/json");
-            NoCache(request);
-            return httpd_resp_send(request, json.c_str(), json.size());
+            return std::string("{\"carte\":") + JsonText(status.name) +
+                   ",\"point_acces\":" + (wifi.accessPoint ? "true" : "false") +
+                   ",\"connecte\":" + (wifi.connected ? "true" : "false") +
+                   ",\"reseau\":" + JsonText(wifi.network) + ",\"adresse\":" + JsonText(wifi.address) +
+                   ",\"essai\":" + JsonText(wifi.attempt) + "}";
+        }
+
+        // La réponse de /api/wifi, lue ou écrite.
+        esp_err_t SendWifi(httpd_req_t* request, IWebSource* source)
+        {
+            return SendJson(request, WifiJson(source));
         }
 
         // « /api/wifi », en lecture.
@@ -559,18 +586,22 @@ namespace companion::web {
             return httpd_resp_send(request, "{}", 2);
         }
 
-        // « /api/message », en lecture : combien de messages attendent d'être lus.
-        esp_err_t SendMessages(httpd_req_t* request, IWebSource* source, const char* result)
+        // Combien de messages attendent d'être lus, en JSON. "result" dit ce que la carte
+        // a fait d'un message qu'on vient de lui envoyer (vide quand on ne fait que lire).
+        std::string MessagesJson(IWebSource* source, const char* result)
         {
             int waiting = 0;
             int capacity = 0;
             source->Messages(waiting, capacity);
             char json[96];
-            const int length = snprintf(json, sizeof(json), "{\"resultat\":\"%s\",\"attente\":%d,\"max\":%d}",
-                                        result, waiting, capacity);
-            httpd_resp_set_type(request, "application/json");
-            NoCache(request);
-            return httpd_resp_send(request, json, length);
+            snprintf(json, sizeof(json), "{\"resultat\":\"%s\",\"attente\":%d,\"max\":%d}", result, waiting, capacity);
+            return json;
+        }
+
+        // La réponse de /api/message, lue ou écrite.
+        esp_err_t SendMessages(httpd_req_t* request, IWebSource* source, const char* result)
+        {
+            return SendJson(request, MessagesJson(source, result));
         }
 
         esp_err_t OnMessagesRead(httpd_req_t* request)
@@ -634,6 +665,181 @@ namespace companion::web {
             return SendMessages(request, source, result);
         }
 
+        // -------------------------------------------------------------------
+        // Le canal permanent : « /ws »
+        // -------------------------------------------------------------------
+        // Une requête ordinaire est une question suivie d'une réponse, puis c'est fini. Un
+        // websocket commence comme une requête (la « poignée de main ») puis la connexion
+        // RESTE OUVERTE, et chacun des deux côtés peut y écrire quand il veut, par petits
+        // paquets appelés « trames ». La carte s'en sert pour prévenir la page.
+        //
+        // Chaque trame envoyée est un texte JSON : {"sujet":"etat","donnees":{…}}.
+        // Les sujets : etat, reglages, messages, wifi (les mêmes contenus que /api/…), et
+        // point (une nouvelle mesure à ajouter au bout des courbes).
+        //
+        // Dans l'autre sens, la page n'envoie qu'un mot, « tout » : à son branchement, puis
+        // de temps en temps pour s'assurer que la carte est toujours là. La carte répond
+        // par les quatre sujets.
+        //
+        // Tout ce qui suit s'exécute dans la tâche du serveur web : pas de verrou à prendre.
+        constexpr int kTopics = 4;
+        const char* const kTopicNames[kTopics] = {"etat", "reglages", "messages", "wifi"};
+        constexpr int kMaxClients = 8;   // plus que le serveur n'accepte de connexions
+
+        struct Channel
+        {
+            httpd_handle_t server = nullptr;
+            IWebSource* source = nullptr;
+            std::string sent[kTopics];           // le dernier contenu envoyé pour chaque sujet
+            std::string lastSample;              // la dernière mesure des courbes déjà connue
+            bool sampleKnown = false;            // false : lastSample n'a encore jamais été relevée
+            std::atomic<bool> queued{false};     // true : un passage est déjà demandé, pas la peine d'en empiler
+        };
+        Channel channel;
+
+        std::string TopicJson(IWebSource* source, int topic)
+        {
+            switch (topic)
+            {
+            case 0:  return StatusJson(source);
+            case 1:  return SettingsJson(source);
+            case 2:  return MessagesJson(source, "");
+            default: return WifiJson(source);
+            }
+        }
+
+        // La trame d'un sujet : son nom et son contenu dans une même enveloppe.
+        std::string Envelope(const char* topic, const std::string& data)
+        {
+            return std::string("{\"sujet\":\"") + topic + "\",\"donnees\":" + data + "}";
+        }
+
+        httpd_ws_frame_t TextFrame(const std::string& text)
+        {
+            httpd_ws_frame_t frame = {};
+            frame.type = HTTPD_WS_TYPE_TEXT;
+            // L'interface du serveur demande un pointeur modifiable, mais ne fait que lire.
+            frame.payload = reinterpret_cast<uint8_t*>(const_cast<char*>(text.data()));
+            frame.len = text.size();
+            return frame;
+        }
+
+        // Les connexions qui sont des canaux (les autres sont des requêtes en cours).
+        int ChannelClients(int* sockets)
+        {
+            size_t count = kMaxClients;
+            int all[kMaxClients];
+            if (httpd_get_client_list(channel.server, &count, all) != ESP_OK)
+            {
+                return 0;
+            }
+
+            int found = 0;
+            for (size_t i = 0; i < count; i++)
+            {
+                if (httpd_ws_get_fd_info(channel.server, all[i]) == HTTPD_WS_CLIENT_WEBSOCKET)
+                {
+                    sockets[found++] = all[i];
+                }
+            }
+
+            return found;
+        }
+
+        void SendToAll(const int* sockets, int count, const std::string& text)
+        {
+            httpd_ws_frame_t frame = TextFrame(text);
+            for (int i = 0; i < count; i++)
+            {
+                // Un envoi qui échoue (page fermée à l'instant) n'empêche pas les autres :
+                // le serveur fermera cette connexion de lui-même.
+                httpd_ws_send_frame_async(channel.server, sockets[i], &frame);
+            }
+        }
+
+        // Le passage demandé par Publish : chercher ce qui a changé, l'envoyer.
+        void PublishWork(void* /*argument*/)
+        {
+            channel.queued.store(false);
+            int sockets[kMaxClients];
+            const int clients = ChannelClients(sockets);
+
+            // La dernière mesure des courbes est relevée même sans page branchée : c'est
+            // ce qui permet de reconnaître une mesure NOUVELLE quand une page arrive.
+            sensors::HistorySample last[1];
+            if (channel.source->Recent(std::span<sensors::HistorySample>(last, 1)) == 1)
+            {
+                const std::string sample = SampleJson(last[0]);
+                if (channel.sampleKnown && sample != channel.lastSample && clients > 0)
+                {
+                    SendToAll(sockets, clients, Envelope("point", sample));
+                }
+
+                channel.lastSample = sample;
+                channel.sampleKnown = true;
+            }
+
+            if (clients == 0)
+            {
+                return;   // personne n'écoute : rien à fabriquer
+            }
+
+            for (int topic = 0; topic < kTopics; topic++)
+            {
+                std::string json = TopicJson(channel.source, topic);
+                if (json != channel.sent[topic])
+                {
+                    SendToAll(sockets, clients, Envelope(kTopicNames[topic], json));
+                    channel.sent[topic] = std::move(json);
+                }
+            }
+        }
+
+        // « /ws » : la poignée de main, puis chaque trame reçue de la page.
+        esp_err_t OnChannel(httpd_req_t* request)
+        {
+            if (request->method == HTTP_GET)
+            {
+                return ESP_OK;   // la poignée de main : le serveur l'a déjà faite, rien à ajouter
+            }
+
+            // La trame reçue : on n'en attend que de très courtes. Une première lecture de
+            // longueur zéro donne sa taille ; au-delà de la place prévue, on l'ignore.
+            httpd_ws_frame_t received = {};
+            uint8_t text[32] = {};
+            if (httpd_ws_recv_frame(request, &received, 0) != ESP_OK)
+            {
+                return ESP_FAIL;
+            }
+            if (received.len >= sizeof(text))
+            {
+                return ESP_FAIL;   // pas une de nos pages : la connexion est fermée
+            }
+            received.payload = text;
+            if (received.len > 0 && httpd_ws_recv_frame(request, &received, received.len) != ESP_OK)
+            {
+                return ESP_FAIL;
+            }
+            if (received.type != HTTPD_WS_TYPE_TEXT)
+            {
+                return ESP_OK;
+            }
+
+            // Quoi que la page ait écrit, la réponse est la même : l'état complet, à elle seule.
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            for (int topic = 0; topic < kTopics; topic++)
+            {
+                const std::string envelope = Envelope(kTopicNames[topic], TopicJson(source, topic));
+                httpd_ws_frame_t frame = TextFrame(envelope);
+                if (httpd_ws_send_frame(request, &frame) != ESP_OK)
+                {
+                    return ESP_FAIL;
+                }
+            }
+
+            return ESP_OK;
+        }
+
         // Une adresse que le serveur ne connaît pas. En temps normal : l'erreur 404.
         // Quand la carte a créé son propre réseau, un téléphone qui le rejoint teste
         // l'accès à Internet en demandant une page connue de son fabricant ; grâce au
@@ -661,6 +867,22 @@ namespace companion::web {
         captive.store(on);
     }
 
+    void WebServer::Publish()
+    {
+        // exchange rend l'ancienne valeur : si un passage attend déjà, on n'en ajoute pas.
+        if (server_ == nullptr || channel.queued.exchange(true))
+        {
+            return;
+        }
+
+        // httpd_queue_work fait exécuter la fonction par la tâche du serveur : c'est elle
+        // seule qui a le droit d'écrire sur les connexions.
+        if (httpd_queue_work(static_cast<httpd_handle_t>(server_), PublishWork, nullptr) != ESP_OK)
+        {
+            channel.queued.store(false);
+        }
+    }
+
     bool WebServer::Start(IWebSource& source)
     {
         if (server_ != nullptr)
@@ -671,7 +893,9 @@ namespace companion::web {
         source_ = &source;
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
         config.stack_size = 8192;          // les réponses se construisent sur le tas, pas sur la pile
-        config.max_open_sockets = 4;       // un téléphone et un PC à la fois suffisent
+        // Chaque page ouverte garde une connexion (son canal) et en ouvre d'autres, brèves,
+        // pour ses requêtes : six laissent deux ou trois pages vivre ensemble.
+        config.max_open_sockets = 6;
         config.lru_purge_enable = true;    // connexions toutes prises : la plus ancienne cède sa place
         config.max_uri_handlers = 16;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
 
@@ -682,28 +906,50 @@ namespace companion::web {
             return false;
         }
 
-        // Une ligne par adresse : le chemin, la méthode, la fonction, et la source en
-        // « contexte » (chaque fonction la retrouve dans request->user_ctx).
-        const httpd_uri_t routes[] = {
-            {.uri = "/", .method = HTTP_GET, .handler = OnPage, .user_ctx = source_},
-            {.uri = "/api/etat", .method = HTTP_GET, .handler = OnStatus, .user_ctx = source_},
-            {.uri = "/api/courbes", .method = HTTP_GET, .handler = OnCurves, .user_ctx = source_},
-            {.uri = "/journal.csv", .method = HTTP_GET, .handler = OnJournal, .user_ctx = source_},
-            {.uri = "/api/reglages", .method = HTTP_GET, .handler = OnSettingsRead, .user_ctx = source_},
-            {.uri = "/api/reglages", .method = HTTP_POST, .handler = OnSettingsWrite, .user_ctx = source_},
-            {.uri = "/wifi", .method = HTTP_GET, .handler = OnWifiPage, .user_ctx = source_},
-            {.uri = "/api/wifi", .method = HTTP_GET, .handler = OnWifiRead, .user_ctx = source_},
-            {.uri = "/api/wifi", .method = HTTP_POST, .handler = OnWifiWrite, .user_ctx = source_},
-            {.uri = "/api/wifi/vu", .method = HTTP_POST, .handler = OnResultSeen, .user_ctx = source_},
-            {.uri = "/api/reseaux", .method = HTTP_GET, .handler = OnNetworks, .user_ctx = source_},
-            {.uri = "/api/heure", .method = HTTP_POST, .handler = OnTime, .user_ctx = source_},
-            {.uri = "/api/message", .method = HTTP_GET, .handler = OnMessagesRead, .user_ctx = source_},
-            {.uri = "/api/message", .method = HTTP_POST, .handler = OnMessageWrite, .user_ctx = source_},
-        };
-        for (const httpd_uri_t& route : routes)
+        // Une ligne par adresse : le chemin, la méthode, la fonction. Chaque fonction
+        // retrouve la source dans request->user_ctx (le « contexte » de l'adresse).
+        struct Route
         {
-            httpd_register_uri_handler(server, &route);
+            const char* uri;
+            httpd_method_t method;
+            esp_err_t (*handler)(httpd_req_t*);
+        };
+        const Route routes[] = {
+            {"/", HTTP_GET, OnPage},
+            {"/api/etat", HTTP_GET, OnStatus},
+            {"/api/courbes", HTTP_GET, OnCurves},
+            {"/journal.csv", HTTP_GET, OnJournal},
+            {"/api/reglages", HTTP_GET, OnSettingsRead},
+            {"/api/reglages", HTTP_POST, OnSettingsWrite},
+            {"/wifi", HTTP_GET, OnWifiPage},
+            {"/api/wifi", HTTP_GET, OnWifiRead},
+            {"/api/wifi", HTTP_POST, OnWifiWrite},
+            {"/api/wifi/vu", HTTP_POST, OnResultSeen},
+            {"/api/reseaux", HTTP_GET, OnNetworks},
+            {"/api/heure", HTTP_POST, OnTime},
+            {"/api/message", HTTP_GET, OnMessagesRead},
+            {"/api/message", HTTP_POST, OnMessageWrite},
+        };
+        for (const Route& route : routes)
+        {
+            httpd_uri_t address = {};   // tous les champs à zéro, puis ceux qui nous servent
+            address.uri = route.uri;
+            address.method = route.method;
+            address.handler = route.handler;
+            address.user_ctx = source_;
+            httpd_register_uri_handler(server, &address);
         }
+
+        // Le canal permanent : une adresse comme les autres, marquée « websocket ».
+        httpd_uri_t live = {};
+        live.uri = "/ws";
+        live.method = HTTP_GET;
+        live.handler = OnChannel;
+        live.user_ctx = source_;
+        live.is_websocket = true;
+        httpd_register_uri_handler(server, &live);
+        channel.server = server;
+        channel.source = source_;
 
         // Toute autre adresse passe par OnNotFound.
         httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, OnNotFound);
