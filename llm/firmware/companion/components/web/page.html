@@ -30,6 +30,9 @@
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }   /* un élément caché le reste, quelle que soit sa classe */
+  /* La page ne défile que de haut en bas : rien ne doit dépasser en largeur, et si un
+     élément dépassait quand même, il serait coupé plutôt que de faire glisser la page. */
+  html, body { max-width: 100%; overflow-x: hidden; }
   body { margin: 0; background: var(--fond); color: var(--texte);
          font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main, #mesures { display: flex; flex-direction: column; gap: 14px; }
@@ -65,10 +68,12 @@
   .bloc { padding: 12px 0 14px; display: flex; flex-direction: column; gap: 10px; }
   .centre { text-align: center; }
   input, select, button { font: inherit; color: var(--texte); }
+  /* 16 px au moins dans tout champ de saisie : en dessous, un iPhone agrandit la page
+     quand on touche le champ, et elle se met alors à défiler en largeur. */
   input[type=time], input[type=text], select { height: 36px; padding: 0 12px; border: 0; border-radius: 10px;
-           background: var(--tuile); font-size: 14px; font-weight: 500; color-scheme: dark; }
+           background: var(--tuile); font-size: 16px; font-weight: 500; color-scheme: dark; }
   input[type=time] { height: 44px; font-size: 22px; font-weight: 600; }
-  input[type=text] { width: 150px; min-width: 0; }
+  input[type=text] { flex: 1 1 150px; width: 150px; min-width: 0; }
   input[type=range] { flex: 0 1 170px; min-width: 60px; accent-color: var(--bleu); }
   .curseur { display: flex; align-items: center; gap: 10px; flex: 0 1 230px; justify-content: flex-end; }
   .curseur span { width: 44px; text-align: right; }
@@ -84,7 +89,7 @@
   .jours button { flex: 1 1 0; max-width: 38px; aspect-ratio: 1; border: 0; border-radius: 50%; background: var(--tuile); color: var(--gris);
                   font-size: 14px; font-weight: 600; cursor: pointer; padding: 0; }
   .jours button[aria-pressed=true] { background: var(--bleu); color: var(--fond); }
-  .nom { display: flex; gap: 8px; align-items: center; }
+  .nom { display: flex; gap: 8px; align-items: center; min-width: 0; }   /* le champ du nom rétrécit sur un écran étroit */
   .petit { height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: var(--bleu); color: var(--fond);
            font-size: 14px; font-weight: 600; cursor: pointer; }
   .petit:hover { background: #A9DAF7; }
@@ -94,7 +99,7 @@
   /* Le mot à laisser sur la carte. */
   .mot { gap: 10px; padding: 14px; }
   textarea { width: 100%; height: 92px; resize: none; padding: 10px 12px; border: 0; border-radius: 12px;
-             background: var(--tuile); color: var(--texte); font: inherit; font-size: 15px; line-height: 1.45; }
+             background: var(--tuile); color: var(--texte); font: inherit; font-size: 16px; line-height: 1.45; }
   .mot .bas { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .petit:disabled { background: var(--tuile); color: var(--gris); cursor: default; }
   pre { margin: 0; padding: 12px; border-radius: 10px; background: #0A0F14; color: var(--vert); font-size: 12px;
