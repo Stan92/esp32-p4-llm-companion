@@ -103,7 +103,7 @@ The sensor plugs into the board's I2C bus (the touch controller's bus, GPIO 7 an
 
 - **AM312** infrared motion detector, optional ([Amazon](https://www.amazon.fr/dp/B0CPY6N7WM)).
 
-With it, the sleeping screen wakes when you come close, and stays on as long as someone moves in front of the board. It has three pins, whose order differs from one manufacturer to another: rely on the markings of the module or on the seller's page.
+With it, the sleeping screen wakes when you come close, and stays on as long as someone moves in front of the board. The board also says good morning at the first arrival of the morning (5 am to 11 am), with the current weather and a piece of advice before going out, and good evening at the first arrival of the evening (6 pm to 11 pm), with tomorrow's weather; an arrival is a movement after twenty quiet minutes, and the greeting can be turned off from the web page. It has three pins, whose order differs from one manufacturer to another: rely on the markings of the module or on the seller's page.
 
 | Detector pin | Board pin |
 |---|---|

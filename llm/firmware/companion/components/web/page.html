@@ -166,6 +166,7 @@
     <div class="ligne"><label for="extinction">Écran éteint après</label>
       <select id="extinction"><option value="300">5 min</option><option value="900">15 min</option><option value="3600">1 h</option><option value="0">Jamais</option></select></div>
     <div class="ligne"><label for="mouvement">Réveil au mouvement</label><input type="checkbox" class="bascule" id="mouvement"></div>
+    <div class="ligne"><label for="accueil">Bonjour et bonsoir</label><input type="checkbox" class="bascule" id="accueil"></div>
   </div>
   <span class="discret centre">Chaque changement est appliqué tout de suite par la carte.</span>
 
@@ -372,6 +373,7 @@ function afficherReglages(r) {
   poser("extinction", r.extinction);
   $("extinction").disabled = !r.veille;   // sans veille automatique, ce délai ne sert à rien
   poser("mouvement", r.mouvement);
+  poser("accueil", r.accueil);
   $("mouvement").disabled = !r.veille;    // ni le réveil d'un écran qui ne s'endort pas
 }
 
@@ -405,6 +407,7 @@ $("veille").onchange = (e) => envoyer({ veille: e.target.checked ? 1 : 0 });
 $("horloge").onchange = (e) => envoyer({ horloge: e.target.value });
 $("extinction").onchange = (e) => envoyer({ extinction: e.target.value });
 $("mouvement").onchange = (e) => envoyer({ mouvement: e.target.checked ? 1 : 0 });
+$("accueil").onchange = (e) => envoyer({ accueil: e.target.checked ? 1 : 0 });
 // Un curseur : le pourcentage suit le doigt, la valeur part quand on le lâche.
 for (const nom of ["volume", "luminosite"]) {
   $(nom).oninput = (e) => { $(nom + "-texte").textContent = e.target.value + " %"; };

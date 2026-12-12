@@ -227,6 +227,12 @@ static constexpr bool kEssaiMeteo = false;
 // minute qui suit le démarrage ; sur une carte neuve, il faut attendre une heure.
 static constexpr bool kEssaiCaptures = false;
 
+// true : essai du bonjour et du bonsoir sans attendre la bonne heure. Une minute de calme
+// devant le détecteur suffit pour compter comme une arrivée, la carte salue à chaque
+// arrivée (et non une fois par jour), et l'heure ne compte plus : « bonjour » pendant les
+// minutes paires, « bonsoir » pendant les minutes impaires.
+static constexpr bool kEssaiSalutations = false;
+
 // true : au démarrage, la carte montre l'une après l'autre les douze scènes météo (six
 // ciels, de jour puis de nuit), photographie chacune et l'envoie par le port série
 // (côté PC : tools\captures_ecran.py). Aucun réseau n'est nécessaire.
@@ -329,6 +335,28 @@ static constexpr int64_t kMouvementStabilisationUs = 60 * 1000000LL;
 
 // L'instant du dernier mouvement vu, en microsecondes depuis le démarrage ; -1 = aucun.
 static int64_t dernierMouvementUs = -1;
+
+// Le bonjour du matin et le bonsoir. La carte salue quand elle voit quelqu'un ARRIVER,
+// c'est-à-dire bouger après un long calme, et que l'heure s'y prête :
+//   - de 5 h à 11 h : « Bonjour ! », puis le modèle dit le temps qu'il fait et conseille
+//     pour la sortie (demande « sortie », outil get_weather) ;
+//   - de 18 h à 23 h : « Bonsoir ! », puis le modèle annonce le temps de demain (demande
+//     « prevision », outil get_forecast).
+// Une seule fois par matin et par soir : le jour du dernier salut est gardé en mémoire
+// permanente, pour qu'un redémarrage ne fasse pas saluer deux fois. Il faut le Wi-Fi :
+// sans lui la carte ne connaît ni l'heure ni la météo.
+static constexpr int kBonjourDe = 5;    // heures locales, borne haute exclue
+static constexpr int kBonjourA = 11;
+static constexpr int kBonsoirDe = 18;
+static constexpr int kBonsoirA = 23;
+
+// Le calme qui doit précéder un mouvement pour qu'il compte comme une arrivée.
+static constexpr int64_t kAbsenceAvantArriveeUs = (kEssaiSalutations ? 60 : 20 * 60) * 1000000LL;
+
+static bool arriveeVue = false;      // une arrivée vient d'être vue, pas encore examinée
+static bool salutations = true;      // le réglage (page web) ; clé set_greet
+static int32_t jourDuBonjour = -1;   // numéro du jour du dernier bonjour ; clé greet_am
+static int32_t jourDuBonsoir = -1;   // idem pour le bonsoir ; clé greet_pm
 
 // L'historique des mesures, pour les courbes : une mesure toutes les 5 minutes (toutes les
 // 10 secondes pendant l'essai du capteur). Il vit en mémoire vive.
@@ -1712,6 +1740,11 @@ static void SuivreSommeilEcran()
         {
             printf("MOUVEMENT|vu|%d s sans demande\n", secondesSansDemande);
         }
+        // Premier mouvement depuis le démarrage, ou après un long calme : quelqu'un arrive.
+        if (dernierMouvementUs < 0 || maintenant - dernierMouvementUs >= kAbsenceAvantArriveeUs)
+        {
+            arriveeVue = true;
+        }
         dernierMouvementUs = maintenant;
     }
 
@@ -2215,6 +2248,7 @@ static void PublierReglagesWeb()
     copie.autoStandby = reglages.autoStandby;
     copie.offSeconds = reglages.offSeconds;
     copie.wakeOnMotion = reglages.wakeOnMotion;
+    copie.greetings = salutations;
     copie.alarmEnabled = alarme.Settings().enabled;
     copie.alarmHour = alarme.Settings().hour;
     copie.alarmMinute = alarme.Settings().minute;
@@ -2680,6 +2714,128 @@ static void RenommerCarte(const std::string& nom)
 
 // Une fois par seconde : la page web a-t-elle demandé un changement de réglage ? Si oui,
 // on l'applique ici, dans la tâche principale, comme si on l'avait fait sur la carte.
+// ---------------------------------------------------------------------------
+// Le bonjour du matin et le bonsoir
+// ---------------------------------------------------------------------------
+
+static void RetenirSalutations();   // écrite juste après
+
+// Au démarrage : relit le réglage et le jour des derniers saluts.
+static void ChargerSalutations()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) != ESP_OK)
+    {
+        return;
+    }
+
+    int32_t valeur = 0;
+    if (nvs_get_i32(memoire, "set_greet", &valeur) == ESP_OK)
+    {
+        salutations = valeur != 0;
+    }
+    nvs_get_i32(memoire, "greet_am", &jourDuBonjour);   // une clé absente laisse -1
+    nvs_get_i32(memoire, "greet_pm", &jourDuBonsoir);
+    nvs_close(memoire);
+
+    // L'essai repart d'une mémoire vierge et la laisse vierge : les saluts d'essai ne
+    // doivent pas priver du vrai bonjour ou du vrai bonsoir du jour.
+    if (kEssaiSalutations)
+    {
+        jourDuBonjour = -1;
+        jourDuBonsoir = -1;
+        RetenirSalutations();
+    }
+}
+
+// Écrit le réglage et le jour des derniers saluts en mémoire permanente.
+static void RetenirSalutations()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) != ESP_OK)
+    {
+        return;
+    }
+
+    nvs_set_i32(memoire, "set_greet", salutations ? 1 : 0);
+    nvs_set_i32(memoire, "greet_am", jourDuBonjour);
+    nvs_set_i32(memoire, "greet_pm", jourDuBonsoir);
+    nvs_commit(memoire);
+    nvs_close(memoire);
+    printf("SALUT|retenu|reglage %d|bonjour jour %d|bonsoir jour %d\n", salutations ? 1 : 0,
+           static_cast<int>(jourDuBonjour), static_cast<int>(jourDuBonsoir));
+}
+
+// Appelée une fois par seconde. Si quelqu'un vient d'arriver à une heure de salut, et que
+// la carte ne l'a pas encore salué ce matin (ou ce soir), elle dit bonjour (ou bonsoir),
+// puis se pose elle-même une demande, comme si l'on avait touché une tuile.
+static void Saluer(LlmEngine& moteur, AgentRuntime& agent)
+{
+    if (!arriveeVue)
+    {
+        return;
+    }
+
+    // L'arrivée est consommée quoi qu'il arrive : si ce n'est pas l'heure, ou si la carte
+    // est occupée, on ne saluera qu'à la prochaine arrivée.
+    arriveeVue = false;
+    int64_t locale = 0;
+    if (!salutations || !HeureLocale(locale) || !reseau.IsConnected())
+    {
+        return;
+    }
+
+    // L'heure locale est en secondes depuis 1970 : le reste de la division par un jour
+    // donne l'heure dans la journée, le quotient le numéro du jour.
+    const int heure = static_cast<int>(locale % 86400) / 3600;
+    const int32_t jour = static_cast<int32_t>(locale / 86400);
+    bool matin = heure >= kBonjourDe && heure < kBonjourA;
+    bool soir = heure >= kBonsoirDe && heure < kBonsoirA;
+    if (kEssaiSalutations)
+    {
+        matin = (locale / 60) % 2 == 0;
+        soir = !matin;
+    }
+    if (!matin && !soir)
+    {
+        return;
+    }
+
+    int32_t& dernierJour = matin ? jourDuBonjour : jourDuBonsoir;
+    if (dernierJour == jour && !kEssaiSalutations)
+    {
+        return;   // déjà salué ce matin (ou ce soir)
+    }
+
+    // On ne coupe pas la parole : pas de salut pendant un Pomodoro, une sonnerie, un
+    // réglage en cours, ni dans la demi-minute qui suit une demande.
+    if (pomodoro.Running() || alarme.Ringing() || reglagesOuverts || alarmeEnReglage || secondesSansDemande < 30)
+    {
+        return;
+    }
+
+    if (!kEssaiSalutations)
+    {
+        dernierJour = jour;
+        RetenirSalutations();
+    }
+    printf("SALUT|%s|%d h\n", matin ? "bonjour" : "bonsoir", heure);
+
+    // Une note, le mot d'accueil avec un visage joyeux, puis la phrase du modèle.
+    sons.Play(companion::audio::Sound::Feedback);
+    QuitterVeille();
+    ecran.HideCurves();
+    ecran.HideForecast();
+    secondesSansDemande = 0;   // la phrase reste à l'écran avant le retour de l'horloge
+    ecran.SetFace(Face::Joyful);
+    ecran.ShowPhrase(matin ? "Bonjour !" : "Bonsoir !");
+    vTaskDelay(pdMS_TO_TICKS(2500));
+
+    tuileAffichee = matin ? kTuileMeteo : kTuilePrevisions;
+    demandeAffichee = matin ? "<intent=sortie>" : "<intent=prevision>";
+    TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+}
+
 static void AppliquerChangementWeb()
 {
     companion::web::WebSettings voulu;
@@ -2713,6 +2869,13 @@ static void AppliquerChangementWeb()
         {
             sons.Play(companion::audio::Sound::Feedback);   // une note, pour entendre le nouveau volume
         }
+    }
+
+    // Le bonjour et le bonsoir.
+    if (voulu.greetings != salutations)
+    {
+        salutations = voulu.greetings;
+        RetenirSalutations();
     }
 
     // Le réveil.
@@ -3748,6 +3911,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // L'économie d'écran : atténuation, puis extinction, selon les réglages.
         SuivreSommeilEcran();
+
+        // Le bonjour ou le bonsoir, si le détecteur vient de voir quelqu'un arriver.
+        Saluer(*moteur, agent);
     }
 }
 
@@ -3790,6 +3956,7 @@ extern "C" void app_main(void)
     ChargerAspectHorloge();   // numérique ou analogique : le choix du dernier double appui
     sons.Init();              // le haut-parleur ; sans lui, la carte marche en silence
     ChargerReglages();        // volume, luminosité, délai de veille : les derniers choisis
+    ChargerSalutations();     // le réglage du bonjour et du bonsoir, et le jour des derniers
     ChargerNomCarte();        // le nom choisi depuis la page web, s'il y en a un
     ChargerAlarme();          // le réveil
     PublierReglagesWeb();     // la page web pourra les lire
