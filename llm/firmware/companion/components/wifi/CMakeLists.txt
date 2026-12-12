@@ -3,6 +3,8 @@
 # =============================================================================
 #   WifiQrParser : lit le texte d'un code QR de partage Wi-Fi (traduction du C#)
 #   WeatherService : position par l'adresse IP, puis météo (Open-Meteo)
+#   HttpClient   : une requête HTTPS GET, commune à la météo et aux citations
+#   QuoteParser, QuoteService : les citations du jour (lecture de la réponse, réserve en mémoire permanente)
 #   WifiService  : connexion, diagnostic des échecs, réseau gardé en mémoire permanente
 #
 # REQUIRES :
@@ -19,6 +21,9 @@ idf_component_register(
     SRCS "WifiQrParser.cpp"
          "WeatherService.cpp"
          "ClockService.cpp"
+         "HttpClient.cpp"
+         "QuoteParser.cpp"
+         "QuoteService.cpp"
          "WifiService.cpp"
     INCLUDE_DIRS "include"
     REQUIRES esp_wifi esp_netif esp_event nvs_flash esp_http_client mbedtls esp_timer

@@ -71,6 +71,7 @@
 #include "QrScanner.h"         // Composant "vision" : lecture d'un code QR dans une image
 #include "WifiService.h"       // Composant "wifi" : la connexion au réseau
 #include "ClockService.h"      // Composant "wifi" : la date et l'heure, par Internet
+#include "QuoteService.h"      // Composant "wifi" : la réserve de citations du jour
 #include "QuantizedOps.h"
 
 using companion::agents::AgentAnswer;
@@ -302,6 +303,9 @@ static companion::tools::PomodoroService pomodoro(kSecondesParMinute);
 static companion::tools::StartPomodoroTool vraiPomodoroDebut(pomodoro);
 static companion::tools::StopPomodoroTool vraiPomodoroFin(pomodoro);
 
+// Les citations montrées sous l'horloge de veille : une réserve renouvelée chaque jour.
+static companion::wifi::QuoteService citations;
+
 // La météo réelle (position par l'adresse IP, puis Open-Meteo) et son outil.
 static companion::wifi::WeatherService meteo;
 static companion::tools::WeatherTool vraiMeteo(meteo);
@@ -354,7 +358,6 @@ static constexpr int kBonsoirA = 23;
 static constexpr int64_t kAbsenceAvantArriveeUs = (kEssaiSalutations ? 60 : 20 * 60) * 1000000LL;
 
 static bool arriveeVue = false;      // une arrivée vient d'être vue, pas encore examinée
-static bool salutations = true;      // le réglage (page web) ; clé set_greet
 static int32_t jourDuBonjour = -1;   // numéro du jour du dernier bonjour ; clé greet_am
 static int32_t jourDuBonsoir = -1;   // idem pour le bonsoir ; clé greet_pm
 
@@ -1484,6 +1487,7 @@ static companion::sensors::PressureAlertPolicy alerteBarometre;
 static companion::sensors::WindowWatch fenetre;
 static bool rappelFenetreEnAttente = false;   // un rappel est dû, à afficher dès que possible
 static std::string texteVeille;      // ce que l'horloge montre en ce moment (pour ne redessiner qu'au changement)
+static std::string citationVeille;   // la citation tirée au sort à l'entrée en veille ; vide : aucune
 
 // L'aspect de l'horloge (numérique ou analogique) se change par un double appui, dans la
 // tâche de LVGL. Pour qu'il survive à un redémarrage, on le garde en mémoire permanente
@@ -1560,28 +1564,34 @@ static void AfficherVeille()
     const std::string heure = horloge.FormatTime(meteo.UtcOffsetSeconds());
     const std::string date = horloge.FormatDate(meteo.UtcOffsetSeconds());
 
-    // L'ambiance de la pièce, si le capteur a une mesure récente : « 24° · 28 % d'humidité ».
+    // L'ambiance de la pièce, si le capteur a une mesure récente : « 24° » et « 28 % »
+    // (l'espace devant le signe % est insécable, U+00A0).
     // (On vérifie l'âge AVANT d'appeler Get, qui compterait sinon un échec du capteur.)
-    std::string detail;
+    std::string temperature;
+    std::string humidite;
     const int age = ambiance.AgeSeconds();
     companion::sensors::Environment mesure;
     if (age >= 0 && age <= companion::sensors::EnvironmentService::kMaxAgeSeconds && ambiance.Get(mesure))
     {
-        detail = std::to_string(mesure.temperature) + "\xC2\xB0 \xC2\xB7 " + std::to_string(mesure.humidity) +
-                 " % d'humidit\xC3\xA9";
+        temperature = std::to_string(mesure.temperature) + "\xC2\xB0";
+        humidite = std::to_string(mesure.humidity) + "\xC2\xA0%";
     }
 
-    const std::string texte = heure + "|" + date + "|" + detail;
+    // La citation a été tirée au sort à l'entrée en veille : elle ne change pas tant que
+    // l'horloge reste à l'écran (vide : pas de citation, ou réglage coupé).
+    const std::string& citation = citationVeille;
+
+    const std::string texte = heure + "|" + date + "|" + temperature + "|" + humidite + "|" + citation;
     if (texte == texteVeille)
     {
         return;
     }
 
     texteVeille = texte;
-    ecran.ShowIdleClock(heure, date, detail, horloge.SecondsOfDay(meteo.UtcOffsetSeconds()), SurReveil,
-                        kDemandeReveil);
-    printf("VEILLE|%s|%s|%s|%s\n", heure.c_str(), date.c_str(), detail.c_str(),
-           ecran.IdleClockAnalog() ? "analogique" : "numerique");
+    ecran.ShowIdleClock(heure, date, temperature, humidite, citation, horloge.SecondsOfDay(meteo.UtcOffsetSeconds()),
+                        SurReveil, kDemandeReveil);
+    printf("VEILLE|%s|%s|%s|%s|%s|%s\n", heure.c_str(), date.c_str(), temperature.c_str(), humidite.c_str(),
+           ecran.IdleClockAnalog() ? "analogique" : "numerique", citation.c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -1640,14 +1650,23 @@ static void ChargerReglages()
         {
             reglages.wakeOnMotion = valeur != 0;
         }
+        if (nvs_get_i32(memoire, "set_quote", &valeur) == ESP_OK)
+        {
+            reglages.quotes = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "set_greet", &valeur) == ESP_OK)
+        {
+            reglages.greetings = valeur != 0;
+        }
 
         nvs_close(memoire);
     }
 
     AppliquerReglages();
-    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s|mouvement %d\n",
+    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s|mouvement %d|"
+           "citations %d|accueil %d\n",
            reglages.volume, reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0,
-           reglages.offSeconds, reglages.wakeOnMotion ? 1 : 0);
+           reglages.offSeconds, reglages.wakeOnMotion ? 1 : 0, reglages.quotes ? 1 : 0, reglages.greetings ? 1 : 0);
 }
 
 // Tâche LVGL : le doigt vient de lâcher le curseur du volume. On applique le volume et on
@@ -1678,14 +1697,17 @@ static void EnregistrerReglages()
         nvs_set_i32(memoire, "set_auto", reglages.autoStandby ? 1 : 0);
         nvs_set_i32(memoire, "set_off", reglages.offSeconds);
         nvs_set_i32(memoire, "set_move", reglages.wakeOnMotion ? 1 : 0);
+        nvs_set_i32(memoire, "set_quote", reglages.quotes ? 1 : 0);
+        nvs_set_i32(memoire, "set_greet", reglages.greetings ? 1 : 0);
         nvs_commit(memoire);
         nvs_close(memoire);
     }
 
     PublierReglagesWeb();
-    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s|mouvement %d\n",
+    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s|mouvement %d|"
+           "citations %d|accueil %d\n",
            reglages.volume, reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0,
-           reglages.offSeconds, reglages.wakeOnMotion ? 1 : 0);
+           reglages.offSeconds, reglages.wakeOnMotion ? 1 : 0, reglages.quotes ? 1 : 0, reglages.greetings ? 1 : 0);
 }
 
 static void OuvrirReglages()
@@ -1711,7 +1733,8 @@ static void FermerReglages()
     const companion::ui::CompanionScreen::Settings choisis = ecran.CurrentSettings();
     const bool change = choisis.volume != reglages.volume || choisis.brightness != reglages.brightness ||
                         choisis.idleSeconds != reglages.idleSeconds || choisis.autoStandby != reglages.autoStandby ||
-                        choisis.offSeconds != reglages.offSeconds || choisis.wakeOnMotion != reglages.wakeOnMotion;
+                        choisis.offSeconds != reglages.offSeconds || choisis.wakeOnMotion != reglages.wakeOnMotion ||
+                        choisis.quotes != reglages.quotes || choisis.greetings != reglages.greetings;
     reglages = choisis;
     AppliquerReglages();
     if (!change)
@@ -2101,15 +2124,15 @@ static void AfficherCourbes()
     char pied[80];
     if (nombre < 2)
     {
-        snprintf(pied, sizeof(pied), "Pas encore assez de mesures \xC2\xB7 touche pour revenir");
+        snprintf(pied, sizeof(pied), "Pas encore assez de mesures");
     }
     else if (minutes < 60)
     {
-        snprintf(pied, sizeof(pied), "Depuis %d min \xC2\xB7 touche pour revenir", minutes);
+        snprintf(pied, sizeof(pied), "Depuis %d min", minutes);
     }
     else
     {
-        snprintf(pied, sizeof(pied), "Depuis %d h %02d \xC2\xB7 touche pour revenir", minutes / 60, minutes % 60);
+        snprintf(pied, sizeof(pied), "Depuis %d h %02d", minutes / 60, minutes % 60);
     }
 
     // std::span{tableau, n} : une vue sur les n premières cases, sans copie.
@@ -2248,7 +2271,8 @@ static void PublierReglagesWeb()
     copie.autoStandby = reglages.autoStandby;
     copie.offSeconds = reglages.offSeconds;
     copie.wakeOnMotion = reglages.wakeOnMotion;
-    copie.greetings = salutations;
+    copie.greetings = reglages.greetings;
+    copie.quotes = reglages.quotes;
     copie.alarmEnabled = alarme.Settings().enabled;
     copie.alarmHour = alarme.Settings().hour;
     copie.alarmMinute = alarme.Settings().minute;
@@ -2720,7 +2744,7 @@ static void RenommerCarte(const std::string& nom)
 
 static void RetenirSalutations();   // écrite juste après
 
-// Au démarrage : relit le réglage et le jour des derniers saluts.
+// Au démarrage : relit le jour des derniers saluts (le réglage lui-même est lu avec les autres).
 static void ChargerSalutations()
 {
     nvs_handle_t memoire;
@@ -2729,11 +2753,6 @@ static void ChargerSalutations()
         return;
     }
 
-    int32_t valeur = 0;
-    if (nvs_get_i32(memoire, "set_greet", &valeur) == ESP_OK)
-    {
-        salutations = valeur != 0;
-    }
     nvs_get_i32(memoire, "greet_am", &jourDuBonjour);   // une clé absente laisse -1
     nvs_get_i32(memoire, "greet_pm", &jourDuBonsoir);
     nvs_close(memoire);
@@ -2748,7 +2767,7 @@ static void ChargerSalutations()
     }
 }
 
-// Écrit le réglage et le jour des derniers saluts en mémoire permanente.
+// Écrit le jour des derniers saluts en mémoire permanente.
 static void RetenirSalutations()
 {
     nvs_handle_t memoire;
@@ -2757,13 +2776,53 @@ static void RetenirSalutations()
         return;
     }
 
-    nvs_set_i32(memoire, "set_greet", salutations ? 1 : 0);
     nvs_set_i32(memoire, "greet_am", jourDuBonjour);
     nvs_set_i32(memoire, "greet_pm", jourDuBonsoir);
     nvs_commit(memoire);
     nvs_close(memoire);
-    printf("SALUT|retenu|reglage %d|bonjour jour %d|bonsoir jour %d\n", salutations ? 1 : 0,
+    printf("SALUT|retenu|reglage %d|bonjour jour %d|bonsoir jour %d\n", reglages.greetings ? 1 : 0,
            static_cast<int>(jourDuBonjour), static_cast<int>(jourDuBonsoir));
+}
+
+// ---------------------------------------------------------------------------
+// Les citations de l'horloge de veille
+// ---------------------------------------------------------------------------
+
+// Délai avant un nouvel essai quand le service de citations n'a pas répondu.
+static constexpr int64_t kReessayerCitationsUs = 30 * 60 * 1000000LL;
+
+// Appelée une fois par seconde. Une fois par jour, dès que la carte a le Wi-Fi et l'heure,
+// elle renouvelle sa réserve de citations ; l'écran dit lesquelles tiennent sous l'horloge.
+// Sans Wi-Fi, ou si le service ne répond pas, la réserve précédente continue de servir.
+// L'appel bloque une à deux secondes, comme une demande de météo.
+static void SuivreCitations()
+{
+    static bool dejaEssaye = false;
+    static int64_t dernierEssaiUs = 0;
+
+    int64_t locale = 0;
+    if (!reglages.quotes || !reseau.IsConnected() || !HeureLocale(locale))
+    {
+        return;
+    }
+
+    const int32_t jour = static_cast<int32_t>(locale / 86400);   // le numéro du jour, heure locale
+    if (citations.Day() == jour)
+    {
+        return;   // la réserve est celle d'aujourd'hui
+    }
+
+    const int64_t maintenant = esp_timer_get_time();
+    if (dejaEssaye && maintenant - dernierEssaiUs < kReessayerCitationsUs)
+    {
+        return;
+    }
+
+    dejaEssaye = true;
+    dernierEssaiUs = maintenant;
+    const bool recues = citations.Refresh(jour, [](const std::string& citation) { return ecran.QuoteFits(citation); });
+    printf("CITATIONS|%s|jour %d|%d en reserve|%d ms\n", recues ? "renouvelees" : "echec", static_cast<int>(jour),
+           citations.Count(), static_cast<int>((esp_timer_get_time() - maintenant) / 1000));
 }
 
 // Appelée une fois par seconde. Si quelqu'un vient d'arriver à une heure de salut, et que
@@ -2780,7 +2839,7 @@ static void Saluer(LlmEngine& moteur, AgentRuntime& agent)
     // est occupée, on ne saluera qu'à la prochaine arrivée.
     arriveeVue = false;
     int64_t locale = 0;
-    if (!salutations || !HeureLocale(locale) || !reseau.IsConnected())
+    if (!reglages.greetings || !HeureLocale(locale) || !reseau.IsConnected())
     {
         return;
     }
@@ -2853,7 +2912,8 @@ static void AppliquerChangementWeb()
     const bool reglagesChanges = voulu.volume != reglages.volume || voulu.brightness != reglages.brightness ||
                                  voulu.idleSeconds != reglages.idleSeconds || voulu.autoStandby != reglages.autoStandby ||
                                  voulu.offSeconds != reglages.offSeconds ||
-                                 voulu.wakeOnMotion != reglages.wakeOnMotion;
+                                 voulu.wakeOnMotion != reglages.wakeOnMotion || voulu.quotes != reglages.quotes ||
+                                 voulu.greetings != reglages.greetings;
     if (reglagesChanges)
     {
         const bool volumeChange = voulu.volume != reglages.volume;
@@ -2863,19 +2923,14 @@ static void AppliquerChangementWeb()
         reglages.autoStandby = voulu.autoStandby;
         reglages.offSeconds = voulu.offSeconds;
         reglages.wakeOnMotion = voulu.wakeOnMotion;
+        reglages.quotes = voulu.quotes;
+        reglages.greetings = voulu.greetings;
         AppliquerReglages();
         EnregistrerReglages();
         if (volumeChange)
         {
             sons.Play(companion::audio::Sound::Feedback);   // une note, pour entendre le nouveau volume
         }
-    }
-
-    // Le bonjour et le bonsoir.
-    if (voulu.greetings != salutations)
-    {
-        salutations = voulu.greetings;
-        RetenirSalutations();
     }
 
     // Le réveil.
@@ -3605,6 +3660,11 @@ static void CapturerEcrans(LlmEngine& moteur, AgentRuntime& agent)
     // L'horloge de veille, sous ses deux aspects. L'aspect retenu en mémoire permanente
     // n'est pas modifié : on le remet à la fin.
     ecran.SetIdleClockAnalog(false);
+    citationVeille = citations.Next();
+    if (citationVeille.empty())
+    {
+        citationVeille = "Le doute est le commencement de la sagesse.";   // réserve vide : un exemple
+    }
     texteVeille.clear();
     AfficherVeille();
     photographier("horloge");
@@ -3895,6 +3955,8 @@ static void TacheLlm(void* /*parametre inutilise*/)
             if (!enVeille)
             {
                 enVeille = true;
+                // Une autre citation à chaque apparition de l'horloge ; aucune si le réglage est coupé.
+                citationVeille = reglages.quotes ? citations.Next() : std::string();
                 ecran.SetFace(Face::Sleepy);   // le visage s'endort (visible si l'heure est inconnue)
                 ecran.HideCurves();
                 ecran.HideForecast();
@@ -3914,6 +3976,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // Le bonjour ou le bonsoir, si le détecteur vient de voir quelqu'un arriver.
         Saluer(*moteur, agent);
+
+        // La réserve de citations, renouvelée une fois par jour.
+        SuivreCitations();
     }
 }
 
@@ -3956,7 +4021,8 @@ extern "C" void app_main(void)
     ChargerAspectHorloge();   // numérique ou analogique : le choix du dernier double appui
     sons.Init();              // le haut-parleur ; sans lui, la carte marche en silence
     ChargerReglages();        // volume, luminosité, délai de veille : les derniers choisis
-    ChargerSalutations();     // le réglage du bonjour et du bonsoir, et le jour des derniers
+    ChargerSalutations();     // le jour du dernier bonjour et du dernier bonsoir
+    citations.Load();         // les citations gardées du dernier jour connecté
     ChargerNomCarte();        // le nom choisi depuis la page web, s'il y en a un
     ChargerAlarme();          // le réveil
     PublierReglagesWeb();     // la page web pourra les lire

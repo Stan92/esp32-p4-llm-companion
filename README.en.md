@@ -44,9 +44,9 @@ It is not a general-purpose assistant: it only knows the twelve intents it was t
 | Forecast | The code draws 24 hours and 3 days; one line gives the pressure measured by the sensor and its trend over three hours; the model comments on the forecast or on the barometer (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity, gas and pressure over the last 24 hours |
-| Settings | Volume, brightness, idle-clock delay, automatic screen standby, wake on motion, address of the web page and its QR code |
+| Settings | A list that scrolls under the finger: volume, brightness, idle-clock delay, quotes, automatic screen standby, wake on motion, good morning and good evening, address of the web page and its QR code |
 
-On top of that: an idle clock (digital or analog), a screen that dims and then turns off when unused (a touch wakes it, or a movement if the motion detector is connected), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
+On top of that: an idle clock (digital or analog, with the date, the room's temperature and humidity, and a quote), a screen that dims and then turns off when unused (a touch wakes it, or a movement if the motion detector is connected), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 
 The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, the readings log to download as CSV, the alarm and the settings. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements and change the settings.
 
@@ -115,7 +115,7 @@ The board header has a single 3V3 pin, already used by the BME680: both share it
 
 The module's other pins stay unconnected. Without the sensor the board still works: the Air tile says so.
 
-The model never leaves the board. Only the weather goes through the Internet: the board asks an IP geolocation service for its approximate position (ipwho.is, falling back to geojs.io), then asks Open-Meteo for the forecast.
+The model never leaves the board. Only the weather and the quotes go through the Internet: the board asks an IP geolocation service for its approximate position (ipwho.is, falling back to geojs.io), then asks Open-Meteo for the forecast. Once a day it also asks Bonjourr's public API for about twenty quotes (in French), keeps those that fit under the clock and shows a random one each time the clock appears; without Wi-Fi it carries on with the last ones received.
 
 ## Repository layout
 
@@ -233,6 +233,7 @@ The code in this repository is under the MIT license (`LICENSE` file). The Inter
 - [llama2.c](https://github.com/karpathy/llama2.c) by Andrej Karpathy: the architecture, the file format and the reference code.
 - [Inter](https://rsms.me/inter/) typeface by Rasmus Andersson (SIL Open Font License 1.1).
 - Weather data: [Open-Meteo](https://open-meteo.com/).
+- Quotes: [Bonjourr](https://bonjourr.fr/) public API.
 
 ## 🍹 Buy me a Caipi
 

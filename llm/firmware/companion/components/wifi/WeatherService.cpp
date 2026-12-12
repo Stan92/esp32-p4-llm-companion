@@ -9,11 +9,11 @@
 #include <cstring>   // strcmp
 #include <cstdlib>   // strtod
 
-#include "esp_crt_bundle.h"    // les certificats des autorités reconnues, pour vérifier les sites HTTPS
-#include "esp_http_client.h"   // le client HTTP d'ESP-IDF (≈ HttpClient)
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs.h"
+
+#include "HttpClient.h"   // HttpGet : la requête HTTPS commune aux services
 
 namespace companion::wifi {
 
@@ -26,59 +26,6 @@ namespace companion::wifi {
         constexpr const char* kLatitudeKey = "loc_lat";
         constexpr const char* kLongitudeKey = "loc_lon";
         constexpr const char* kCityKey = "loc_city";
-
-        // Taille maximale d'une réponse acceptée. Les deux services répondent en 1 Ko environ.
-        constexpr size_t kMaxBody = 4096;
-
-        // Appelée par le client HTTP à chaque étape de la requête. Seule l'arrivée d'un
-        // morceau de réponse nous intéresse : on l'ajoute à la chaîne passée dans user_data.
-        esp_err_t OnHttpEvent(esp_http_client_event_t* event)
-        {
-            if (event->event_id == HTTP_EVENT_ON_DATA && event->user_data != nullptr)
-            {
-                auto* body = static_cast<std::string*>(event->user_data);
-                if (body->size() + event->data_len <= kMaxBody)
-                {
-                    body->append(static_cast<const char*>(event->data), event->data_len);
-                }
-            }
-
-            return ESP_OK;
-        }
-
-        // Requête GET. Renvoie true si le serveur a répondu « 200 OK » ; "body" reçoit la réponse.
-        bool HttpGet(const char* url, std::string& body)
-        {
-            body.clear();
-
-            esp_http_client_config_t config = {};
-            config.url = url;
-            config.timeout_ms = 8000;
-            config.event_handler = OnHttpEvent;
-            config.user_data = &body;
-            // HTTPS : vérifier le certificat du site avec le lot d'autorités fourni par ESP-IDF.
-            // Sans cette ligne, la connexion chiffrée serait refusée.
-            config.crt_bundle_attach = esp_crt_bundle_attach;
-
-            esp_http_client_handle_t client = esp_http_client_init(&config);
-            if (client == nullptr)
-            {
-                return false;
-            }
-
-            // perform = envoyer la requête et lire toute la réponse (bloquant).
-            const esp_err_t error = esp_http_client_perform(client);
-            const int status = esp_http_client_get_status_code(client);
-            esp_http_client_cleanup(client);
-
-            if (error != ESP_OK || status != 200)
-            {
-                ESP_LOGW(TAG, "Requete echouee : %s, statut HTTP %d", esp_err_to_name(error), status);
-                return false;
-            }
-
-            return true;
-        }
 
         // Position du premier caractère de la valeur qui suit « "key": », ou npos.
         size_t FindValue(std::string_view json, std::string_view key)

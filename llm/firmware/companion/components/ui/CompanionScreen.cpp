@@ -125,13 +125,15 @@ namespace companion::ui {
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
         lv_image_dsc_t iconWifi = {};
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
-        lv_image_dsc_t iconSettings[7] = {};  // les lignes des réglages, de haut en bas
+        lv_image_dsc_t iconSettings[9] = {};  // les lignes des réglages
         lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
         lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
         lv_image_dsc_t iconBarometer = {};
         lv_image_dsc_t iconClose = {};        // la croix qui referme un panneau
         lv_image_dsc_t iconBell = {};         // la cloche : le réveil est activé
         lv_image_dsc_t iconArrows[2] = {};    // la pression baisse, la pression monte
+        lv_image_dsc_t iconThermometer = {};  // l'horloge de veille : la température de la pièce
+        lv_image_dsc_t iconDroplet = {};      // ... et son humidité
 
         // L'image de la caméra (écran de visée).
         lv_image_dsc_t viewDescription = {};
@@ -193,6 +195,10 @@ namespace companion::ui {
             lv_label_set_text(label, text);
             return label;
         }
+
+        // Le défilement d'une liste sous le doigt (voir Start).
+        constexpr uint8_t kScrollStartDistance = 6;   // points parcourus avant que la liste ne suive
+        constexpr uint8_t kScrollBrakePercent = 6;    // vitesse perdue à chaque lecture, une fois lâchée
 
         // Crée un rectangle nu : sans bordure, sans marge, qui ne défile pas et ne capte pas le doigt.
         lv_obj_t* CreateBox(lv_obj_t* parent, uint32_t color, int radius)
@@ -324,6 +330,10 @@ namespace companion::ui {
         DescribeIcon(iconSettings[4], icons::kScreen, icons::kScreenSize);
         DescribeIcon(iconSettings[5], icons::kGlobe, icons::kGlobeSize);
         DescribeIcon(iconSettings[6], icons::kPerson, icons::kPersonSize);
+        DescribeIcon(iconSettings[7], icons::kQuote, icons::kQuoteSize);
+        DescribeIcon(iconSettings[8], icons::kSmile, icons::kSmileSize);
+        DescribeIcon(iconThermometer, icons::kThermometer, icons::kThermometerSize);
+        DescribeIcon(iconDroplet, icons::kDroplet, icons::kDropletSize);
         DescribeIcon(iconChevron, icons::kChevron, icons::kChevronSize);
         DescribeIcon(iconWeather[0], icons::kDaySun, icons::kDaySunSize);
         DescribeIcon(iconWeather[1], icons::kDayCloud, icons::kDayCloudSize);
@@ -344,6 +354,21 @@ namespace companion::ui {
 
         CreateStatusBar(screen);
         CreateCard(screen);
+
+        // Le défilement des listes. Deux réglages de l'écran tactile (« indev » = input device) :
+        //   - la distance que le doigt doit parcourir avant que la liste ne le suive : courte,
+        //     pour qu'elle parte tout de suite ;
+        //   - le frein de la lancée : quand le doigt lâche la liste en mouvement, elle continue
+        //     seule en perdant ce pourcentage de vitesse à chaque lecture de l'écran tactile.
+        //     Un frein faible donne une longue glissade.
+        for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr; indev = lv_indev_get_next(indev))
+        {
+            if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER)
+            {
+                lv_indev_set_scroll_limit(indev, kScrollStartDistance);
+                lv_indev_set_scroll_throw(indev, kScrollBrakePercent);
+            }
+        }
 
         started_ = true;
         ESP_LOGI(TAG, "Ecran demarre");
@@ -1096,15 +1121,34 @@ namespace companion::ui {
     namespace {
         // --- Le cadran de l'horloge analogique ---
         constexpr int kDialCenterX = kScreenWidth / 2;   // 160
-        constexpr int kDialCenterY = 180;
-        constexpr int kDialRadius = 132;                 // le disque fait 264 points de large
-        constexpr int kMarkOuter = 122;                  // les repères vont de ce rayon...
-        constexpr int kMarkInnerLong = 102;              // ... à celui-ci pour 12, 3, 6 et 9 heures
-        constexpr int kMarkInnerShort = 111;             // ... et à celui-ci pour les autres heures
+        constexpr int kDialCenterY = 176;                // avec une citation dessous
+        constexpr int kDialCenterAloneY = 256;           // sans citation : au milieu de ce qui reste
+        constexpr int kDialRadius = 124;                 // le disque fait 248 points de large
+        constexpr int kMarkOuter = 115;                  // les repères vont de ce rayon...
+        constexpr int kMarkInnerLong = 96;               // ... à celui-ci pour 12, 3, 6 et 9 heures
+        constexpr int kMarkInnerShort = 104;             // ... et à celui-ci pour les autres heures
 
         // Les aiguilles, dans l'ordre heures, minutes, secondes.
-        constexpr int kHandLength[3] = {66, 100, 112};   // du centre à la pointe
-        constexpr int kHandTail[3] = {0, 0, 22};         // ce qui dépasse derrière le centre (la trotteuse)
+        constexpr int kHandLength[3] = {62, 94, 105};    // du centre à la pointe
+        constexpr int kHandTail[3] = {0, 0, 20};         // ce qui dépasse derrière le centre (la trotteuse)
+
+        // --- L'heure en chiffres : la hauteur de son milieu ---
+        constexpr int kTimeCenterY = 122;                // avec une citation dessous
+        constexpr int kTimeCenterAloneY = 236;           // sans citation
+
+        // --- La ligne du haut : la date à gauche, l'ambiance de la pièce à droite ---
+        constexpr int kIdleTopY = 14;
+        constexpr int kIdleTopMargin = 16;
+
+        // --- La citation, centrée dans l'espace qui reste sous l'horloge ---
+        constexpr int kQuoteWidth = 276;                 // largeur d'une ligne de texte
+        constexpr int kQuoteLineSpace = 3;               // interligne ajouté à la hauteur de la police
+        constexpr int kQuoteTopAnalog = kDialCenterY + kDialRadius + 12;
+        constexpr int kQuoteBottomAnalog = kScreenHeight - 10;
+        constexpr int kQuoteTopDigital = 190;
+        constexpr int kQuoteBottomDigital = kScreenHeight - 16;
+        // La place la plus petite des deux aspects : une citation gardée doit y tenir.
+        constexpr int kQuoteMaxHeight = kQuoteBottomAnalog - kQuoteTopAnalog;
         constexpr int kHandWidth[3] = {7, 5, 2};
         constexpr uint32_t kHandColor[3] = {kColorText, kColorText, kColorSelected};   // trotteuse ambre
 
@@ -1123,12 +1167,13 @@ namespace companion::ui {
             uint32_t hands[3];     // les aiguilles : heures, minutes, secondes
             uint32_t hub;          // le moyeu
             uint32_t date;         // la date
-            uint32_t detail;       // la ligne d'ambiance
+            uint32_t detail;       // la température et l'humidité
+            uint32_t icons;        // leurs deux icônes
         };
 
         constexpr IdlePalette kIdleNormal = {
             kColorBackground, kColorText, kColorCard, kColorMuted, kColorDisabled,
-            {kHandColor[0], kHandColor[1], kHandColor[2]}, kColorSelected, kColorMuted, kColorDisabled,
+            {kHandColor[0], kHandColor[1], kHandColor[2]}, kColorSelected, kColorMuted, kColorMuted, kColorAccent,
         };
 
         constexpr uint32_t kNeonGreen = 0x39FF14;
@@ -1137,7 +1182,7 @@ namespace companion::ui {
         constexpr uint32_t kNeonYellow = 0xFFE600;
         constexpr IdlePalette kIdleVivid = {
             0x000000, kNeonGreen, 0x000000, kNeonCyan, kNeonCyan,
-            {kNeonGreen, kNeonGreen, kNeonPink}, kNeonPink, kNeonCyan, kNeonYellow,
+            {kNeonGreen, kNeonGreen, kNeonPink}, kNeonPink, kNeonCyan, kNeonYellow, kNeonYellow,
         };
 
         // Délai accordé au second appui. Plus court, le double appui devient difficile ;
@@ -1158,17 +1203,89 @@ namespace companion::ui {
         // Le point situé à « radius » du centre du cadran, dans la direction « degrees ».
         // 0 degré = midi, et l'angle tourne comme les aiguilles : 90 = 3 heures.
         // (sin pour x et -cos pour y, parce que l'axe y de l'écran descend.)
+        // Les coordonnées sont celles de la boîte du cadran : large comme l'écran, haute
+        // comme le disque, dont le centre est donc à « kDialRadius » du haut.
         lv_point_precise_t DialPoint(float degrees, float radius)
         {
             const float radians = degrees * kPi / 180.0f;
             lv_point_precise_t point;
             point.x = static_cast<lv_value_precise_t>(kDialCenterX + radius * sinf(radians));
-            point.y = static_cast<lv_value_precise_t>(kDialCenterY - radius * cosf(radians));
+            point.y = static_cast<lv_value_precise_t>(kDialRadius - radius * cosf(radians));
             return point;
         }
 
-        // Crée une ligne à bouts ronds. Elle est posée en (0, 0) du panneau : ses points
-        // s'expriment donc directement en coordonnées de l'écran.
+        // Le texte affiché pour une citation : entre guillemets français. L'espace qui
+        // suit « et précède » est INSÉCABLE (U+00A0) : un guillemet ne reste jamais seul
+        // en bout de ligne.
+        std::string QuoteText(const std::string& quote)
+        {
+            return "\xC2\xAB\xC2\xA0" + quote + "\xC2\xA0\xC2\xBB";
+        }
+
+        // La hauteur que prend un texte écrit avec la police et la largeur de la citation.
+        // LVGL fait ici le même découpage en lignes que pour l'afficher.
+        int QuoteHeight(const std::string& text)
+        {
+            lv_point_t size = {0, 0};
+            lv_text_get_size(&size, text.c_str(), fontComment, 0, kQuoteLineSpace, kQuoteWidth, LV_TEXT_FLAG_NONE);
+            return size.y;
+        }
+
+        // true si la police sait dessiner ce caractère. Elle ne contient que l'alphabet
+        // latin, ses accents et la ponctuation : une lettre grecque ou un idéogramme
+        // s'afficherait sous la forme d'un rectangle vide.
+        bool InFont(uint32_t letter)
+        {
+            return (letter >= 0x20 && letter < 0x250) ||     // latin, accents (é, ç, œ…)
+                   (letter >= 0x2010 && letter <= 0x203A) || // tirets, apostrophe et guillemets courbes, « … »
+                   letter == 0x20AC;                         // €
+        }
+
+        // Lit le caractère qui commence à "position" dans un texte en UTF-8, et avance
+        // "position" jusqu'au suivant. En UTF-8 un caractère occupe un à quatre octets : le
+        // premier dit combien (0xxxxxxx : un seul ; 110xxxxx : deux ; 1110xxxx : trois ;
+        // 11110xxx : quatre), les suivants commencent tous par 10 et portent six bits chacun.
+        // Rend 0 pour une suite d'octets mal formée.
+        uint32_t NextCodePoint(const std::string& text, size_t& position)
+        {
+            const auto first = static_cast<uint8_t>(text[position++]);
+            int following = 0;
+            uint32_t code = first;
+            if (first >= 0xF0)
+            {
+                following = 3;
+                code = first & 0x07;
+            }
+            else if (first >= 0xE0)
+            {
+                following = 2;
+                code = first & 0x0F;
+            }
+            else if (first >= 0xC0)
+            {
+                following = 1;
+                code = first & 0x1F;
+            }
+            else if (first >= 0x80)
+            {
+                return 0;   // un octet « de suite » en première position
+            }
+
+            for (int i = 0; i < following; i++)
+            {
+                if (position >= text.size() || (static_cast<uint8_t>(text[position]) & 0xC0) != 0x80)
+                {
+                    return 0;
+                }
+
+                code = (code << 6) | (static_cast<uint8_t>(text[position++]) & 0x3F);
+            }
+
+            return code;
+        }
+
+        // Crée une ligne à bouts ronds, posée en (0, 0) de son parent : ses points
+        // s'expriment donc dans les coordonnées de celui-ci.
         lv_obj_t* CreateLine(lv_obj_t* parent, uint32_t color, int width)
         {
             lv_obj_t* line = lv_line_create(parent);
@@ -1194,10 +1311,18 @@ namespace companion::ui {
         // --- Aspect numérique : l'heure, en très gros ---
         idleTime_ = CreateLabel(idleClock_, fontClock, kColorText, "");
 
-        // --- Aspect analogique : le cadran, un disque de la couleur de la carte ---
-        idleDial_ = CreateBox(idleClock_, kColorCard, LV_RADIUS_CIRCLE);
+        // --- Aspect analogique. Le cadran, ses repères et ses aiguilles sont posés dans une
+        // boîte invisible, large comme l'écran et haute comme le disque : pour montrer,
+        // cacher ou déplacer toute l'horloge, il suffit d'agir sur la boîte.
+        idleDialBox_ = CreateBox(idleClock_, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(idleDialBox_, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(idleDialBox_, kScreenWidth, 2 * kDialRadius);
+        lv_obj_set_pos(idleDialBox_, 0, kDialCenterY - kDialRadius);
+
+        // Le cadran : un disque de la couleur de la carte.
+        idleDial_ = CreateBox(idleDialBox_, kColorCard, LV_RADIUS_CIRCLE);
         lv_obj_set_size(idleDial_, 2 * kDialRadius, 2 * kDialRadius);
-        lv_obj_set_pos(idleDial_, kDialCenterX - kDialRadius, kDialCenterY - kDialRadius);
+        lv_obj_set_pos(idleDial_, kDialCenterX - kDialRadius, 0);
 
         // Les douze repères des heures : un trait tous les 30 degrés, plus long et plus
         // clair pour 12, 3, 6 et 9 heures.
@@ -1206,7 +1331,7 @@ namespace companion::ui {
             const bool major = hour % 3 == 0;
             markPoints[hour][0] = DialPoint(hour * 30.0f, major ? kMarkInnerLong : kMarkInnerShort);
             markPoints[hour][1] = DialPoint(hour * 30.0f, kMarkOuter);
-            idleMarks_[hour] = CreateLine(idleClock_, major ? kColorMuted : kColorDisabled, major ? 4 : 2);
+            idleMarks_[hour] = CreateLine(idleDialBox_, major ? kColorMuted : kColorDisabled, major ? 4 : 2);
             lv_line_set_points(idleMarks_[hour], markPoints[hour], 2);
         }
 
@@ -1214,17 +1339,41 @@ namespace companion::ui {
         // trotteuse par-dessus. Leurs points sont calculés par MoveHands().
         for (int hand = 0; hand < 3; hand++)
         {
-            idleHands_[hand] = CreateLine(idleClock_, kHandColor[hand], kHandWidth[hand]);
+            idleHands_[hand] = CreateLine(idleDialBox_, kHandColor[hand], kHandWidth[hand]);
         }
 
         // Le moyeu : un petit disque ambre qui cache la jonction des aiguilles.
-        idleHub_ = CreateBox(idleClock_, kColorSelected, LV_RADIUS_CIRCLE);
+        idleHub_ = CreateBox(idleDialBox_, kColorSelected, LV_RADIUS_CIRCLE);
         lv_obj_set_size(idleHub_, 12, 12);
-        lv_obj_set_pos(idleHub_, kDialCenterX - 6, kDialCenterY - 6);
+        lv_obj_set_pos(idleHub_, kDialCenterX - 6, kDialRadius - 6);
 
-        // --- Communs aux deux aspects : la date, puis l'ambiance de la pièce ---
-        idleDate_ = CreateLabel(idleClock_, fontPhrase, kColorMuted, "");
-        idleDetail_ = CreateLabel(idleClock_, fontSmall, kColorDisabled, "");
+        // --- Communs aux deux aspects. En haut à gauche, la date. ---
+        idleDate_ = CreateLabel(idleClock_, fontLabel, kColorMuted, "");
+        lv_obj_set_pos(idleDate_, kIdleTopMargin, kIdleTopY);
+
+        // En haut à droite, l'ambiance : [thermomètre] 24°  [goutte] 34 %. Ces quatre objets
+        // sont rangés par une boîte « flex » (≈ un StackPanel horizontal) : elle les met en
+        // ligne, centrés en hauteur, et prend leur largeur. Alignée sur le bord droit, elle
+        // se replace seule quand une valeur change de largeur.
+        idleAmbiance_ = CreateBox(idleClock_, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(idleAmbiance_, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(idleAmbiance_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(idleAmbiance_, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(idleAmbiance_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(idleAmbiance_, 4, 0);   // entre une icône et sa valeur
+        idleIcons_[0] = CreateIcon(idleAmbiance_, iconThermometer, kColorAccent);
+        idleTemperature_ = CreateLabel(idleAmbiance_, fontLabel, kColorMuted, "");
+        idleIcons_[1] = CreateIcon(idleAmbiance_, iconDroplet, kColorAccent);
+        lv_obj_set_style_margin_left(idleIcons_[1], 8, 0);  // un peu d'air entre les deux mesures
+        idleHumidity_ = CreateLabel(idleAmbiance_, fontLabel, kColorMuted, "");
+        lv_obj_align(idleAmbiance_, LV_ALIGN_TOP_RIGHT, -kIdleTopMargin, kIdleTopY);
+
+        // Sous l'horloge, la citation : un texte centré qui passe à la ligne tout seul.
+        idleQuote_ = CreateLabel(idleClock_, fontComment, kColorMuted, "");
+        lv_obj_set_width(idleQuote_, kQuoteWidth);
+        lv_label_set_long_mode(idleQuote_, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(idleQuote_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_line_space(idleQuote_, kQuoteLineSpace, 0);
 
         // La minuterie des aiguilles (≈ un System.Threading.Timer, mais exécuté par la tâche
         // de LVGL, donc sans souci de verrou). Elle est créée à l'arrêt.
@@ -1259,38 +1408,42 @@ namespace companion::ui {
 
         lv_obj_set_style_bg_color(idleHub_, lv_color_hex(palette.hub), 0);
         lv_obj_set_style_text_color(idleDate_, lv_color_hex(palette.date), 0);
-        lv_obj_set_style_text_color(idleDetail_, lv_color_hex(palette.detail), 0);
+        lv_obj_set_style_text_color(idleTemperature_, lv_color_hex(palette.detail), 0);
+        lv_obj_set_style_text_color(idleHumidity_, lv_color_hex(palette.detail), 0);
+        for (lv_obj_t* icon : idleIcons_)
+        {
+            lv_obj_set_style_image_recolor(icon, lv_color_hex(palette.icons), 0);
+        }
+
+        // Écran atténué : pas de citation, elle serait illisible.
+        idleVivid_ = vivid;
+        lv_obj_set_hidden(idleQuote_, !idleHasQuote_ || idleVivid_);
     }
 
     void CompanionScreen::ApplyIdleMode()
     {
         const bool analog = idleAnalog_;
+        const bool quote = idleHasQuote_;
 
-        // On montre les objets d'un aspect et on cache ceux de l'autre.
+        // On montre l'heure en chiffres ou le cadran (sa boîte porte aussi repères et aiguilles).
         lv_obj_set_hidden(idleTime_, analog);
-        lv_obj_set_hidden(idleDial_, !analog);
-        lv_obj_set_hidden(idleHub_, !analog);
-        for (lv_obj_t* mark : idleMarks_)
+        lv_obj_set_hidden(idleDialBox_, !analog);
+
+        // L'horloge monte pour laisser la place à la citation ; seule, elle reste au milieu.
+        // (LV_ALIGN_CENTER compte depuis le milieu de l'écran, d'où la soustraction.)
+        lv_obj_set_y(idleDialBox_, (quote ? kDialCenterY : kDialCenterAloneY) - kDialRadius);
+        lv_obj_align(idleTime_, LV_ALIGN_CENTER, 0, (quote ? kTimeCenterY : kTimeCenterAloneY) - kScreenHeight / 2);
+
+        // La citation, centrée en hauteur dans la place qui reste sous l'horloge.
+        if (quote)
         {
-            lv_obj_set_hidden(mark, !analog);
-        }
-        for (lv_obj_t* hand : idleHands_)
-        {
-            lv_obj_set_hidden(hand, !analog);
+            const int top = analog ? kQuoteTopAnalog : kQuoteTopDigital;
+            const int bottom = analog ? kQuoteBottomAnalog : kQuoteBottomDigital;
+            const int height = QuoteHeight(lv_label_get_text(idleQuote_));
+            lv_obj_set_pos(idleQuote_, (kScreenWidth - kQuoteWidth) / 2, top + std::max(0, (bottom - top - height) / 2));
         }
 
-        // La date et le détail se placent sous l'heure (numérique) ou sous le cadran (analogique).
-        if (analog)
-        {
-            lv_obj_align(idleDate_, LV_ALIGN_TOP_MID, 0, kDialCenterY + kDialRadius + 26);
-            lv_obj_align(idleDetail_, LV_ALIGN_TOP_MID, 0, kDialCenterY + kDialRadius + 64);
-        }
-        else
-        {
-            lv_obj_align(idleTime_, LV_ALIGN_CENTER, 0, -50);
-            lv_obj_align(idleDate_, LV_ALIGN_CENTER, 0, 24);
-            lv_obj_align(idleDetail_, LV_ALIGN_CENTER, 0, 62);
-        }
+        lv_obj_set_hidden(idleQuote_, !quote || idleVivid_);
 
         // Les aiguilles n'avancent que si on les voit.
         if (analog)
@@ -1379,8 +1532,31 @@ namespace companion::ui {
         }
     }
 
-    void CompanionScreen::ShowIdleClock(const std::string& time, const std::string& date, const std::string& detail,
-                                        int secondsOfDay, TileHandler handler, int index)
+    bool CompanionScreen::QuoteFits(const std::string& quote)
+    {
+        if (!started_ || quote.empty())
+        {
+            return false;
+        }
+
+        // Chaque caractère doit être dans la police.
+        size_t position = 0;
+        while (position < quote.size())
+        {
+            if (!InFont(NextCodePoint(quote, position)))
+            {
+                return false;
+            }
+        }
+
+        // La mesure se sert de la police : comme tout appel à LVGL, sous le verrou de l'écran.
+        DisplayLock lock;
+        return QuoteHeight(QuoteText(quote)) <= kQuoteMaxHeight;
+    }
+
+    void CompanionScreen::ShowIdleClock(const std::string& time, const std::string& date, const std::string& temperature,
+                                        const std::string& humidity, const std::string& quote, int secondsOfDay,
+                                        TileHandler handler, int index)
     {
         if (!started_)
         {
@@ -1397,7 +1573,14 @@ namespace companion::ui {
 
         lv_label_set_text(idleTime_, time.c_str());
         lv_label_set_text(idleDate_, date.c_str());
-        lv_label_set_text(idleDetail_, detail.c_str());
+
+        // L'ambiance : cachée d'un bloc si le capteur n'a rien donné.
+        lv_label_set_text(idleTemperature_, temperature.c_str());
+        lv_label_set_text(idleHumidity_, humidity.c_str());
+        lv_obj_set_hidden(idleAmbiance_, temperature.empty() && humidity.empty());
+
+        idleHasQuote_ = !quote.empty();
+        lv_label_set_text(idleQuote_, idleHasQuote_ ? QuoteText(quote).c_str() : "");
 
         // On remet les aiguilles à l'heure : entre deux appels, l'écran compte seul.
         idleBaseSeconds_ = secondsOfDay < 0 ? 0 : secondsOfDay;
@@ -1464,8 +1647,26 @@ namespace companion::ui {
         lv_obj_add_flag(curves_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(curves_, OnCurvesClicked, LV_EVENT_CLICKED, this);
 
+        // --- L'en-tête : le titre à gauche, le bouton de fermeture à droite ---
         curvesTitle_ = CreateLabel(curves_, fontTitle, kColorText, "");
-        lv_obj_align(curvesTitle_, LV_ALIGN_TOP_MID, 0, 12);
+        lv_obj_set_pos(curvesTitle_, kMargin + 4, 12);
+
+        // La croix. Elle est plus petite que celle des autres panneaux (32 points au lieu
+        // de 40) pour ne pas mordre sur le titre de la première courbe, juste dessous ; sa
+        // zone sensible, elle, déborde de 8 points de chaque côté. Un appui ailleurs dans le
+        // panneau le referme aussi.
+        lv_obj_t* close = lv_button_create(curves_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, 32, 32);
+        lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -kMargin, 6);
+        lv_obj_set_style_radius(close, 10, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_set_ext_click_area(close, 8);
+        lv_obj_center(CreateIcon(close, iconClose, kColorText));
+        // Un appui sur un bouton ne remonte pas à son parent : il lui faut sa propre fonction.
+        lv_obj_add_event_cb(close, OnCurvesClicked, LV_EVENT_CLICKED, this);
 
         for (int i = 0; i < kCurves; i++)
         {
@@ -1993,18 +2194,26 @@ namespace companion::ui {
         constexpr int kMinBrightness = 10;   // en dessous, l'écran deviendrait illisible
 
         // La mise en page, en points d'écran. Le panneau : un titre et le bouton « Terminé »,
-        // puis une carte qui contient les cinq lignes, séparées par un filet.
+        // qui restent en place, puis une liste qui défile sous le doigt. La liste contient
+        // une carte de neuf lignes, séparées par un filet, plus haute que l'écran.
         constexpr int kSettingsHeaderY = 10;
-        constexpr int kSettingsCardY = 60;
+        constexpr int kSettingsListY = 56;           // où commence la liste, sous l'en-tête
+        constexpr int kSettingsCardY = 4;            // la carte, dans la liste
+        // Les panneaux sans liste (page web, réveil) : leur première carte commence sous
+        // l'en-tête, qui porte le titre et le bouton de fermeture.
+        constexpr int kPanelCardY = 60;
+        constexpr int kSettingsBottom = 20;          // marge sous le dernier élément de la liste
         constexpr int kSettingsPad = 14;             // marge intérieure de la carte, à gauche et à droite
         constexpr int kSettingsChip = 34;            // la pastille carrée qui porte l'icône
         constexpr int kSettingsTextX = kSettingsPad + kSettingsChip + 10;   // où commencent les mots
-        constexpr int kSettingsSliderRow = 60;       // hauteur d'une ligne à curseur
-        constexpr int kSettingsValueRow = 50;        // hauteur d'une ligne à bouton ou à interrupteur
+        constexpr int kSettingsSliderRow = 70;       // hauteur d'une ligne à curseur
+        constexpr int kSettingsValueRow = 58;        // hauteur d'une ligne à bouton ou à interrupteur
         constexpr int kSettingsControlHeight = 36;   // hauteur d'un bouton de durée
         constexpr int kSettingsDurationWidth = 84;   // sa largeur : de quoi écrire « Jamais » et la pointe
         constexpr int kSettingsKnob = 18;            // diamètre du bouton rond d'un curseur
-        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 5 * kSettingsValueRow + 6;   // + 6 filets
+        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 7 * kSettingsValueRow + 8;   // + 8 filets
+        // Le haut de la ligne « Page web », la dernière : sous huit lignes et huit filets.
+        constexpr int kSettingsWebRowY = kSettingsCardHeight - kSettingsValueRow;
 
         // Le panneau « Page web » : le code QR dans un carré blanc, au milieu d'une carte.
         constexpr int kWebCardHeight = 300;
@@ -2066,8 +2275,9 @@ namespace companion::ui {
             // Le bouton dépasse la piste (6 points de haut) de 6 points de chaque côté.
             lv_obj_set_style_pad_all(slider, (kSettingsKnob - 6) / 2, LV_PART_KNOB);
 
-            // La zone sensible déborde largement : un doigt n'est pas une souris.
-            lv_obj_set_ext_click_area(slider, 22);
+            // La zone sensible déborde : un doigt n'est pas une souris. Pas trop cependant :
+            // un doigt posé sur un curseur le fait glisser, il ne fait pas défiler la liste.
+            lv_obj_set_ext_click_area(slider, 16);
             return slider;
         }
 
@@ -2167,8 +2377,32 @@ namespace companion::ui {
         lv_obj_center(CreateLabel(done, fontSmallBold, kColorBackground, "Termin\xC3\xA9"));
         lv_obj_add_event_cb(done, OnSettingsCloseClicked, LV_EVENT_CLICKED, this);
 
-        // --- La carte : les sept lignes. Tout ce qui suit se place par rapport à elle. ---
-        lv_obj_t* card = CreateBox(settings_, kColorCard, 16);
+        // --- La liste : une fenêtre sur un contenu plus haut qu'elle (≈ un ScrollViewer).
+        // Le doigt la fait défiler de haut en bas, avec les deux effets d'un téléphone :
+        //   - la LANCÉE : lâchée en mouvement, elle continue seule en ralentissant ;
+        //   - l'ÉLASTIQUE : tirée au-delà de son bord, elle résiste puis revient en place.
+        // Elle doit capter le doigt (CLICKABLE) : c'est l'objet touché qui défile, ou, s'il ne
+        // défile pas lui-même (un mot, un interrupteur), son parent.
+        settingsList_ = CreateBox(settings_, kColorBackground, 0);
+        lv_obj_set_size(settingsList_, kScreenWidth, kScreenHeight - kSettingsListY);
+        lv_obj_set_pos(settingsList_, 0, kSettingsListY);
+        lv_obj_add_flag(settingsList_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(settingsList_, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(settingsList_, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+        lv_obj_add_flag(settingsList_, LV_OBJ_FLAG_SCROLL_ELASTIC);
+        lv_obj_set_scroll_dir(settingsList_, LV_DIR_VER);
+        lv_obj_set_style_pad_bottom(settingsList_, kSettingsBottom, 0);
+
+        // La barre de défilement : un trait fin à droite, visible seulement pendant le mouvement.
+        lv_obj_set_scrollbar_mode(settingsList_, LV_SCROLLBAR_MODE_ACTIVE);
+        lv_obj_set_style_bg_color(settingsList_, lv_color_hex(kColorMuted), LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_opa(settingsList_, LV_OPA_50, LV_PART_SCROLLBAR);
+        lv_obj_set_style_width(settingsList_, 3, LV_PART_SCROLLBAR);
+        lv_obj_set_style_radius(settingsList_, LV_RADIUS_CIRCLE, LV_PART_SCROLLBAR);
+        lv_obj_set_style_pad_right(settingsList_, 3, LV_PART_SCROLLBAR);
+
+        // --- La carte : les neuf lignes. Tout ce qui suit se place par rapport à elle. ---
+        lv_obj_t* card = CreateBox(settingsList_, kColorCard, 16);
         lv_obj_set_size(card, kContentWidth, kSettingsCardHeight);
         lv_obj_set_pos(card, kMargin, kSettingsCardY);
 
@@ -2180,9 +2414,9 @@ namespace companion::ui {
         // Ligne 1 : le volume.
         int y = 0;
         CreateChip(card, y, kSettingsSliderRow, iconSettings[0]);
-        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Volume"), kSettingsTextX, y + 8);
+        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Volume"), kSettingsTextX, y + 12);
         volumeValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
-        volumeSlider_ = CreateSlider(card, sliderX, y + 40, sliderWidth, 0, 100);
+        volumeSlider_ = CreateSlider(card, sliderX, y + 46, sliderWidth, 0, 100);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeChanged, LV_EVENT_VALUE_CHANGED, this);
         lv_obj_add_event_cb(volumeSlider_, OnVolumeReleased, LV_EVENT_RELEASED, this);
         y += kSettingsSliderRow;
@@ -2190,9 +2424,9 @@ namespace companion::ui {
 
         // Ligne 2 : la luminosité.
         CreateChip(card, y, kSettingsSliderRow, iconSettings[1]);
-        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Luminosit\xC3\xA9"), kSettingsTextX, y + 8);
+        lv_obj_set_pos(CreateLabel(card, fontLabel, kColorText, "Luminosit\xC3\xA9"), kSettingsTextX, y + 12);
         brightnessValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
-        brightnessSlider_ = CreateSlider(card, sliderX, y + 40, sliderWidth, kMinBrightness, 100);
+        brightnessSlider_ = CreateSlider(card, sliderX, y + 46, sliderWidth, kMinBrightness, 100);
         lv_obj_add_event_cb(brightnessSlider_, OnBrightnessChanged, LV_EVENT_VALUE_CHANGED, this);
         y += kSettingsSliderRow;
         CreateDivider(card, y++);
@@ -2205,7 +2439,15 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 4 : la veille automatique de l'écran, un interrupteur (≈ ToggleSwitch).
+        // Ligne 4 : une citation sous l'horloge de veille.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[7]);
+        CreateRowLabel(card, y, "Citations");
+        quotesSwitch_ = CreateSwitch(card, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
+        lv_obj_add_event_cb(quotesSwitch_, OnQuotesSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
+
+        // Ligne 5 : la veille automatique de l'écran, un interrupteur (≈ ToggleSwitch).
         CreateChip(card, y, kSettingsValueRow, iconSettings[3]);
         CreateRowLabel(card, y, "Veille automatique");
         standbySwitch_ = CreateSwitch(card, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
@@ -2213,7 +2455,7 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 5 : le délai avant l'extinction de l'écran.
+        // Ligne 6 : le délai avant l'extinction de l'écran.
         CreateChip(card, y, kSettingsValueRow, iconSettings[4]);
         offText_ = CreateRowLabel(card, y, "\xC3\x89" "cran \xC3\xA9teint apr\xC3\xA8s");
         offButton_ = CreateDurationButton(card, y, offValue_);
@@ -2221,7 +2463,7 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 6 : le détecteur de mouvement rallume l'écran et le garde allumé tant que
+        // Ligne 7 : le détecteur de mouvement rallume l'écran et le garde allumé tant que
         // quelqu'un bouge devant lui. Sans détecteur branché, l'interrupteur est sans effet.
         CreateChip(card, y, kSettingsValueRow, iconSettings[6]);
         motionText_ = CreateRowLabel(card, y, "R\xC3\xA9veil au mouvement");
@@ -2230,7 +2472,16 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 7 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
+        // Ligne 8 : le bonjour du matin et le bonsoir, dits à la première arrivée vue par le
+        // détecteur de mouvement.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[8]);
+        CreateRowLabel(card, y, "Bonjour et bonsoir");
+        greetingsSwitch_ = CreateSwitch(card, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
+        lv_obj_add_event_cb(greetingsSwitch_, OnGreetingsSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
+
+        // Ligne 9 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
         // ligne répond au doigt et ouvre le panneau du code QR.
         CreateChip(card, y, kSettingsValueRow, iconSettings[5]);
         CreateRowLabel(card, y, "Page web");
@@ -2246,7 +2497,7 @@ namespace companion::ui {
         lv_obj_add_event_cb(webRow_, OnWebRowClicked, LV_EVENT_CLICKED, this);
 
         // --- Sous la carte : le mode d'emploi des boutons de durée ---
-        lv_obj_t* hint = CreateLabel(settings_, fontSmall, kColorMuted, "Touchez une dur\xC3\xA9" "e pour la changer.");
+        lv_obj_t* hint = CreateLabel(settingsList_, fontSmall, kColorMuted, "Touchez une dur\xC3\xA9" "e pour la changer.");
         lv_obj_set_pos(hint, kMargin + 4, kSettingsCardY + kSettingsCardHeight + 12);
     }
 
@@ -2266,8 +2517,8 @@ namespace companion::ui {
         lv_label_set_text_fmt(brightnessValue_, "%d %%", settingBrightness_.load());
 
         // Alignées à droite dans la carte ; à refaire à chaque fois, la largeur du texte change.
-        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, 10);
-        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, kSettingsSliderRow + 1 + 10);
+        lv_obj_align(volumeValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, 14);
+        lv_obj_align(brightnessValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, kSettingsSliderRow + 1 + 14);
 
         // Les deux durées, écrites sur leur bouton.
         SetDurationText(idleValue_, settingIdleSeconds_);
@@ -2304,11 +2555,15 @@ namespace companion::ui {
             lv_obj_remove_state(motionSwitch_, LV_STATE_CHECKED);
         }
 
+        // Les deux interrupteurs indépendants : les citations, le bonjour et le bonsoir.
+        lv_obj_set_state(quotesSwitch_, LV_STATE_CHECKED, settingQuotes_);
+        lv_obj_set_state(greetingsSwitch_, LV_STATE_CHECKED, settingGreetings_);
+
         // La page web : son adresse, ou « Sans Wi-Fi » (la ligne ne répond alors plus au doigt).
         const bool online = !web_.address.empty();
         lv_label_set_text(webValue_, online ? web_.address.c_str() : "Sans Wi-Fi");
-        const int webRowY = 2 * kSettingsSliderRow + 4 * kSettingsValueRow + 6;   // sous six lignes et six filets
-        lv_obj_align(webValue_, LV_ALIGN_TOP_RIGHT, -(kSettingsPad + 12 + 6), webRowY + (kSettingsValueRow - 16) / 2);
+        lv_obj_align(webValue_, LV_ALIGN_TOP_RIGHT, -(kSettingsPad + 12 + 6),
+                     kSettingsWebRowY + (kSettingsValueRow - 16) / 2);
         if (online)
         {
             lv_obj_add_flag(webRow_, LV_OBJ_FLAG_CLICKABLE);
@@ -2348,7 +2603,7 @@ namespace companion::ui {
         // --- La carte : le code dans son carré blanc, puis l'adresse en clair ---
         lv_obj_t* card = CreateBox(webPanel_, kColorCard, 16);
         lv_obj_set_size(card, kContentWidth, kWebCardHeight);
-        lv_obj_set_pos(card, kMargin, kSettingsCardY);
+        lv_obj_set_pos(card, kMargin, kPanelCardY);
 
         // Un lecteur de code QR veut du sombre sur du clair, avec une marge claire autour.
         lv_obj_t* white = CreateBox(card, 0xFFFFFF, 12);
@@ -2369,7 +2624,7 @@ namespace companion::ui {
         webHint_ = CreateLabel(webPanel_, fontSmall, kColorMuted, "");
         lv_obj_set_width(webHint_, kContentWidth - 48);
         lv_obj_set_style_text_align(webHint_, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(webHint_, LV_ALIGN_TOP_MID, 0, kSettingsCardY + kWebCardHeight + 18);
+        lv_obj_align(webHint_, LV_ALIGN_TOP_MID, 0, kPanelCardY + kWebCardHeight + 18);
     }
 
     void CompanionScreen::OnWebRowClicked(lv_event_t* event)
@@ -2471,6 +2726,18 @@ namespace companion::ui {
         screen->settingWakeOnMotion_ = lv_obj_has_state(screen->motionSwitch_, LV_STATE_CHECKED);
     }
 
+    void CompanionScreen::OnQuotesSwitchChanged(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingQuotes_ = lv_obj_has_state(screen->quotesSwitch_, LV_STATE_CHECKED);
+    }
+
+    void CompanionScreen::OnGreetingsSwitchChanged(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingGreetings_ = lv_obj_has_state(screen->greetingsSwitch_, LV_STATE_CHECKED);
+    }
+
     void CompanionScreen::OnSettingsCloseClicked(lv_event_t* event)
     {
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
@@ -2510,6 +2777,8 @@ namespace companion::ui {
         settingAutoStandby_ = settings.autoStandby;
         settingOffSeconds_ = settings.offSeconds;
         settingWakeOnMotion_ = settings.wakeOnMotion;
+        settingQuotes_ = settings.quotes;
+        settingGreetings_ = settings.greetings;
         lv_slider_set_value(volumeSlider_, settingVolume_, LV_ANIM_OFF);
         lv_slider_set_value(brightnessSlider_, settingBrightness_, LV_ANIM_OFF);
         RefreshSettings();
@@ -2518,6 +2787,7 @@ namespace companion::ui {
         // mise à jour, sans le repasser devant le panneau du code QR.
         if (lv_obj_has_flag(settings_, LV_OBJ_FLAG_HIDDEN))
         {
+            lv_obj_scroll_to_y(settingsList_, 0, LV_ANIM_OFF);   // la liste repart du haut
             lv_obj_move_foreground(settings_);
             lv_obj_set_hidden(settings_, false);
         }
@@ -2533,6 +2803,8 @@ namespace companion::ui {
         settings.autoStandby = settingAutoStandby_;
         settings.offSeconds = settingOffSeconds_;
         settings.wakeOnMotion = settingWakeOnMotion_;
+        settings.quotes = settingQuotes_;
+        settings.greetings = settingGreetings_;
         return settings;
     }
 
@@ -2565,7 +2837,7 @@ namespace companion::ui {
         constexpr int kAlarmDigitsHeight = 56;
         constexpr int kAlarmColumnGap = 24;       // l'écart entre les deux colonnes, où se loge le « : »
         constexpr int kAlarmMinuteStep = 5;       // les minutes avancent de cinq en cinq
-        constexpr int kAlarmOptionsY = kSettingsCardY + kAlarmTimeCardHeight + 10;
+        constexpr int kAlarmOptionsY = kPanelCardY + kAlarmTimeCardHeight + 10;
         constexpr int kAlarmSwitchRow = 58;
         constexpr int kAlarmDay = 32;             // diamètre d'une pastille de jour
         constexpr int kAlarmDayPitch = 39;        // d'une pastille à la suivante
@@ -2655,7 +2927,7 @@ namespace companion::ui {
         // --- La carte de l'heure : deux colonnes de part et d'autre du « : » ---
         lv_obj_t* timeCard = CreateBox(alarm_, kColorCard, 16);
         lv_obj_set_size(timeCard, kContentWidth, kAlarmTimeCardHeight);
-        lv_obj_set_pos(timeCard, kMargin, kSettingsCardY);
+        lv_obj_set_pos(timeCard, kMargin, kPanelCardY);
 
         const int hourX = kContentWidth / 2 - kAlarmColumnGap / 2 - kAlarmColumnWidth;
         const int minuteX = kContentWidth / 2 + kAlarmColumnGap / 2;
