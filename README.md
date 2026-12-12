@@ -101,7 +101,7 @@ Le capteur se branche sur le bus I2C de la carte (celui du tactile, GPIO 7 et 8)
 
 - Détecteur de mouvement infrarouge **AM312**, facultatif ([Amazon](https://www.amazon.fr/dp/B0CPY6N7WM)).
 
-Avec lui, l'écran en veille se rallume quand on s'approche, et ne s'endort pas tant que quelqu'un bouge devant la carte. Il a trois broches, dont l'ordre change d'un fabricant à l'autre : se fier aux marquages du module ou à la fiche du vendeur.
+Avec lui, l'écran en veille se rallume quand on s'approche, et ne s'endort pas tant que quelqu'un bouge devant la carte. La carte dit aussi bonjour à la première arrivée du matin (de 5 h à 11 h), avec le temps qu'il fait et un conseil pour sortir, et bonsoir à la première arrivée du soir (de 18 h à 23 h), avec le temps de demain ; une arrivée est un mouvement après vingt minutes de calme, et ce salut se coupe depuis la page web. Il a trois broches, dont l'ordre change d'un fabricant à l'autre : se fier aux marquages du module ou à la fiche du vendeur.
 
 | Broche du détecteur | Broche de la carte |
 |---|---|
