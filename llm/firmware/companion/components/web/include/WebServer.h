@@ -62,6 +62,21 @@ namespace companion::web {
         bool clockSet = false;         // faux : la carte ne connaît pas l'heure (pas d'Internet)
     };
 
+    // La santé de la carte : sa mémoire vive. La carte en a deux : la mémoire INTERNE,
+    // rapide et petite, où vivent les piles des tâches, les pilotes et le réseau ; et la
+    // PSRAM, 32 Mo plus lents, où vont les gros blocs (le modèle, les images, le son).
+    // C'est l'interne qui peut manquer. Il n'y a pas de ramasse-miettes : trois nombres
+    // disent où elle en est.
+    struct WebHealth
+    {
+        int freeKb = 0;        // mémoire interne libre à l'instant, en Ko
+        int lowestKb = 0;      // le plus bas qu'elle ait atteint depuis le démarrage : attrape les pics
+        int largestKb = 0;     // le plus grand bloc libre d'un seul tenant : une mémoire en
+                               // miettes peut refuser un gros bloc tout en étant « libre »
+        int psramFreeKb = 0;   // PSRAM libre, en Ko
+        uint32_t uptimeSeconds = 0;   // depuis combien de temps la carte est allumée
+    };
+
     // Où en est le Wi-Fi de la carte, pour la section « Wi-Fi » de la page.
     struct WebWifi
     {
@@ -165,6 +180,9 @@ namespace companion::web {
         // "waiting" reçoit le nombre de messages non lus après l'appel.
         virtual WebMessageResult PostMessage(const std::string& text, const std::string& detail,
                                              const std::string& state, int& waiting) = 0;
+
+        // La mémoire de la carte, relevée par le programme toutes les dix secondes.
+        virtual void Health(WebHealth& health) = 0;
 
         // Le nombre de messages non lus, et le nombre que la carte accepte de garder.
         virtual void Messages(int& waiting, int& capacity) = 0;

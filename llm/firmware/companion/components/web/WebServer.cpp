@@ -674,16 +674,16 @@ namespace companion::web {
         // paquets appelés « trames ». La carte s'en sert pour prévenir la page.
         //
         // Chaque trame envoyée est un texte JSON : {"sujet":"etat","donnees":{…}}.
-        // Les sujets : etat, reglages, messages, wifi (les mêmes contenus que /api/…), et
-        // point (une nouvelle mesure à ajouter au bout des courbes).
+        // Les sujets : etat, reglages, messages, wifi, sante (les mêmes contenus que
+        // /api/…), et point (une nouvelle mesure à ajouter au bout des courbes).
         //
         // Dans l'autre sens, la page n'envoie qu'un mot, « tout » : à son branchement, puis
         // de temps en temps pour s'assurer que la carte est toujours là. La carte répond
-        // par les quatre sujets.
+        // par tous les sujets.
         //
         // Tout ce qui suit s'exécute dans la tâche du serveur web : pas de verrou à prendre.
-        constexpr int kTopics = 4;
-        const char* const kTopicNames[kTopics] = {"etat", "reglages", "messages", "wifi"};
+        constexpr int kTopics = 5;
+        const char* const kTopicNames[kTopics] = {"etat", "reglages", "messages", "wifi", "sante"};
         constexpr int kMaxClients = 8;   // plus que le serveur n'accepte de connexions
 
         struct Channel
@@ -697,6 +697,29 @@ namespace companion::web {
         };
         Channel channel;
 
+        int ChannelClients(int* sockets);   // écrite plus bas
+
+        // La santé de la carte en JSON : sa mémoire (relevée par le programme) et le
+        // nombre de pages branchées sur le canal (que seul le serveur connaît).
+        std::string HealthJson(IWebSource* source)
+        {
+            WebHealth health;
+            source->Health(health);
+            int sockets[kMaxClients];
+            char json[160];
+            snprintf(json, sizeof(json),
+                     "{\"libre\":%d,\"plus_bas\":%d,\"bloc\":%d,\"psram\":%d,\"allumee\":%lu,\"pages\":%d}",
+                     health.freeKb, health.lowestKb, health.largestKb, health.psramFreeKb,
+                     static_cast<unsigned long>(health.uptimeSeconds), ChannelClients(sockets));
+            return json;
+        }
+
+        // « /api/sante » : la même chose pour une requête ordinaire.
+        esp_err_t OnHealth(httpd_req_t* request)
+        {
+            return SendJson(request, HealthJson(static_cast<IWebSource*>(request->user_ctx)));
+        }
+
         std::string TopicJson(IWebSource* source, int topic)
         {
             switch (topic)
@@ -704,7 +727,8 @@ namespace companion::web {
             case 0:  return StatusJson(source);
             case 1:  return SettingsJson(source);
             case 2:  return MessagesJson(source, "");
-            default: return WifiJson(source);
+            case 3:  return WifiJson(source);
+            default: return HealthJson(source);
             }
         }
 
@@ -897,7 +921,7 @@ namespace companion::web {
         // pour ses requêtes : six laissent deux ou trois pages vivre ensemble.
         config.max_open_sockets = 6;
         config.lru_purge_enable = true;    // connexions toutes prises : la plus ancienne cède sa place
-        config.max_uri_handlers = 16;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
+        config.max_uri_handlers = 20;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
 
         httpd_handle_t server = nullptr;
         if (httpd_start(&server, &config) != ESP_OK)
@@ -929,6 +953,7 @@ namespace companion::web {
             {"/api/heure", HTTP_POST, OnTime},
             {"/api/message", HTTP_GET, OnMessagesRead},
             {"/api/message", HTTP_POST, OnMessageWrite},
+            {"/api/sante", HTTP_GET, OnHealth},
         };
         for (const Route& route : routes)
         {
