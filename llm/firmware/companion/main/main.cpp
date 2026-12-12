@@ -220,15 +220,17 @@ static constexpr bool kEssaiMeteo = false;
 
 // true : la carte photographie ses écrans l'un après l'autre et les envoie par le port
 // série (voir CapturerEcrans ; côté PC : tools\captures_ecran.py). Il faut un réseau Wi-Fi
-// enregistré. L'historique des courbes prend alors une mesure toutes les 10 secondes, et
-// les copies commencent quand il en a kCapturesMesures.
+// enregistré. Les courbes photographiées sont les vraies : la carte relit son journal comme
+// d'habitude, et les copies commencent dès qu'elle a l'heure, une mesure du capteur et
+// kCapturesMesures mesures dans l'historique. Avec un journal déjà rempli, c'est dans la
+// minute qui suit le démarrage ; sur une carte neuve, il faut attendre une heure.
 static constexpr bool kEssaiCaptures = false;
 
 // true : au démarrage, la carte montre l'une après l'autre les douze scènes météo (six
 // ciels, de jour puis de nuit), photographie chacune et l'envoie par le port série
 // (côté PC : tools\captures_ecran.py). Aucun réseau n'est nécessaire.
 static constexpr bool kEssaiScenes = false;
-static constexpr int kCapturesMesures = 60;
+static constexpr int kCapturesMesures = 12;   // une heure de mesures, à une toutes les 5 minutes
 
 // Durée maximale de la visée : au-delà, la caméra s'arrête et l'écran normal revient.
 static constexpr int kViseeMaxMs = kEssaiVisee ? 10 * 1000 : 60 * 1000;
@@ -310,16 +312,16 @@ static companion::tools::EnvironmentTool vraiAir(ambiance);
 static companion::tools::PressureTool vraiPression(ambiance);   // get_pressure : le baromètre
 
 // L'historique des mesures, pour les courbes : une mesure toutes les 5 minutes (toutes les
-// 10 secondes pendant l'essai du capteur ou des copies d'écran). Il vit en mémoire vive.
+// 10 secondes pendant l'essai du capteur). Il vit en mémoire vive.
 static companion::sensors::EnvironmentHistory historique;
-static constexpr int kHistoriquePeriodeSecondes = (kEssaiCapteur || kEssaiCaptures) ? 10 : 5 * 60;
+static constexpr int kHistoriquePeriodeSecondes = kEssaiCapteur ? 10 : 5 * 60;
 
 // Le journal des mesures : chaque mesure de l'historique est aussi écrite dans la partition
 // "history" de la flash. Au démarrage, la carte y relit les dernières pour retrouver ses
 // courbes ; le PC peut y lire plusieurs semaines de mesures (tools\historique.py).
-// Pendant les essais à une mesure toutes les 10 secondes, le journal reste fermé : ces
+// Pendant l'essai à une mesure toutes les 10 secondes, le journal reste fermé : ces
 // mesures rapprochées fausseraient la lecture des vraies.
-static constexpr bool kHistoriqueEnFlash = !(kEssaiCapteur || kEssaiCaptures);
+static constexpr bool kHistoriqueEnFlash = !kEssaiCapteur;
 static companion::sensors::PartitionStorage partitionHistorique("history");
 static companion::sensors::HistoryStore journalMesures(partitionHistorique);
 static bool journalOuvert = false;
@@ -3622,9 +3624,10 @@ static void TacheLlm(void* /*parametre inutilise*/)
         Surveiller(*moteur, agent);
 
         // Pendant l'essai des copies d'écran : les faire une fois, quand le réseau a donné
-        // l'heure et que l'historique a de quoi tracer des courbes.
+        // l'heure, que le capteur a parlé et que l'historique a de quoi tracer des courbes.
         static bool capturesFaites = false;
-        if (kEssaiCaptures && !capturesFaites && horloge.IsSet() && historique.Count() >= kCapturesMesures)
+        if (kEssaiCaptures && !capturesFaites && horloge.IsSet() && mesureConnue
+            && historique.Count() >= kCapturesMesures)
         {
             capturesFaites = true;
             CapturerEcrans(*moteur, agent);
