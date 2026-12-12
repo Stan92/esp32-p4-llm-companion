@@ -250,6 +250,35 @@ def chevron(c):
     c.line(9, 5, 16, 12, 9, 19)
 
 
+def quote(c):
+    # Des guillemets français : deux pointes vers la gauche. Les citations de l'horloge.
+    c.line(11, 6.5, 5.5, 12, 11, 17.5)
+    c.line(18.5, 6.5, 13, 12, 18.5, 17.5)
+
+
+def smile(c):
+    # Un visage qui sourit : le bonjour et le bonsoir.
+    c.circle(12, 12, 8.5)
+    c.dot(9, 10, r=1.3)
+    c.dot(15, 10, r=1.3)
+    c.arc(12, 12, 4.5, 30, 150)
+
+
+# --- La ligne du haut de l'horloge de veille : deux petits dessins PLEINS, lisibles à 14 points ---
+
+def thermometer(c):
+    # Un thermomètre : une tige épaisse à bout rond, et son réservoir.
+    c.dot(12, 5.5, r=2.6)
+    c.draw.rectangle([(12 - 2.6) * c.k, 5.5 * c.k, (12 + 2.6) * c.k, 16 * c.k], fill=255)
+    c.dot(12, 17, r=5)
+
+
+def droplet(c):
+    # Une goutte : un disque surmonté d'une pointe. L'humidité.
+    c.dot(12, 15, r=6.5)
+    c.draw.polygon([(12 * c.k, 2.5 * c.k), (6.2 * c.k, 12 * c.k), (17.8 * c.k, 12 * c.k)], fill=255)
+
+
 # nom dans le code C++, fonction de dessin, taille en points d'écran
 ICONS = [
     ('Wifi', wifi, 18),
@@ -269,6 +298,8 @@ ICONS = [
     ('Screen', screen, 18),
     ('Globe', globe, 18),
     ('Person', person, 18),
+    ('Quote', quote, 18),
+    ('Smile', smile, 18),
     ('Chevron', chevron, 12),
     # Le panneau des prévisions : le temps de chaque jour, dans l'ordre des six mots
     # de météo (soleil, nuages, pluie, neige, orage, brouillard), puis le baromètre.
@@ -283,6 +314,8 @@ ICONS = [
     ('ArrowDown', arrow_down, 14),
     ('ArrowUp', arrow_up, 14),
     ('Bell', bell, 14),
+    ('Thermometer', thermometer, 14),
+    ('Droplet', droplet, 14),
 ]
 
 

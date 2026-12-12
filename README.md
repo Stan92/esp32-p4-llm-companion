@@ -42,9 +42,9 @@ Ce n'est pas un assistant généraliste : il ne connaît que les douze intention
 | Prévisions | Le code dessine 24 heures et 3 jours ; une ligne donne la pression mesurée par le capteur et sa tendance sur trois heures ; le modèle commente les prévisions ou le baromètre (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité, gaz et pression des dernières 24 heures |
-| Réglages | Volume, luminosité, délai de l'horloge de veille, veille automatique de l'écran, réveil au mouvement, adresse de la page web et son code QR |
+| Réglages | Une liste qui défile sous le doigt : volume, luminosité, délai de l'horloge de veille, citations, veille automatique de l'écran, réveil au mouvement, bonjour et bonsoir, adresse de la page web et son code QR |
 
-S'y ajoutent une horloge de veille (numérique ou analogique), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume, ou un mouvement si le détecteur est branché), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
+S'y ajoutent une horloge de veille (numérique ou analogique, avec la date, l'ambiance de la pièce et une citation), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume, ou un mouvement si le détecteur est branché), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 
 La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, le journal des mesures à télécharger en CSV, le réveil et les réglages. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures et changer les réglages.
 
@@ -113,7 +113,7 @@ Le connecteur de la carte n'a qu'une broche 3V3, déjà prise par le BME680 : le
 
 Les autres broches du module restent libres. Sans capteur, la carte fonctionne quand même : la tuile Air le signale.
 
-Le modèle ne sort jamais de la carte. Seule la météo passe par Internet : la carte demande sa position approximative à un service de localisation par adresse IP (ipwho.is, à défaut geojs.io), puis les prévisions à Open-Meteo.
+Le modèle ne sort jamais de la carte. Seules la météo et les citations passent par Internet : la carte demande sa position approximative à un service de localisation par adresse IP (ipwho.is, à défaut geojs.io), puis les prévisions à Open-Meteo. Une fois par jour, elle demande aussi une vingtaine de citations à l'API publique de Bonjourr, garde celles qui tiennent sous l'horloge et en montre une au hasard à chaque apparition de celle-ci ; sans Wi-Fi, elle continue avec les dernières reçues.
 
 ## Organisation du dépôt
 
@@ -231,6 +231,7 @@ Le code de ce dépôt est sous licence MIT (fichier `LICENSE`). Les polices Inte
 - [llama2.c](https://github.com/karpathy/llama2.c) d'Andrej Karpathy : l'architecture, le format des fichiers et le code de référence.
 - Police [Inter](https://rsms.me/inter/) de Rasmus Andersson (SIL Open Font License 1.1).
 - Données météo : [Open-Meteo](https://open-meteo.com/).
+- Citations : API publique de [Bonjourr](https://bonjourr.fr/).
 
 ## 🍹 Offrez-moi une Caipi
 

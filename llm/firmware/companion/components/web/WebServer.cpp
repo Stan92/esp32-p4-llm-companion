@@ -248,10 +248,11 @@ namespace companion::web {
             char numbers[320];
             snprintf(numbers, sizeof(numbers),
                      "\"volume\":%d,\"luminosite\":%d,\"horloge\":%d,\"veille\":%s,\"extinction\":%d,"
-                     "\"mouvement\":%s,\"accueil\":%s,\"reveil\":%s,\"heure\":%d,\"minute\":%d,\"jours\":%d",
+                     "\"mouvement\":%s,\"accueil\":%s,\"citations\":%s,\"reveil\":%s,\"heure\":%d,\"minute\":%d,"
+                     "\"jours\":%d",
                      settings.volume, settings.brightness, settings.idleSeconds, settings.autoStandby ? "true" : "false",
                      settings.offSeconds, settings.wakeOnMotion ? "true" : "false",
-                     settings.greetings ? "true" : "false",
+                     settings.greetings ? "true" : "false", settings.quotes ? "true" : "false",
                      settings.alarmEnabled ? "true" : "false", settings.alarmHour, settings.alarmMinute,
                      settings.alarmDays);
             const std::string json = "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," +
@@ -333,6 +334,10 @@ namespace companion::web {
             if (ReadNumber(body, "accueil", 0, 1, flag))
             {
                 settings.greetings = flag != 0;
+            }
+            if (ReadNumber(body, "citations", 0, 1, flag))
+            {
+                settings.quotes = flag != 0;
             }
             if (ReadNumber(body, "reveil", 0, 1, flag))
             {

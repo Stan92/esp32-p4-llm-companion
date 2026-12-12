@@ -172,9 +172,13 @@ namespace companion::ui {
 
         // ---- L'horloge de veille ----
 
-        // Recouvre tout l'écran d'une horloge, la date dessous, et une ligne de détail
-        // (l'ambiance de la pièce). Le premier appel la fait apparaître ; les suivants
-        // changent les textes et remettent les aiguilles à l'heure.
+        // Recouvre tout l'écran d'une horloge. En haut, la date à gauche et l'ambiance de la
+        // pièce à droite (température et humidité, chacune derrière son icône ; deux chaînes
+        // vides cachent l'ensemble). Sous l'horloge, une citation, s'il y en a une : sans
+        // citation, l'horloge se place au milieu de l'écran. La citation est cachée tant que
+        // l'écran est atténué : à si peu de lumière, un texte fin ne se lit pas.
+        // Le premier appel fait apparaître l'horloge ; les suivants changent les textes et
+        // remettent les aiguilles à l'heure.
         //
         // Deux aspects : NUMÉRIQUE (l'heure en très gros) ou ANALOGIQUE (un cadran, trois
         // aiguilles dont une trotteuse, que l'écran fait avancer seul chaque seconde).
@@ -182,8 +186,15 @@ namespace companion::ui {
         //   - DEUX appuis rapprochés passent d'un aspect à l'autre, sans la refermer.
         // Pour distinguer les deux, l'écran attend un tiers de seconde après un appui.
         //   secondsOfDay : secondes écoulées depuis minuit, heure locale (pour les aiguilles).
-        void ShowIdleClock(const std::string& time, const std::string& date, const std::string& detail,
-                           int secondsOfDay, TileHandler handler, int index);
+        void ShowIdleClock(const std::string& time, const std::string& date, const std::string& temperature,
+                           const std::string& humidity, const std::string& quote, int secondsOfDay,
+                           TileHandler handler, int index);
+
+        // true si la citation peut s'afficher sous l'horloge : tous ses caractères sont dans
+        // la police, et le texte, mis en lignes, tient sous le cadran de l'horloge analogique
+        // (l'aspect qui laisse le moins de place). La mesure se fait avec la vraie police :
+        // un « m » prend plus de place qu'un « i », compter les caractères ne suffirait pas.
+        bool QuoteFits(const std::string& quote);
 
         // L'aspect de l'horloge : true = analogique. Le double appui le change ; le
         // programme principal le lit pour s'en souvenir d'un démarrage à l'autre.
@@ -271,6 +282,8 @@ namespace companion::ui {
             bool autoStandby = true;   // la veille automatique de l'écran (atténuation, puis extinction)
             int offSeconds = 15 * 60;  // délai avant l'extinction de l'écran ; 0 = jamais (il reste atténué)
             bool wakeOnMotion = true;  // le détecteur de mouvement rallume l'écran et le garde allumé
+            bool quotes = true;        // une citation sous l'horloge de veille
+            bool greetings = true;     // la carte dit bonjour le matin et bonsoir le soir
         };
 
         // ---- Le réveil ----
@@ -501,7 +514,13 @@ namespace companion::ui {
         lv_obj_t* idleClock_ = nullptr;         // le panneau
         lv_obj_t* idleTime_ = nullptr;
         lv_obj_t* idleDate_ = nullptr;
-        lv_obj_t* idleDetail_ = nullptr;
+        lv_obj_t* idleAmbiance_ = nullptr;      // en haut à droite : les deux icônes et leurs valeurs
+        lv_obj_t* idleIcons_[2] = {};           // le thermomètre, la goutte
+        lv_obj_t* idleTemperature_ = nullptr;
+        lv_obj_t* idleHumidity_ = nullptr;
+        lv_obj_t* idleQuote_ = nullptr;         // la citation, sous l'horloge
+        bool idleHasQuote_ = false;             // il y a une citation à montrer
+        bool idleVivid_ = false;                // couleurs vives (écran atténué) : la citation est cachée
         TileHandler idleHandler_ = nullptr;
         int idleIndex_ = 0;
         static void OnIdleClockClicked(lv_event_t* event);
@@ -509,6 +528,7 @@ namespace companion::ui {
 
         // L'horloge analogique.
         std::atomic<bool> idleAnalog_{false};   // l'aspect choisi (lu aussi par la tâche du LLM)
+        lv_obj_t* idleDialBox_ = nullptr;       // la boîte qui porte le cadran, les repères et les aiguilles
         lv_obj_t* idleDial_ = nullptr;          // le cadran : un disque
         lv_obj_t* idleMarks_[12] = {};          // les douze repères des heures
         lv_obj_t* idleHands_[3] = {};           // les aiguilles : heures, minutes, secondes
@@ -574,6 +594,9 @@ namespace companion::ui {
 
         // ---- Les réglages ----
         lv_obj_t* settings_ = nullptr;          // le panneau
+        lv_obj_t* settingsList_ = nullptr;      // la liste des lignes, qui défile sous le doigt
+        lv_obj_t* quotesSwitch_ = nullptr;      // l'interrupteur « Citations »
+        lv_obj_t* greetingsSwitch_ = nullptr;   // l'interrupteur « Bonjour et bonsoir »
         lv_obj_t* volumeSlider_ = nullptr;
         lv_obj_t* volumeValue_ = nullptr;
         lv_obj_t* brightnessSlider_ = nullptr;
@@ -592,6 +615,8 @@ namespace companion::ui {
         std::atomic<bool> settingAutoStandby_{true};
         std::atomic<int> settingOffSeconds_{15 * 60};
         std::atomic<bool> settingWakeOnMotion_{true};
+        std::atomic<bool> settingQuotes_{true};
+        std::atomic<bool> settingGreetings_{true};
         ValueHandler volumeHandler_ = nullptr;
         TileHandler settingsHandler_ = nullptr;
         int settingsIndex_ = 0;
@@ -602,6 +627,8 @@ namespace companion::ui {
         static void OnStandbySwitchChanged(lv_event_t* event);
         static void OnOffChoiceClicked(lv_event_t* event);
         static void OnMotionSwitchChanged(lv_event_t* event);
+        static void OnQuotesSwitchChanged(lv_event_t* event);
+        static void OnGreetingsSwitchChanged(lv_event_t* event);
         static void OnSettingsCloseClicked(lv_event_t* event);
         void CreateSettings();
 
