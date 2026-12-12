@@ -394,6 +394,7 @@ static std::mutex verrouEtat;
 static std::mutex verrouJournal;
 static companion::web::WebStatus etatWeb;   // les mesures du moment, recopiées pour la page
 static companion::web::WebSettings reglagesWeb;   // les réglages en vigueur, recopiés pour la page
+static companion::web::WebHealth santeWeb;        // la mémoire de la carte, relevée toutes les dix secondes
 // Un changement de réglages demandé par la page, en attente d'être appliqué par la tâche
 // principale (std::optional ≈ un type « nullable » : vide tant qu'il n'y a rien à faire).
 static std::optional<companion::web::WebSettings> changementWeb;
@@ -549,6 +550,12 @@ public:
     {
         std::lock_guard<std::mutex> verrou(verrouEtat);
         heureWeb = HeureWeb{epochSeconds, utcOffsetSeconds};
+    }
+
+    void Health(companion::web::WebHealth& health) override
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        health = santeWeb;
     }
 
     // Les messages : écrites plus bas, après les objets dont elles ont besoin.
@@ -776,6 +783,48 @@ static void LogMemoire()
 
     ESP_LOGI(TAG, "RAM interne libre : %u Ko ; PSRAM libre : %u Ko",
              static_cast<unsigned>(interne / 1024), static_cast<unsigned>(psram / 1024));
+}
+
+// ---------------------------------------------------------------------------
+// Suit la mémoire au fil du temps. Appelée une fois par seconde par la boucle :
+//   - toutes les dix secondes, elle relève la mémoire pour la page web ;
+//   - une fois par minute, elle l'écrit dans les logs (ligne MEMOIRE|…).
+//
+// Pas de ramasse-miettes ici (contrairement à .NET) : un bloc réservé reste pris tant que
+// le code ne l'a pas rendu. Trois nombres décrivent la mémoire interne :
+//   - libre : ce qu'il reste à l'instant ;
+//   - plus bas : le minimum atteint depuis le démarrage. C'est lui qui compte : un pic
+//     de quelques millisecondes (une requête HTTPS, par exemple) y laisse sa trace ;
+//   - plus grand bloc : la mémoire libre peut être en miettes ; une réservation plus
+//     grosse que ce bloc échoue, même si le total libre est supérieur.
+// Une mémoire libre qui baisse d'heure en heure sans remonter trahit une fuite.
+// ---------------------------------------------------------------------------
+static void SuivreMemoire()
+{
+    static int secondes = 0;
+    if (secondes++ % 10 != 0)
+    {
+        return;
+    }
+
+    companion::web::WebHealth sante;
+    sante.freeKb = static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+    sante.lowestKb = static_cast<int>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
+    sante.largestKb = static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024);
+    sante.psramFreeKb = static_cast<int>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+    sante.uptimeSeconds = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        santeWeb = sante;
+    }
+
+    if (secondes % 60 == 1)   // un relevé sur six : une ligne par minute
+    {
+        printf("MEMOIRE|interne libre %d Ko|plus bas %d Ko|plus grand bloc %d Ko|PSRAM libre %d Ko|allumee %lu s\n",
+               sante.freeKb, sante.lowestKb, sante.largestKb, sante.psramFreeKb,
+               static_cast<unsigned long>(sante.uptimeSeconds));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4268,6 +4317,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // Un message à montrer, que les demandes n'auraient pas déjà mis à l'écran.
         SuivreMessages();
+
+        // La mémoire de la carte : relevée pour la page web, écrite dans les logs.
+        SuivreMemoire();
 
         // Les pages web ouvertes : leur envoyer ce qui a changé depuis la seconde d'avant.
         serveurWeb.Publish();

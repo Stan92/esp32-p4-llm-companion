@@ -17,8 +17,13 @@ idf_component_register(
     SRCS "CompanionScreen.cpp"
          "WeatherScene.cpp"
          "display_start.c"
+         "lvgl_memory.c"
     INCLUDE_DIRS "include"
     EMBED_FILES "fonts/Inter-400.ttf"
                 "fonts/Inter-500.ttf"
                 "fonts/Inter-600.ttf"
 )
+
+# Les fonctions de lvgl_memory.c ne sont appelées que par LVGL, jamais par ce composant :
+# « -u » demande à l'éditeur de liens d'aller les chercher quand même.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-u lv_malloc_core")

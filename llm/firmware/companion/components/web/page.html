@@ -11,6 +11,7 @@
     /api/wifi      la carte a-t-elle créé son propre réseau ?
     /api/message   le nombre de messages en attente ; écrite pour laisser un mot
     /api/heure     écrite une fois, si la carte n'a pas l'heure
+    /api/sante     la mémoire de la carte
     /ws            le canal permanent (websocket)
 
   Chaque adresse est lue une fois au chargement. Ensuite la page reste branchée sur /ws,
@@ -220,6 +221,21 @@
       <span class="discret">Une commande suffit, par exemple à la fin d'un script de compilation.
         « etat » vaut ok, echec ou info ; « detail » ajoute une ligne de précision.</span>
       <pre id="commande"></pre>
+    </details>
+  </div>
+
+  <!-- Pour qui veut regarder sous le capot : la mémoire vive de la carte. -->
+  <div class="carte">
+    <details>
+      <summary>Mémoire de la carte</summary>
+      <span class="discret">La mémoire interne est la plus précieuse : le réseau, les tâches et les pilotes y vivent.
+        Le plus bas atteint compte plus que la valeur du moment.</span>
+      <div class="ligne"><span>Interne, libre</span><b id="sante-libre">–</b></div>
+      <div class="ligne"><span>Au plus bas depuis le démarrage</span><b id="sante-bas">–</b></div>
+      <div class="ligne"><span>Plus grand bloc libre</span><b id="sante-bloc">–</b></div>
+      <div class="ligne"><span>PSRAM, libre</span><b id="sante-psram">–</b></div>
+      <div class="ligne"><span>Allumée depuis</span><b id="sante-duree">–</b></div>
+      <div class="ligne"><span>Pages branchées</span><b id="sante-pages">–</b></div>
     </details>
   </div>
 
@@ -593,15 +609,49 @@ async function lireWifi() {
 }
 
 // ---------------------------------------------------------------------------
+// La mémoire de la carte
+// ---------------------------------------------------------------------------
+// Des kilo-octets, écrits « 158 Ko » ou « 28,4 Mo ».
+function taille(ko) {
+  return ko >= 1024 ? virgule(ko / 1024, 1) + " Mo" : ko + " Ko";
+}
+
+// Une durée en secondes, écrite « 42 s », « 12 min », « 3 h 07 » ou « 2 j 5 h ».
+function duree(secondes) {
+  if (secondes < 60) return secondes + " s";
+  const minutes = Math.floor(secondes / 60), heures = Math.floor(minutes / 60), jours = Math.floor(heures / 24);
+  if (heures === 0) return minutes + " min";
+  if (jours === 0) return heures + " h " + String(minutes % 60).padStart(2, "0");
+  return jours + " j " + (heures % 24) + " h";
+}
+
+function afficherSante(s) {
+  $("sante-libre").textContent = taille(s.libre);
+  $("sante-bas").textContent = taille(s.plus_bas);
+  $("sante-bloc").textContent = taille(s.bloc);
+  $("sante-psram").textContent = taille(s.psram);
+  $("sante-duree").textContent = duree(s.allumee);
+  $("sante-pages").textContent = s.pages;
+}
+
+async function lireSante() {
+  try {
+    afficherSante(await (await fetch("/api/sante")).json());
+  } catch (erreur) {
+    // La pastille signale déjà une carte injoignable.
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Le canal permanent
 // ---------------------------------------------------------------------------
 // Plutôt que de redemander sans cesse « du nouveau ? », la page garde une connexion ouverte
 // avec la carte (un websocket, à l'adresse /ws) et la carte y POUSSE ce qui change, à
 // l'instant où ça change. Chaque envoi est un petit texte JSON : un « sujet » et ses
 // « donnees », les mêmes que celles des adresses /api/… :
-//   etat, reglages, messages, wifi, et point (une mesure de plus au bout des courbes).
+//   etat, reglages, messages, wifi, sante, et point (une mesure de plus au bout des courbes).
 //
-// La page, elle, n'écrit qu'un mot sur le canal : « tout ». La carte répond par les quatre
+// La page, elle, n'écrit qu'un mot sur le canal : « tout ». La carte répond par tous les
 // sujets. Ce mot part au branchement, puis toutes les vingt secondes : si plus rien ne
 // revient, c'est que la carte n'est plus là (éteinte, hors de portée), ce qu'une connexion
 // restée ouverte ne dit pas d'elle-même.
@@ -613,6 +663,7 @@ const recevoir = {
   reglages: afficherReglages,
   messages: afficherAttente,
   wifi: afficherWifi,
+  sante: afficherSante,
   point: ajouterPoint,
 };
 
@@ -684,7 +735,9 @@ lireEtat().then(lireCourbes).then(ouvrirCanal);
 lireReglages();
 lireWifi();
 lireMessages();
+lireSante();
 setInterval(surveillerCanal, 20 * 1000);
+setInterval(sansCanal(lireSante), 10 * 1000);
 setInterval(sansCanal(lireMessages), 4 * 1000);
 setInterval(sansCanal(lireWifi), 10 * 1000);
 setInterval(sansCanal(lireEtat), 10 * 1000);
