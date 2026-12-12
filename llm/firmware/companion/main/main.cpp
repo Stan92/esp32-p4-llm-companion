@@ -2124,15 +2124,15 @@ static void AfficherCourbes()
     char pied[80];
     if (nombre < 2)
     {
-        snprintf(pied, sizeof(pied), "Pas encore assez de mesures \xC2\xB7 touche pour revenir");
+        snprintf(pied, sizeof(pied), "Pas encore assez de mesures");
     }
     else if (minutes < 60)
     {
-        snprintf(pied, sizeof(pied), "Depuis %d min \xC2\xB7 touche pour revenir", minutes);
+        snprintf(pied, sizeof(pied), "Depuis %d min", minutes);
     }
     else
     {
-        snprintf(pied, sizeof(pied), "Depuis %d h %02d \xC2\xB7 touche pour revenir", minutes / 60, minutes % 60);
+        snprintf(pied, sizeof(pied), "Depuis %d h %02d", minutes / 60, minutes % 60);
     }
 
     // std::span{tableau, n} : une vue sur les n premières cases, sans copie.

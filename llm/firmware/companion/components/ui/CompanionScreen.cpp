@@ -1647,8 +1647,26 @@ namespace companion::ui {
         lv_obj_add_flag(curves_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(curves_, OnCurvesClicked, LV_EVENT_CLICKED, this);
 
+        // --- L'en-tête : le titre à gauche, le bouton de fermeture à droite ---
         curvesTitle_ = CreateLabel(curves_, fontTitle, kColorText, "");
-        lv_obj_align(curvesTitle_, LV_ALIGN_TOP_MID, 0, 12);
+        lv_obj_set_pos(curvesTitle_, kMargin + 4, 12);
+
+        // La croix. Elle est plus petite que celle des autres panneaux (32 points au lieu
+        // de 40) pour ne pas mordre sur le titre de la première courbe, juste dessous ; sa
+        // zone sensible, elle, déborde de 8 points de chaque côté. Un appui ailleurs dans le
+        // panneau le referme aussi.
+        lv_obj_t* close = lv_button_create(curves_);
+        lv_obj_remove_style_all(close);
+        lv_obj_set_size(close, 32, 32);
+        lv_obj_align(close, LV_ALIGN_TOP_RIGHT, -kMargin, 6);
+        lv_obj_set_style_radius(close, 10, 0);
+        lv_obj_set_style_bg_opa(close, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTile), 0);
+        lv_obj_set_style_bg_color(close, lv_color_hex(kColorTilePressed), LV_STATE_PRESSED);
+        lv_obj_set_ext_click_area(close, 8);
+        lv_obj_center(CreateIcon(close, iconClose, kColorText));
+        // Un appui sur un bouton ne remonte pas à son parent : il lui faut sa propre fonction.
+        lv_obj_add_event_cb(close, OnCurvesClicked, LV_EVENT_CLICKED, this);
 
         for (int i = 0; i < kCurves; i++)
         {
