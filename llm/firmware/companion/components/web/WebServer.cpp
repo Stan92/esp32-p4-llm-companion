@@ -611,6 +611,8 @@ namespace companion::web {
 
         // « /api/message », en écriture : un message à montrer sur la carte. Le corps est
         // celui d'un formulaire : « texte=…&detail=…&etat=… ». Seul « texte » est obligatoire.
+        // La page peut envoyer à la place un DESSIN : « dessin=… », les traits tracés au
+        // doigt, avec « texte » pour légende facultative.
         // La page web l'envoie ainsi, et une ligne de commande aussi :
         //     curl http://la-carte.local/api/message -d "texte=Compilation terminée" -d "etat=ok"
         // Un refus répond par un code d'erreur HTTP ET par la raison en JSON : un script
@@ -619,8 +621,9 @@ namespace companion::web {
         {
             auto* source = static_cast<IWebSource*>(request->user_ctx);
 
-            // Le corps peut être long (un caractère accentué y prend six octets) : sur le tas.
-            constexpr size_t kMaxBody = 2400;
+            // Le corps peut être long (un caractère accentué y prend six octets, un dessin
+            // jusqu'à 2 600) : sur le tas.
+            constexpr size_t kMaxBody = 4400;
             std::string body(kMaxBody, '\0');
             if (!ReadBody(request, body.data(), kMaxBody))
             {
@@ -630,7 +633,16 @@ namespace companion::web {
             std::string text;
             std::string detail;
             std::string state;
-            if (!FormValue(body.c_str(), "texte", text, 1500))
+            std::string drawing;
+            const bool drawingSent = body.rfind("dessin=", 0) == 0 || body.find("&dessin=") != std::string::npos;
+            if (drawingSent && (!FormValue(body.c_str(), "dessin", drawing, 2700) || drawing.empty()))
+            {
+                // Un dessin annoncé mais vide, ou trop long pour être lu.
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendMessages(request, source, "dessin_refuse");
+            }
+
+            if (!FormValue(body.c_str(), "texte", text, 1500) && !drawingSent)
             {
                 httpd_resp_set_status(request, "400 Bad Request");
                 return SendMessages(request, source, "vide");
@@ -641,7 +653,7 @@ namespace companion::web {
 
             int waiting = 0;
             const char* result = "ajoute";
-            switch (source->PostMessage(text, detail, state, waiting))
+            switch (source->PostMessage(text, detail, state, drawing, waiting))
             {
             case WebMessageResult::Added:
                 break;
@@ -658,6 +670,10 @@ namespace companion::web {
                 break;
             case WebMessageResult::TooLong:
                 result = "trop_long";
+                httpd_resp_set_status(request, "400 Bad Request");
+                break;
+            case WebMessageResult::BadDrawing:
+                result = "dessin_refuse";
                 httpd_resp_set_status(request, "400 Bad Request");
                 break;
             }

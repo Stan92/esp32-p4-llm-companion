@@ -61,6 +61,7 @@
 #include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
 #include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
+#include "Drawing.h"            // Composant "tools" : la lecture d'un dessin envoyé par la page web
 #include "MessageQueue.h"       // Composant "tools" : la file des messages reçus par la page web
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
@@ -445,6 +446,7 @@ static std::mutex verrouMessages;
 static companion::tools::MessageQueue messages;
 static constexpr size_t kMessageCaracteres = 120;   // longueur maximale d'un message
 static constexpr size_t kPrecisionCaracteres = 60;  // ... et de la précision d'une annonce
+static constexpr size_t kLegendeCaracteres = 60;    // ... et de la légende d'un dessin
 
 // Le nom d'origine : « compagnon- » suivi de la fin de l'identifiant matériel de la
 // carte, écrit en usine et différent pour chacune. Deux cartes sur le même réseau portent
@@ -560,7 +562,8 @@ public:
 
     // Les messages : écrites plus bas, après les objets dont elles ont besoin.
     companion::web::WebMessageResult PostMessage(const std::string& text, const std::string& detail,
-                                                 const std::string& state, int& waiting) override;
+                                                 const std::string& state, const std::string& drawing,
+                                                 int& waiting) override;
 
     void Messages(int& waiting, int& capacity) override
     {
@@ -2879,42 +2882,108 @@ static size_t NombreCaracteres(const std::string& texte)
     return nombre;
 }
 
+// Les messages ont leur propre partition de mémoire permanente (« messages », voir
+// partitions.csv) : avec des dessins, cinq messages peuvent peser une quinzaine de
+// kilo-octets, trop pour la partition des réglages. Sur une carte dont la table des
+// partitions n'a pas été mise à jour, on se rabat sur celle des réglages : les mots y
+// tiennent, un gros dessin peut ne pas être gardé (il reste affiché jusqu'au redémarrage).
+static constexpr char kPartitionMessages[] = "messages";
+static constexpr size_t kTailleMaxMessages = 24000;   // au-delà, ce qu'on relit n'est pas à nous
+static bool partitionMessagesPrete = false;
+
+static bool OuvrirMemoireMessages(nvs_open_mode_t mode, nvs_handle_t* memoire)
+{
+    const esp_err_t ouverture = partitionMessagesPrete
+                                    ? nvs_open_from_partition(kPartitionMessages, "companion", mode, memoire)
+                                    : nvs_open("companion", mode, memoire);
+    return ouverture == ESP_OK;
+}
+
 // Écrit la file en mémoire permanente : un message non lu doit survivre à une coupure.
 // "texte" est la file déjà mise en forme (prise sous verrou par l'appelant).
 static void EnregistrerMessages(const std::string& texte)
 {
     nvs_handle_t memoire;
-    if (nvs_open("companion", NVS_READWRITE, &memoire) != ESP_OK)
+    if (!OuvrirMemoireMessages(NVS_READWRITE, &memoire))
     {
         return;
     }
 
-    nvs_set_blob(memoire, "msgs", texte.data(), texte.size());
+    const esp_err_t ecriture = nvs_set_blob(memoire, "msgs", texte.data(), texte.size());
     nvs_commit(memoire);
     nvs_close(memoire);
+    if (ecriture != ESP_OK)
+    {
+        printf("MESSAGE|non garde|%s\n", esp_err_to_name(ecriture));
+    }
+
+    // Un firmware d'avant gardait les messages avec les réglages : cette copie est périmée
+    // dès la première écriture dans la nouvelle partition. On l'efface une fois.
+    static bool ancienneCopieEffacee = false;
+    if (partitionMessagesPrete && !ancienneCopieEffacee && nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        ancienneCopieEffacee = true;
+        if (nvs_erase_key(memoire, "msgs") == ESP_OK)
+        {
+            nvs_commit(memoire);
+        }
+        nvs_close(memoire);
+    }
 }
 
-// Au démarrage : relit les messages qui n'avaient pas été lus.
+// Relit la file gardée dans une mémoire déjà ouverte. false s'il n'y a rien à y lire.
+static bool RelireMessages(nvs_handle_t memoire)
+{
+    size_t taille = 0;
+    if (nvs_get_blob(memoire, "msgs", nullptr, &taille) != ESP_OK || taille == 0 || taille >= kTailleMaxMessages)
+    {
+        return false;
+    }
+
+    std::string texte(taille, '\0');
+    if (nvs_get_blob(memoire, "msgs", texte.data(), &taille) != ESP_OK)
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> verrou(verrouMessages);
+    messages.Deserialize(texte);
+    return true;
+}
+
+// Au démarrage : prépare la partition des messages, puis relit ceux qui n'avaient pas été lus.
 static void ChargerMessages()
 {
+    // Même séquence que pour la partition des réglages : pleine ou d'une ancienne version,
+    // on l'efface et on recommence.
+    esp_err_t partition = nvs_flash_init_partition(kPartitionMessages);
+    if (partition == ESP_ERR_NVS_NO_FREE_PAGES || partition == ESP_ERR_NVS_NEW_VERSION_FOUND)
+    {
+        nvs_flash_erase_partition(kPartitionMessages);
+        partition = nvs_flash_init_partition(kPartitionMessages);
+    }
+    partitionMessagesPrete = partition == ESP_OK;
+    if (!partitionMessagesPrete)
+    {
+        ESP_LOGW(TAG, "Partition des messages indisponible (%s) : ils seront gardes avec les reglages",
+                 esp_err_to_name(partition));
+    }
+
+    bool relus = false;
     nvs_handle_t memoire;
-    if (nvs_open("companion", NVS_READONLY, &memoire) != ESP_OK)
+    if (OuvrirMemoireMessages(NVS_READONLY, &memoire))
     {
-        return;
+        relus = RelireMessages(memoire);
+        nvs_close(memoire);
     }
 
-    size_t taille = 0;
-    if (nvs_get_blob(memoire, "msgs", nullptr, &taille) == ESP_OK && taille > 0 && taille < 4096)
+    // Rien dans la nouvelle partition : les messages laissés par un firmware d'avant.
+    if (!relus && partitionMessagesPrete && nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
     {
-        std::string texte(taille, '\0');
-        if (nvs_get_blob(memoire, "msgs", texte.data(), &taille) == ESP_OK)
-        {
-            std::lock_guard<std::mutex> verrou(verrouMessages);
-            messages.Deserialize(texte);
-        }
+        RelireMessages(memoire);
+        nvs_close(memoire);
     }
 
-    nvs_close(memoire);
     printf("MESSAGE|relus|%d en attente\n", messages.Count());
 }
 
@@ -2922,16 +2991,19 @@ static void ChargerMessages()
 // caractères de sa police), on le range dans la file, puis on prévient la tâche principale
 // par une demande, comme le ferait une tuile. Le contenu du message ne va dans aucun log.
 companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text, const std::string& detail,
-                                                        const std::string& state, int& waiting)
+                                                        const std::string& state, const std::string& drawing,
+                                                        int& waiting)
 {
     using companion::tools::AddResult;
     using companion::tools::MessageKind;
     using companion::web::WebMessageResult;
 
+    // Un dessin est un mot : il n'est jamais remplacé, et son texte est une légende.
+    const bool dessin = !drawing.empty();
     companion::tools::Message message;
     message.text = companion::ui::CompanionScreen::Printable(text);
     message.detail = companion::ui::CompanionScreen::Printable(detail);
-    message.kind = state == "ok" ? MessageKind::Ok : state == "echec" ? MessageKind::Error :
+    message.kind = dessin ? MessageKind::Note : state == "ok" ? MessageKind::Ok : state == "echec" ? MessageKind::Error :
                    state.empty() ? MessageKind::Note : MessageKind::Info;
     if (message.kind == MessageKind::Note)
     {
@@ -2942,11 +3014,24 @@ companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text,
         std::lock_guard<std::mutex> verrou(verrouMessages);
         waiting = messages.Count();
     }
-    if (message.text.empty())
+
+    // Le dessin est lu en entier avant d'être gardé : rien n'oblige une requête à venir de
+    // notre page, et ce qui entre dans la file doit pouvoir être dessiné.
+    if (dessin)
+    {
+        std::vector<companion::tools::DrawingStroke> traits;
+        if (!companion::tools::DecodeDrawing(drawing, traits))
+        {
+            return WebMessageResult::BadDrawing;
+        }
+        message.drawing = drawing;
+    }
+    if (message.text.empty() && !dessin)
     {
         return WebMessageResult::Empty;
     }
-    if (NombreCaracteres(message.text) > kMessageCaracteres || NombreCaracteres(message.detail) > kPrecisionCaracteres)
+    if (NombreCaracteres(message.text) > (dessin ? kLegendeCaracteres : kMessageCaracteres) ||
+        NombreCaracteres(message.detail) > kPrecisionCaracteres)
     {
         return WebMessageResult::TooLong;
     }
@@ -2966,7 +3051,7 @@ companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text,
         aGarder = messages.Serialize();
     }
 
-    printf("MESSAGE|recu|%s|%s|%d en attente\n", message.kind == MessageKind::Note ? "mot" : "annonce",
+    printf("MESSAGE|recu|%s|%s|%d en attente\n", dessin ? "dessin" : message.kind == MessageKind::Note ? "mot" : "annonce",
            resultat == AddResult::Added ? "ajoute" : resultat == AddResult::Replaced ? "remplace" : "refuse, file pleine",
            waiting);
     if (resultat == AddResult::Full)
@@ -3022,13 +3107,36 @@ static void AfficherMessage()
     using companion::tools::MessageKind;
     companion::ui::CompanionScreen::MessageView vue;
     const bool mot = tete.kind == MessageKind::Note;
-    vue.header = mot ? "Message" : "Annonce";
+
+    // Un mot dessiné : ses traits sont recopiés pour l'écran, qui les rejouera un à un.
+    if (!tete.drawing.empty())
+    {
+        std::vector<companion::tools::DrawingStroke> traits;
+        if (companion::tools::DecodeDrawing(tete.drawing, traits))
+        {
+            for (const companion::tools::DrawingStroke& trait : traits)
+            {
+                auto& copie = vue.strokes.emplace_back();
+                copie.color = trait.color;
+                for (const companion::tools::DrawingPoint& point : trait.points)
+                {
+                    copie.points.push_back({point.x, point.y});
+                }
+            }
+        }
+    }
+    const bool dessin = !vue.strokes.empty();
+    vue.header = dessin ? "Dessin" : mot ? "Message" : "Annonce";
     if (nombre > 1)
     {
         vue.header += " 1 / " + std::to_string(nombre);
     }
     vue.time = tete.time;
     vue.text = tete.text;
+    if (!tete.drawing.empty() && !dessin && vue.text.empty())
+    {
+        vue.text = "Dessin illisible";   // ne devrait pas arriver : il a été contrôlé à l'arrivée
+    }
     vue.detail = tete.detail;
     vue.badge = mot ? Pastille::None : tete.kind == MessageKind::Ok ? Pastille::Ok :
                 tete.kind == MessageKind::Error ? Pastille::Error : Pastille::Info;
@@ -3969,6 +4077,32 @@ static void CapturerEcrans(LlmEngine& moteur, AgentRuntime& agent)
         mot.text = "N\xE2\x80\x99oublie pas le pain en rentrant\xC2\xA0!";
         ecran.ShowMessage(mot, nullptr, 0);
         photographier("message");
+
+        // Un dessin : l'écran le rejoue trait par trait, on attend qu'il ait fini.
+        Vue dessin;
+        dessin.header = "Dessin 1 / 2";
+        dessin.time = "18:44";
+        dessin.text = "Bon retour \xC3\xA0 la maison\xC2\xA0!";
+        static const char kDessinExemple[] =
+            "03cd73c82aa82aad73cd7.42e867346b886.166d766a882a882d7.18e96a096a0a88ea88e96.2e330e237df3dda42d445cd4"
+            "6c645c042bb3db837b730b829bb23c01ec61bcd1ad41bda1edf23e229e330.2eb30f730.2e245eb4e.2cd4ecd5a.2b845af4"
+            "e.2af30a330.2b81baf12.2cd12cd06.2e21beb12.308de14e420de2ce438de44e450de5ce468de74e480de8ce498dea4e4b"
+            "0debce4c8ded4e4e0deece4f8de.5342e352a3b2346224e2a4e35463f3b493550345333502d49223f1a351a2a22222d23332"
+            "a342e.4d6c4.3d6c8d6de";
+        std::vector<companion::tools::DrawingStroke> traitsExemple;
+        companion::tools::DecodeDrawing(kDessinExemple, traitsExemple);
+        for (const companion::tools::DrawingStroke& trait : traitsExemple)
+        {
+            auto& copie = dessin.strokes.emplace_back();
+            copie.color = trait.color;
+            for (const companion::tools::DrawingPoint& point : trait.points)
+            {
+                copie.points.push_back({point.x, point.y});
+            }
+        }
+        ecran.ShowMessage(dessin, nullptr, 0);
+        vTaskDelay(pdMS_TO_TICKS(4000));
+        photographier("dessin");
 
         Vue annonce;
         annonce.header = "Annonce";

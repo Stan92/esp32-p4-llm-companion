@@ -76,6 +76,8 @@ namespace companion::tools {
             text += Clean(message.text);
             text += kFieldSeparator;
             text += Clean(message.detail);
+            text += kFieldSeparator;
+            text += Clean(message.drawing);
             text += kLineSeparator;
         }
 
@@ -99,8 +101,8 @@ namespace companion::tools {
             const std::string_view line = text.substr(start, end - start);
             start = end + 1;
 
-            // Les quatre champs : sorte, heure, texte, précision. Une ligne qui n'a pas
-            // cette forme (mémoire abîmée, ancien format) est ignorée.
+            // Les champs : sorte, heure, texte, précision, puis le dessin s'il y en a un.
+            // Une ligne qui n'a pas cette forme (mémoire abîmée) est ignorée.
             const size_t first = line.find(kFieldSeparator);
             const size_t second = first == std::string_view::npos ? first : line.find(kFieldSeparator, first + 1);
             const size_t third = second == std::string_view::npos ? second : line.find(kFieldSeparator, second + 1);
@@ -113,8 +115,15 @@ namespace companion::tools {
             message.kind = static_cast<MessageKind>(line[0] - '0');
             message.time = std::string(line.substr(first + 1, second - first - 1));
             message.text = std::string(line.substr(second + 1, third - second - 1));
-            message.detail = std::string(line.substr(third + 1));
-            if (!message.text.empty())
+            const size_t fourth = line.find(kFieldSeparator, third + 1);
+            message.detail = std::string(line.substr(third + 1, fourth == std::string_view::npos ? fourth : fourth - third - 1));
+            if (fourth != std::string_view::npos)
+            {
+                message.drawing = std::string(line.substr(fourth + 1));
+            }
+
+            // Un message sans texte n'a de sens que s'il porte un dessin.
+            if (!message.text.empty() || !message.drawing.empty())
             {
                 messages_.push_back(message);
             }

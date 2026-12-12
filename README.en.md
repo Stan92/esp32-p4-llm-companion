@@ -58,6 +58,8 @@ curl http://compagnon-xxxx.local/api/message -d "texte=Build finished" -d "detai
 
 Messages are read one at a time, oldest first, and survive a reboot. The board keeps five at most: beyond that it refuses, and the page says so (the server answers 409). An announcement replaces the previous one if it has not been read; a hand-written note is never replaced. The screen only shows the characters of its font (Latin alphabet, accents, punctuation): emoji are removed.
 
+You can also **draw**: the "Dessiner" (draw) tab offers a canvas, six colours, undo, clear and an optional caption. The page does not send an image but the strokes, in the order they were drawn (a few hundred bytes): the board replays the drawing stroke by stroke, in two to three seconds. A drawing is queued with the notes: same queue of five messages, same "Vu" button.
+
 An **alarm** is set by touching the time in the status bar, or from the web page: a time, the days of the week, a switch. When it rings, the screen wakes up with two buttons, "Arrêter" (stop) and "Reporter de 10 minutes" (snooze); left unanswered, it goes quiet after five minutes. The board has no battery-backed clock: without Wi-Fi it does not know the time, and the alarm does not ring.
 
 The board also speaks **without being touched**. It then asks itself the request, and the model still writes the sentence, announced by two notes:
@@ -94,6 +96,8 @@ Screenshots taken on the board itself (320 × 480 pixels), with real measurement
 <tr>
 <td align="center"><img src="images/page-web.png" width="200" alt="Web page: a note to leave, the readings"><br>Web page: a note to leave, the readings</td>
 <td align="center"><img src="images/page-web-reglages.png" width="200" alt="Web page: alarm and settings"><br>Web page: alarm and settings</td>
+<td align="center"><img src="images/page-web-dessin.png" width="200" alt="Web page: a drawing to send"><br>Web page: a drawing to send</td>
+<td align="center"><img src="images/dessin.png" width="200" alt="The drawing, replayed stroke by stroke on the board"><br>The drawing, replayed stroke by stroke on the board</td>
 </tr>
 </table>
 
@@ -198,7 +202,7 @@ idf.py build
 python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <model-q8.bin>
 ```
 
-The tokenizer and the model each have their own partition (`partitions.csv`): they only need reflashing when they change.
+The tokenizer and the model each have their own partition (`partitions.csv`): they only need reflashing when they change. When `partitions.csv` changes (a partition was added), the partition table must be reflashed too: `0x8000 build/partition_table/partition-table.bin`.
 
 ## Known ESP32-P4 issue and workaround
 

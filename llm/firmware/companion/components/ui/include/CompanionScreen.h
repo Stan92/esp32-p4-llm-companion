@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <span>     // std::span : une vue sur un tableau (≈ ReadOnlySpan<T>)
 #include <string>
+#include <vector>
 
 #include "WeatherScene.h"
 
@@ -30,6 +31,8 @@ struct _lv_event_t;
 typedef struct _lv_event_t lv_event_t;
 struct _lv_timer_t;
 typedef struct _lv_timer_t lv_timer_t;
+struct _lv_draw_buf_t;
+typedef struct _lv_draw_buf_t lv_draw_buf_t;
 
 namespace companion::ui {
 
@@ -337,11 +340,31 @@ namespace companion::ui {
             // annonce mais un MOT écrit à la main, montré dans une bulle au-dessus du visage.
             enum class Badge { None, Ok, Error, Info };
 
-            std::string header;   // « Message », « Message 1 / 3 », « Annonce »
+            // Un trait d'un DESSIN : sa couleur (0 à 5, voir kDrawingColors) et ses points,
+            // dans un carré gradué de 0 à 255 (x vers la droite, y vers le bas). Un trait
+            // d'un seul point est un point posé.
+            struct Point
+            {
+                uint8_t x = 0;
+                uint8_t y = 0;
+                bool operator==(const Point&) const = default;
+            };
+            struct Stroke
+            {
+                int color = 0;
+                std::vector<Point> points;
+                bool operator==(const Stroke&) const = default;
+            };
+
+            std::string header;   // « Message », « Message 1 / 3 », « Annonce », « Dessin »
             std::string time;     // l'heure d'arrivée, en haut à droite (peut être vide)
-            std::string text;     // le message
+            std::string text;     // le message ; pour un dessin, sa légende (peut être vide)
             std::string detail;   // une ligne de précision sous une annonce (peut être vide)
             Badge badge = Badge::None;
+
+            // Non vide : c'est un dessin. L'écran le rejoue trait par trait, dans l'ordre
+            // où il a été tracé, en deux à trois secondes.
+            std::vector<Stroke> strokes;
         };
 
         // Recouvre l'écran d'un message et d'un bouton « Vu ». Rappelée, elle change le
@@ -488,6 +511,23 @@ namespace companion::ui {
         lv_obj_t* messageDetail_ = nullptr;
         TileHandler messageHandler_ = nullptr;
         int messageIndex_ = 0;
+
+        // Un dessin : sa carte, la surface où LVGL trace (un « canevas ») et la mémoire de
+        // cette surface, sa légende. Créés au premier dessin reçu.
+        lv_obj_t* messageDrawCard_ = nullptr;
+        lv_obj_t* messageCanvas_ = nullptr;
+        lv_draw_buf_t* messageDrawBuffer_ = nullptr;
+        lv_obj_t* messageLegend_ = nullptr;
+        std::vector<MessageView::Stroke> drawingStrokes_;   // le dessin en cours d'affichage
+        size_t drawingStroke_ = 0;              // le trait en cours de tracé…
+        size_t drawingPoint_ = 0;               // … et le point d'où part son prochain segment
+        int drawingStep_ = 1;                   // segments tracés à chaque battement
+        lv_timer_t* drawingTimer_ = nullptr;    // bat pendant que le dessin se trace
+        static void OnDrawingTimer(lv_timer_t* timer);
+        void CreateDrawing();
+        void StartDrawing(const std::vector<MessageView::Stroke>& strokes);
+        void StopDrawing();
+        void DrawNextSegments();
         static void OnMessageSeenClicked(lv_event_t* event);
         void CreateMessage();
 

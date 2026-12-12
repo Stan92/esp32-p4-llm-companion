@@ -9,7 +9,7 @@
     /journal.csv   le lien du bouton : tout le journal
     /api/reglages  les réglages et le réveil ; écrite à chaque réglage changé
     /api/wifi      la carte a-t-elle créé son propre réseau ?
-    /api/message   le nombre de messages en attente ; écrite pour laisser un mot
+    /api/message   le nombre de messages en attente ; écrite pour laisser un mot ou un dessin
     /api/heure     écrite une fois, si la carte n'a pas l'heure
     /api/sante     la mémoire de la carte
     /ws            le canal permanent (websocket)
@@ -118,6 +118,25 @@
   textarea { width: 100%; height: 92px; resize: none; padding: 10px 12px; border: 0; border-radius: 12px;
              background: var(--tuile); color: var(--texte); font: inherit; font-size: 16px; line-height: 1.45; }
   .mot .bas { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+  /* Écrire ou dessiner : deux onglets, puis la toile et ses outils. */
+  .onglets { display: flex; gap: 6px; padding: 4px; border-radius: 12px; background: var(--tuile); }
+  .onglet { flex: 1; height: 32px; border: 0; border-radius: 9px; background: none; color: var(--gris);
+            font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .onglet.actif { background: var(--bleu); color: var(--fond); }
+  #dessin { display: flex; flex-direction: column; gap: 10px; }
+  /* touch-action: none — le doigt qui glisse sur la toile dessine, il ne fait pas défiler la page. */
+  #toile { display: block; width: 100%; max-width: 340px; aspect-ratio: 1; margin: 0 auto; border-radius: 12px;
+           background: var(--fond); touch-action: none; cursor: crosshair;
+           -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .outils { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .palette { display: flex; gap: 8px; }
+  .couleur { width: 28px; height: 28px; padding: 0; border: 2px solid var(--carte); border-radius: 50%; cursor: pointer; }
+  .couleur.actif { box-shadow: 0 0 0 2px var(--texte); }
+  .outil { height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: var(--tuile); color: var(--texte);
+           font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .outil:disabled { color: var(--gris); cursor: default; }
+  #legende { flex: none; width: 100%; font-size: 16px; font-weight: 400; }
   .petit:disabled { background: var(--tuile); color: var(--gris); cursor: default; }
   pre { margin: 0; padding: 12px; border-radius: 10px; background: #0A0F14; color: var(--vert); font-size: 12px;
         line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
@@ -147,7 +166,22 @@
   <!-- Un mot à laisser sur l'écran de la carte. -->
   <h2>Laisser un mot</h2>
   <div class="carte mot">
+    <div class="onglets">
+      <button class="onglet actif" id="onglet-ecrire">Écrire</button>
+      <button class="onglet" id="onglet-dessiner">Dessiner</button>
+    </div>
     <textarea id="mot" maxlength="120" placeholder="N’oublie pas le pain…" aria-label="Le mot à afficher sur la carte"></textarea>
+    <div id="dessin" hidden>
+      <canvas id="toile" width="560" height="560" aria-label="La zone où dessiner au doigt ou à la souris"></canvas>
+      <div class="outils">
+        <div class="palette" id="palette"></div>
+        <div>
+          <button class="outil" id="dessin-annuler" disabled>Annuler</button>
+          <button class="outil" id="dessin-effacer" disabled>Effacer</button>
+        </div>
+      </div>
+      <input type="text" id="legende" maxlength="60" placeholder="Une légende (facultatif)" aria-label="La légende du dessin">
+    </div>
     <div class="bas">
       <span class="discret" id="mot-etat">Affiché sur la carte jusqu'à ce qu'on touche « Vu ».</span>
       <button class="petit" id="mot-envoyer" disabled>Envoyer</button>
@@ -564,16 +598,122 @@ async function lireMessages() {
   }
 }
 
-$("mot").oninput = (e) => { $("mot-envoyer").disabled = e.target.value.trim() === ""; };
+// ---------------------------------------------------------------------------
+// Le dessin
+// ---------------------------------------------------------------------------
+// On n'envoie pas une image mais LES TRAITS, dans l'ordre où ils ont été tracés : c'est
+// court, et la carte peut rejouer le dessin trait par trait. Chaque point est noté dans un
+// carré gradué de 0 à 255. Le texte envoyé : les traits séparés par un point ; un trait =
+// le chiffre de sa couleur, puis quatre caractères par point (x et y en hexadécimal).
+// La carte refuse au-delà de 80 traits ou de 600 points : la page s'arrête avant.
+const COULEURS = ["#EEF2F5", "#7CC4F0", "#FFC857", "#5BD08A", "#F0736B", "#C9A0F5"];   // celles de la carte, même ordre
+const TRAITS_MAX = 80, POINTS_MAX = 600;
+const toile = $("toile"), encre = toile.getContext("2d");
+let traits = [];          // chaque trait : { c: couleur, p: [[x, y], …] }
+let couleur = 0;
+let enCours = null;       // le trait que le doigt est en train de tracer
+let modeDessin = false;   // true : l'onglet « Dessiner » est choisi
+
+const nombrePoints = () => traits.reduce((somme, trait) => somme + trait.p.length, 0);
+
+// Redessine toute la toile. Le trait a la même épaisseur relative que sur la carte.
+function tracer() {
+  const echelle = toile.width / 255;
+  encre.clearRect(0, 0, toile.width, toile.height);
+  encre.lineWidth = toile.width * 5 / 280;
+  encre.lineCap = encre.lineJoin = "round";
+  for (const trait of traits) {
+    encre.strokeStyle = encre.fillStyle = COULEURS[trait.c];
+    encre.beginPath();
+    if (trait.p.length === 1) {
+      encre.arc(trait.p[0][0] * echelle, trait.p[0][1] * echelle, encre.lineWidth / 2 + 1, 0, 2 * Math.PI);
+      encre.fill();
+      continue;
+    }
+    trait.p.forEach(([x, y], i) => i ? encre.lineTo(x * echelle, y * echelle) : encre.moveTo(x * echelle, y * echelle));
+    encre.stroke();
+  }
+}
+
+// Le bouton « Envoyer » et les deux outils suivent ce qu'il y a à envoyer.
+function majEnvoi() {
+  $("mot-envoyer").disabled = modeDessin ? traits.length === 0 : $("mot").value.trim() === "";
+  $("dessin-annuler").disabled = $("dessin-effacer").disabled = traits.length === 0;
+}
+
+// Où est le doigt, dans le carré gradué de 0 à 255.
+function pointDe(evenement) {
+  const cadre = toile.getBoundingClientRect();
+  const borne = (valeur) => Math.max(0, Math.min(255, Math.round(valeur * 255)));
+  return [borne((evenement.clientX - cadre.left) / cadre.width), borne((evenement.clientY - cadre.top) / cadre.height)];
+}
+
+toile.onpointerdown = (evenement) => {
+  if (traits.length >= TRAITS_MAX || nombrePoints() >= POINTS_MAX) {
+    $("mot-etat").textContent = "Le dessin est plein : envoie-le, ou annule un trait.";
+    garderReponse();
+    return;
+  }
+  toile.setPointerCapture(evenement.pointerId);   // le trait continue même si le doigt sort de la toile
+  enCours = { c: couleur, p: [pointDe(evenement)] };
+  traits.push(enCours);
+  tracer();
+  majEnvoi();
+};
+toile.onpointermove = (evenement) => {
+  if (!enCours || nombrePoints() >= POINTS_MAX) return;
+  // Un point n'est gardé que s'il s'éloigne assez du précédent : un trait lent ne doit
+  // pas dépenser tous les points du dessin.
+  const point = pointDe(evenement), dernier = enCours.p[enCours.p.length - 1];
+  if (Math.hypot(point[0] - dernier[0], point[1] - dernier[1]) < 4) return;
+  enCours.p.push(point);
+  tracer();
+};
+toile.onpointerup = toile.onpointercancel = () => { enCours = null; };
+
+// La palette : six pastilles, celle de la couleur choisie est cerclée.
+COULEURS.forEach((teinte, numero) => {
+  const pastille = document.createElement("button");
+  pastille.className = "couleur" + (numero === 0 ? " actif" : "");
+  pastille.style.background = teinte;
+  pastille.setAttribute("aria-label", "Couleur " + (numero + 1));
+  pastille.onclick = () => {
+    couleur = numero;
+    document.querySelectorAll(".couleur").forEach((autre, i) => autre.classList.toggle("actif", i === numero));
+  };
+  $("palette").appendChild(pastille);
+});
+
+$("dessin-annuler").onclick = () => { traits.pop(); tracer(); majEnvoi(); };
+$("dessin-effacer").onclick = () => { traits = []; tracer(); majEnvoi(); };
+
+// Les deux onglets montrent le champ de texte ou la toile ; ce qu'on a commencé dans
+// l'autre n'est pas perdu.
+function choisirOnglet(dessin) {
+  modeDessin = dessin;
+  $("onglet-ecrire").classList.toggle("actif", !dessin);
+  $("onglet-dessiner").classList.toggle("actif", dessin);
+  $("mot").hidden = dessin;
+  $("dessin").hidden = !dessin;
+  majEnvoi();
+}
+$("onglet-ecrire").onclick = () => choisirOnglet(false);
+$("onglet-dessiner").onclick = () => choisirOnglet(true);
+
+const hexa = (valeur) => valeur.toString(16).padStart(2, "0");
+const dessinEnTexte = () => traits.map((trait) => trait.c + trait.p.map(([x, y]) => hexa(x) + hexa(y)).join("")).join(".");
+
+$("mot").oninput = majEnvoi;
 $("mot-envoyer").onclick = async () => {
   const etat = $("mot-etat");
   $("mot-envoyer").disabled = true;
   garderReponse();
   try {
-    const reponse = await (await fetch("/api/message", { method: "POST",
-                                 body: new URLSearchParams({ texte: $("mot").value }) })).json();
+    const corps = modeDessin ? { dessin: dessinEnTexte(), texte: $("legende").value } : { texte: $("mot").value };
+    const reponse = await (await fetch("/api/message", { method: "POST", body: new URLSearchParams(corps) })).json();
     if (reponse.resultat === "ajoute") {
-      $("mot").value = "";
+      if (modeDessin) { traits = []; $("legende").value = ""; tracer(); } else { $("mot").value = ""; }
+      majEnvoi();
       etat.textContent = "Envoyé. " + direAttente(reponse);
       garderReponse();
       afficherAttente(reponse);   // prendra la place de « Envoyé » dans quelques secondes
@@ -582,12 +722,13 @@ $("mot-envoyer").onclick = async () => {
     etat.textContent = reponse.resultat === "plein"
       ? "La carte a déjà " + reponse.max + " messages non lus : touche « Vu » sur son écran, puis renvoie."
       : reponse.resultat === "vide" ? "Ce mot ne contient rien que la carte sache écrire (pas d'émoticônes)."
-                                    : "Ce mot est trop long pour la carte.";
+      : reponse.resultat === "dessin_refuse" ? "La carte n'a pas su lire ce dessin."
+                                    : modeDessin ? "Cette légende est trop longue pour la carte." : "Ce mot est trop long pour la carte.";
   } catch (erreur) {
     etat.textContent = "La carte ne répond pas.";
   }
   garderReponse();
-  $("mot-envoyer").disabled = $("mot").value.trim() === "";
+  majEnvoi();
 };
 
 // La commande à copier : avec l'adresse par laquelle on est venu, elle marchera telle quelle.
