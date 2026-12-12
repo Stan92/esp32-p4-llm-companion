@@ -2214,6 +2214,7 @@ static void PublierReglagesWeb()
     copie.idleSeconds = reglages.idleSeconds;
     copie.autoStandby = reglages.autoStandby;
     copie.offSeconds = reglages.offSeconds;
+    copie.wakeOnMotion = reglages.wakeOnMotion;
     copie.alarmEnabled = alarme.Settings().enabled;
     copie.alarmHour = alarme.Settings().hour;
     copie.alarmMinute = alarme.Settings().minute;
@@ -2695,7 +2696,8 @@ static void AppliquerChangementWeb()
     // Les réglages du panneau Réglages.
     const bool reglagesChanges = voulu.volume != reglages.volume || voulu.brightness != reglages.brightness ||
                                  voulu.idleSeconds != reglages.idleSeconds || voulu.autoStandby != reglages.autoStandby ||
-                                 voulu.offSeconds != reglages.offSeconds;
+                                 voulu.offSeconds != reglages.offSeconds ||
+                                 voulu.wakeOnMotion != reglages.wakeOnMotion;
     if (reglagesChanges)
     {
         const bool volumeChange = voulu.volume != reglages.volume;
@@ -2704,6 +2706,7 @@ static void AppliquerChangementWeb()
         reglages.idleSeconds = voulu.idleSeconds;
         reglages.autoStandby = voulu.autoStandby;
         reglages.offSeconds = voulu.offSeconds;
+        reglages.wakeOnMotion = voulu.wakeOnMotion;
         AppliquerReglages();
         EnregistrerReglages();
         if (volumeChange)

@@ -87,6 +87,7 @@ namespace companion::web {
         int idleSeconds = 60;        // délai avant l'horloge de veille ; 0 = jamais
         bool autoStandby = true;     // veille automatique de l'écran
         int offSeconds = 15 * 60;    // délai avant l'extinction de l'écran ; 0 = jamais
+        bool wakeOnMotion = true;    // le détecteur de mouvement rallume l'écran
         bool alarmEnabled = false;   // le réveil
         int alarmHour = 7;           // 0 à 23
         int alarmMinute = 0;         // 0 à 59
