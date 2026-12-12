@@ -33,6 +33,13 @@
   /* La page ne défile que de haut en bas : rien ne doit dépasser en largeur, et si un
      élément dépassait quand même, il serait coupé plutôt que de faire glisser la page. */
   html, body { max-width: 100%; overflow-x: hidden; }
+  /* Chaque carte coupe ce qui dépasserait d'elle, et aucun élément d'une ligne n'impose
+     sa largeur : un champ, un curseur ou une liste rétrécit avant de pousser la page. */
+  main { width: 100%; overflow-x: hidden; }
+  .carte { min-width: 0; max-width: 100%; overflow: hidden; }
+  .ligne > *, .curseur > *, .nom > * { min-width: 0; }
+  .ligne > label, .petit { flex-shrink: 0; }   /* un nom ou un bouton garde sa largeur : c'est le champ qui cède */
+  input, select, textarea, svg, pre { max-width: 100%; }
   body { margin: 0; background: var(--fond); color: var(--texte);
          font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main, #mesures { display: flex; flex-direction: column; gap: 14px; }
@@ -72,10 +79,13 @@
      quand on touche le champ, et elle se met alors à défiler en largeur. */
   input[type=time], input[type=text], select { height: 36px; padding: 0 12px; border: 0; border-radius: 10px;
            background: var(--tuile); font-size: 16px; font-weight: 500; color-scheme: dark; }
-  input[type=time] { height: 44px; font-size: 22px; font-weight: 600; }
+  /* Sans son habillage d'origine, le champ de l'heure prend sur iPhone la largeur de son
+     contenu au lieu d'une largeur imposée par le système. */
+  input[type=time] { height: 44px; font-size: 22px; font-weight: 600; -webkit-appearance: none; appearance: none; }
   input[type=text] { flex: 1 1 150px; width: 150px; min-width: 0; }
-  input[type=range] { flex: 0 1 170px; min-width: 60px; accent-color: var(--bleu); }
+  input[type=range] { flex: 1 1 60px; width: 60px; accent-color: var(--bleu); }
   .curseur { display: flex; align-items: center; gap: 10px; flex: 0 1 230px; justify-content: flex-end; }
+  .curseur span { flex-shrink: 0; }
   .curseur span { width: 44px; text-align: right; }
   /* Un interrupteur : une case à cocher dessinée comme celui de la carte. */
   .bascule { appearance: none; -webkit-appearance: none; width: 48px; height: 28px; border-radius: 14px; margin: 0;
@@ -492,16 +502,35 @@ function direAttente(reponse) {
                                : reponse.attente + " messages attendent d'être lus sur la carte.";
 }
 
+// La ligne sous le champ dit combien de messages attendent sur la carte. Ce nombre change
+// sans que la page y soit pour rien (on touche « Vu » sur l'écran, un programme envoie une
+// annonce) : la page le redemande donc régulièrement. Après un envoi, la réponse (« Envoyé »,
+// ou la raison d'un refus) reste affichée quelques secondes avant d'être remplacée.
+let reponseVisibleJusqua = 0;
+function garderReponse() { reponseVisibleJusqua = Date.now() + 6000; }
+
+async function lireMessages() {
+  if (Date.now() < reponseVisibleJusqua) return;
+  try {
+    const reponse = await (await fetch("/api/message")).json();
+    if (Date.now() >= reponseVisibleJusqua) $("mot-etat").textContent = direAttente(reponse);
+  } catch (erreur) {
+    // La pastille signale déjà une carte injoignable.
+  }
+}
+
 $("mot").oninput = (e) => { $("mot-envoyer").disabled = e.target.value.trim() === ""; };
 $("mot-envoyer").onclick = async () => {
   const etat = $("mot-etat");
   $("mot-envoyer").disabled = true;
+  garderReponse();
   try {
     const reponse = await (await fetch("/api/message", { method: "POST",
                                  body: new URLSearchParams({ texte: $("mot").value }) })).json();
     if (reponse.resultat === "ajoute") {
       $("mot").value = "";
       etat.textContent = "Envoyé. " + direAttente(reponse);
+      garderReponse();
       return;
     }
     etat.textContent = reponse.resultat === "plein"
@@ -511,6 +540,7 @@ $("mot-envoyer").onclick = async () => {
   } catch (erreur) {
     etat.textContent = "La carte ne répond pas.";
   }
+  garderReponse();
   $("mot-envoyer").disabled = $("mot").value.trim() === "";
 };
 
@@ -537,6 +567,8 @@ async function lireWifi() {
 lireEtat().then(lireCourbes);
 lireReglages();
 lireWifi();
+lireMessages();
+setInterval(lireMessages, 4 * 1000);
 setInterval(lireWifi, 10 * 1000);
 setInterval(lireEtat, 10 * 1000);
 setInterval(lireReglages, 10 * 1000);
