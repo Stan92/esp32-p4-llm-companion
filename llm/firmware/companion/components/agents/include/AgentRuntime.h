@@ -17,12 +17,21 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "CallGrammar.h"
 #include "ITool.h"
 #include "LlmEngine.h"
 
 namespace companion::agents {
+
+    // Un outil appelé pendant l'échange : ce que le modèle a demandé, ce que le code a rendu.
+    struct AgentCall
+    {
+        std::string name;       // « get_weather »
+        std::string argument;   // « 25 », ou vide
+        std::string result;     // « meteo=pluie;temp_ext=9 »
+    };
 
     // Le résultat d'un échange complet.
     struct AgentAnswer
@@ -33,6 +42,7 @@ namespace companion::agents {
         std::string transcript;    // tout l'échange sur une ligne : demande, appels, résultats, phrase
         std::string problem;       // la raison de l'échec ; vide en cas de succès
         int toolCalls = 0;         // nombre d'outils exécutés
+        std::vector<AgentCall> calls;   // ces outils, dans l'ordre
     };
 
     class AgentRuntime

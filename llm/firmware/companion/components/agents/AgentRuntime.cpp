@@ -137,6 +137,7 @@ namespace companion::agents {
             }
 
             answer.toolCalls++;
+            answer.calls.push_back({std::string(call.name), std::string(call.argument), result});
             AddResultToInput(input, result);
 
             // Le journal de l'échange : ce que le modèle a écrit, la balise, le résultat.

@@ -4,9 +4,12 @@
 
 #include "LlmEngine.h"
 
+#include <algorithm>   // std::count_if
+#include <cmath>       // std::isfinite
 #include <cstring>
 #include <vector>
 
+#include "MathOps.h"            // Softmax : des scores aux probabilités
 #include "Profiler.h"
 #include "QuantizedTransformer.h"
 #include "Sampler.h"
@@ -279,6 +282,7 @@ namespace companion::llm {
         sessionTokens_.clear();
         sessionSampler_.reset();
         sessionConstraint_ = constraint;
+        sessionStep_ = 0;
 
         if (!loaded_ || resultTagId_ == -1)
         {
@@ -337,6 +341,7 @@ namespace companion::llm {
         }
 
         const size_t seqLen = static_cast<size_t>(transformer_->Config().seqLen);
+        const int traceStep = sessionStep_++;
 
         // 1. Rattraper le retard : faire lire au modèle les tokens écrits depuis la dernière
         //    fois (la demande au premier tour, <result> et le résultat d'un outil ensuite).
@@ -371,15 +376,57 @@ namespace companion::llm {
         {
             const int64_t start = esp_timer_get_time();
 
+            // Le relevé : les probabilités du modèle, calculées sur une COPIE des scores
+            // (softmax : des scores quelconques deviennent des probabilités de somme 1),
+            // puis ses trois favoris. Les scores eux-mêmes ne sont pas touchés.
+            TokenTrace traced;
+            if (trace_ != nullptr)
+            {
+                traceScratch_.assign(sessionLogits_.begin(), sessionLogits_.end());
+                MathOps::Softmax(traceScratch_);
+                for (int index = 0; index < static_cast<int>(traceScratch_.size()); index++)
+                {
+                    // Insertion dans un podium de trois places, la meilleure en tête.
+                    TokenCandidate candidate{index, traceScratch_[index]};
+                    for (TokenCandidate& place : traced.best)
+                    {
+                        if (candidate.probability > place.probability)
+                        {
+                            std::swap(candidate, place);
+                        }
+                    }
+                }
+            }
+
             // La contrainte élimine les tokens interdits à cet endroit, puis on choisit.
             if (sessionConstraint_ != nullptr)
             {
                 sessionConstraint_->Apply(sessionLogits_);
             }
 
+            if (trace_ != nullptr)
+            {
+                // Les tokens encore permis : ceux dont le score n'est pas « moins l'infini ».
+                traced.allowed = static_cast<int>(std::count_if(sessionLogits_.begin(), sessionLogits_.end(),
+                                                                [](float score) { return std::isfinite(score); }));
+            }
+
             // "->" sur un optional : accès à l'objet qu'il contient.
             const int next = sessionSampler_->Sample(sessionLogits_);
             stats_.generationMicros += esp_timer_get_time() - start;
+
+            // Le token est noté tout de suite ; son temps de calcul sera complété une fois
+            // le token relu par le modèle (plus bas). "tracedIndex" : sa place dans le relevé.
+            size_t tracedIndex = 0;
+            if (trace_ != nullptr)
+            {
+                traced.token = next;
+                traced.probability = traceScratch_[next];
+                traced.step = traceStep;
+                traced.micros = static_cast<int32_t>(esp_timer_get_time() - start);
+                tracedIndex = trace_->size();
+                trace_->push_back(traced);
+            }
 
             // BOS : le modèle a terminé. Il n'entre pas dans le contexte.
             if (next == BpeTokenizer::kBosToken)
@@ -426,6 +473,10 @@ namespace companion::llm {
 
             cachedTokens_.push_back(next);
             stats_.modelCalls++;
+            if (trace_ != nullptr)
+            {
+                (*trace_)[tracedIndex].micros = static_cast<int32_t>(esp_timer_get_time() - start);
+            }
             vTaskDelay(1);
         }
 

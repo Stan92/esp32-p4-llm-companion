@@ -12,6 +12,7 @@
     /api/message   le nombre de messages en attente ; écrite pour laisser un mot ou un dessin
     /api/heure     écrite une fois, si la carte n'a pas l'heure
     /api/sante     la mémoire de la carte
+    /capot         une autre page (capot.html) : le travail du modèle, token par token
     /ws            le canal permanent (websocket)
 
   Chaque adresse est lue une fois au chargement. Ensuite la page reste branchée sur /ws,
@@ -258,7 +259,16 @@
     </details>
   </div>
 
-  <!-- Pour qui veut regarder sous le capot : la mémoire vive de la carte. -->
+  <h2>Le modèle</h2>
+  <div class="carte journal">
+    <div>
+      <b>Sous le capot</b><br>
+      <span class="discret">Ce que le modèle de la carte écrit, token par token, avec ses hésitations.</span>
+    </div>
+    <a class="bouton" href="/capot">Regarder</a>
+  </div>
+
+  <!-- Pour les curieux : la mémoire vive de la carte. -->
   <div class="carte">
     <details>
       <summary>Mémoire de la carte</summary>

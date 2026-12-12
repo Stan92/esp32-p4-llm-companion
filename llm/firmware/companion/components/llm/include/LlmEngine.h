@@ -79,6 +79,30 @@ namespace companion::llm {
         int tokens = 0;                         // tokens écrits par le modèle
     };
 
+    // ------------------------------------------------------------------------
+    // Le RELEVÉ d'une génération : ce que le modèle « pensait » à chaque token écrit.
+    // Il sert à montrer le travail du modèle, pas à le faire : il ne change aucun résultat.
+    // ------------------------------------------------------------------------
+
+    // Un token que le modèle envisageait, et la probabilité qu'il lui donnait (0 à 1).
+    struct TokenCandidate
+    {
+        int token = -1;
+        float probability = 0.0f;
+    };
+
+    // Un token écrit par le modèle.
+    struct TokenTrace
+    {
+        int token = -1;                // le token choisi (BpeTokenizer::kBosToken : « j'ai fini »)
+        float probability = 0.0f;      // la probabilité que le modèle lui donnait
+        TokenCandidate best[3];        // ses trois favoris, du plus probable au moins probable
+        int allowed = 0;               // combien de tokens la contrainte laissait permis (tout le
+                                       // vocabulaire s'il n'y en a pas ; 1 = le choix était imposé)
+        int32_t micros = 0;            // temps de calcul de ce token : le choisir, puis le relire
+        int step = 0;                  // numéro du tour de génération (0 = avant le premier outil)
+    };
+
     // Une contrainte sur le choix du prochain token. C'est le « décodage contraint » :
     // avant chaque tirage, on interdit les tokens qui donneraient un texte invalide.
     // Interface : le moteur ne sait pas ce que fait la contrainte, il l'appelle au bon moment.
@@ -144,6 +168,13 @@ namespace companion::llm {
         // Le modèle écrit la suite, au plus maxTokens tokens.
         SessionStep SessionGenerate(int maxTokens);
 
+        // Demande au moteur de noter chaque token écrit pendant les sessions suivantes, à la
+        // suite de "trace" (que l'appelant vide quand il veut). nullptr : ne plus rien noter.
+        // Le moteur n'en devient pas propriétaire : le vecteur doit vivre tant qu'il est branché.
+        // Les probabilités notées sont celles du modèle AVANT la température, le top-p et la
+        // contrainte : ce qu'il croyait, pas ce que le tirage en a fait.
+        void SetTrace(std::vector<TokenTrace>* trace) { trace_ = trace; }
+
         // Le vocabulaire, pour qui doit connaître le texte ou le numéro d'un token (la grammaire).
         const BpeTokenizer& Tokenizer() const { return tokenizer_; }
 
@@ -175,6 +206,11 @@ namespace companion::llm {
         std::optional<Sampler> sessionSampler_;
         ITokenConstraint* sessionConstraint_ = nullptr;
         int resultTagId_ = -1;
+
+        // ---- Le relevé ---------------------------------------------------------------
+        std::vector<TokenTrace>* trace_ = nullptr;
+        std::vector<float> traceScratch_;   // copie des scores, pour calculer les probabilités sans y toucher
+        int sessionStep_ = 0;               // tours de génération déjà faits dans cette session
         size_t modelBytes_ = 0;
         bool loaded_ = false;
     };

@@ -34,6 +34,8 @@ namespace companion::web {
         extern const char kPageEnd[] asm("_binary_page_html_end");
         extern const char kWifiPageStart[] asm("_binary_wifi_html_start");
         extern const char kWifiPageEnd[] asm("_binary_wifi_html_end");
+    extern const char kTracePageStart[] asm("_binary_capot_html_start");
+    extern const char kTracePageEnd[] asm("_binary_capot_html_end");
 
         // Le navigateur ne doit rien garder en mémoire : les mesures changent sans cesse.
         void NoCache(httpd_req_t* request)
@@ -81,6 +83,14 @@ namespace companion::web {
             httpd_resp_set_type(request, "text/html; charset=utf-8");
             NoCache(request);
             return httpd_resp_send(request, kWifiPageStart, kWifiPageEnd - kWifiPageStart - 1);
+        }
+
+        // « /capot » : la page qui montre le travail du modèle.
+        esp_err_t OnTracePage(httpd_req_t* request)
+        {
+            httpd_resp_set_type(request, "text/html; charset=utf-8");
+            NoCache(request);
+            return httpd_resp_send(request, kTracePageStart, kTracePageEnd - kTracePageStart - 1);
         }
 
         // Envoie un JSON déjà écrit comme réponse à une requête.
@@ -682,6 +692,107 @@ namespace companion::web {
         }
 
         // -------------------------------------------------------------------
+        // « Sous le capot » : le relevé de la dernière réponse du modèle
+        // -------------------------------------------------------------------
+        // Un nombre à une décimale, écrit à la suite d'un texte JSON.
+        void AppendNumber(std::string& json, float value)
+        {
+            char text[24];
+            snprintf(text, sizeof(text), "%.1f", static_cast<double>(value));
+            json += text;
+        }
+
+        // Le relevé en JSON. Les noms sont courts dans la partie répétée (un objet par
+        // token) : « t » le token, « p » sa probabilité en pour cent, « ms » son temps de
+        // calcul, « n » le nombre de tokens permis, « c » les trois favoris du modèle.
+        std::string TraceJson(IWebSource* source)
+        {
+            WebTrace trace;
+            source->Trace(trace);
+
+            std::string json = "{\"numero\":" + std::to_string(trace.number) +
+                               ",\"origine\":" + JsonText(trace.origin) + ",\"demande\":" + JsonText(trace.request) +
+                               ",\"phrase\":" + JsonText(trace.phrase) + ",\"texte\":" + JsonText(trace.text) +
+                               ",\"ok\":" + (trace.success ? "true" : "false") +
+                               ",\"probleme\":" + JsonText(trace.problem) +
+                               ",\"lus\":" + std::to_string(trace.readTokens) +
+                               ",\"repris\":" + std::to_string(trace.reusedTokens) +
+                               ",\"ecrits\":" + std::to_string(trace.writtenTokens) +
+                               ",\"appels\":" + std::to_string(trace.modelCalls) +
+                               ",\"vocabulaire\":" + std::to_string(trace.vocabulary) + ",\"ms\":";
+            AppendNumber(json, trace.millis);
+            json += ",\"temperature\":";
+            AppendNumber(json, trace.temperature);
+            json += ",\"top_p\":";
+            AppendNumber(json, trace.topP);
+            json += ",\"etapes\":[";
+
+            bool firstStep = true;
+            for (const WebTraceStep& step : trace.steps)
+            {
+                json += firstStep ? "" : ",";
+                firstStep = false;
+                if (!step.model)
+                {
+                    json += "{\"qui\":\"code\",\"texte\":" + JsonText(step.text) + "}";
+                    continue;
+                }
+
+                json += "{\"qui\":\"modele\",\"tokens\":[";
+                bool firstToken = true;
+                for (const WebTraceToken& token : step.tokens)
+                {
+                    json += firstToken ? "" : ",";
+                    firstToken = false;
+                    json += "{\"t\":" + JsonText(token.text) + (token.end ? ",\"fin\":true" : "") + ",\"p\":";
+                    AppendNumber(json, token.percent);
+                    json += ",\"ms\":";
+                    AppendNumber(json, token.millis);
+                    json += ",\"n\":" + std::to_string(token.allowed) + ",\"c\":[";
+                    for (int i = 0; i < 3; i++)
+                    {
+                        json += (i == 0 ? "[" : ",[") + JsonText(token.best[i].text) + ",";
+                        AppendNumber(json, token.best[i].percent);
+                        json += "]";
+                    }
+                    json += "]}";
+                }
+                json += "]}";
+            }
+
+            json += "]}";
+            return json;
+        }
+
+        // « /api/capot », en lecture : le dernier relevé.
+        esp_err_t OnTraceRead(httpd_req_t* request)
+        {
+            return SendJson(request, TraceJson(static_cast<IWebSource*>(request->user_ctx)));
+        }
+
+        // « /api/capot », en écriture : « demande=meteo » pose cette demande au modèle. La
+        // carte répond sur son écran comme pour une tuile ; le relevé suit par le canal.
+        //     curl http://la-carte.local/api/capot -d "demande=parapluie"
+        esp_err_t OnTraceWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            char body[96];
+            if (!ReadBody(request, body, sizeof(body)))
+            {
+                return ESP_FAIL;
+            }
+
+            std::string intent;
+            if (!FormValue(body, "demande", intent, 48) || !source->Ask(intent))
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendJson(request, "{\"resultat\":\"refuse\"}");
+            }
+
+            return SendJson(request, "{\"resultat\":\"ok\"}");
+        }
+
+        // -------------------------------------------------------------------
         // Le canal permanent : « /ws »
         // -------------------------------------------------------------------
         // Une requête ordinaire est une question suivie d'une réponse, puis c'est fini. Un
@@ -709,6 +820,7 @@ namespace companion::web {
             std::string sent[kTopics];           // le dernier contenu envoyé pour chaque sujet
             std::string lastSample;              // la dernière mesure des courbes déjà connue
             bool sampleKnown = false;            // false : lastSample n'a encore jamais été relevée
+            uint32_t traceSent = 0;              // le numéro du dernier relevé « sous le capot » envoyé
             std::atomic<bool> queued{false};     // true : un passage est déjà demandé, pas la peine d'en empiler
         };
         Channel channel;
@@ -833,6 +945,15 @@ namespace companion::web {
                     channel.sent[topic] = std::move(json);
                 }
             }
+
+            // Le relevé « sous le capot » : plusieurs kilo-octets, fabriqués seulement quand
+            // le modèle vient de répondre (son numéro a changé).
+            const uint32_t trace = channel.source->TraceNumber();
+            if (trace != channel.traceSent)
+            {
+                SendToAll(sockets, clients, Envelope("capot", TraceJson(channel.source)));
+                channel.traceSent = trace;
+            }
         }
 
         // « /ws » : la poignée de main, puis chaque trame reçue de la page.
@@ -937,7 +1058,7 @@ namespace companion::web {
         // pour ses requêtes : six laissent deux ou trois pages vivre ensemble.
         config.max_open_sockets = 6;
         config.lru_purge_enable = true;    // connexions toutes prises : la plus ancienne cède sa place
-        config.max_uri_handlers = 20;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
+        config.max_uri_handlers = 24;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
 
         httpd_handle_t server = nullptr;
         if (httpd_start(&server, &config) != ESP_OK)
@@ -969,6 +1090,9 @@ namespace companion::web {
             {"/api/heure", HTTP_POST, OnTime},
             {"/api/message", HTTP_GET, OnMessagesRead},
             {"/api/message", HTTP_POST, OnMessageWrite},
+            {"/capot", HTTP_GET, OnTracePage},
+            {"/api/capot", HTTP_GET, OnTraceRead},
+            {"/api/capot", HTTP_POST, OnTraceWrite},
             {"/api/sante", HTTP_GET, OnHealth},
         };
         for (const Route& route : routes)

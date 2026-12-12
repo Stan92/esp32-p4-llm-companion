@@ -126,6 +126,55 @@ namespace companion::web {
         BadDrawing, // refusé : le dessin n'a pas la forme attendue, ou il est trop grand
     };
 
+    // ---- « Sous le capot » : le relevé de la dernière réponse du modèle ----
+
+    // Un token que le modèle envisageait, et la probabilité qu'il lui donnait.
+    struct WebTraceCandidate
+    {
+        std::string text;
+        float percent = 0.0f;
+    };
+
+    // Un token écrit par le modèle.
+    struct WebTraceToken
+    {
+        std::string text;            // le token choisi ; vide si "end"
+        bool end = false;            // true : le modèle a choisi de s'arrêter là
+        float percent = 0.0f;        // la probabilité que le modèle lui donnait
+        float millis = 0.0f;         // son temps de calcul
+        int allowed = 0;             // tokens que la grammaire laissait permis à cet endroit
+        WebTraceCandidate best[3];   // les trois favoris du modèle
+    };
+
+    // Un morceau de l'échange : écrit par le code (la demande, le résultat d'un outil) ou
+    // par le modèle (un appel d'outil, la phrase).
+    struct WebTraceStep
+    {
+        bool model = false;
+        std::string text;                    // un morceau du code
+        std::vector<WebTraceToken> tokens;   // un morceau du modèle, token par token
+    };
+
+    struct WebTrace
+    {
+        uint32_t number = 0;         // augmente à chaque réponse : 0 = aucune encore
+        std::string origin;          // « page » : demandée depuis la page ; « carte » sinon
+        std::string request;         // « <intent=meteo> »
+        std::string phrase;          // la phrase du modèle, avec ses marqueurs
+        std::string text;            // la phrase affichée, marqueurs remplacés
+        std::string problem;         // la raison d'un échec ; vide sinon
+        bool success = false;
+        int readTokens = 0;          // tokens lus par le modèle (demande, résultats)
+        int reusedTokens = 0;        // … dont ceux qu'il avait déjà lus à la réponse précédente
+        int writtenTokens = 0;       // tokens écrits par le modèle
+        int modelCalls = 0;          // passages dans le modèle
+        int vocabulary = 0;          // taille du vocabulaire
+        float millis = 0.0f;         // durée de l'échange, outils compris
+        float temperature = 0.0f;    // réglages du tirage
+        float topP = 0.0f;
+        std::vector<WebTraceStep> steps;
+    };
+
     // Ce que le serveur demande au reste du programme. Les méthodes sont appelées
     // depuis la tâche du serveur web : elles doivent rendre des copies.
     class IWebSource
@@ -190,6 +239,13 @@ namespace companion::web {
 
         // Le nombre de messages non lus, et le nombre que la carte accepte de garder.
         virtual void Messages(int& waiting, int& capacity) = 0;
+
+        // « Sous le capot » : le numéro du dernier relevé (pour savoir s'il a changé sans
+        // le recopier), le relevé lui-même, et une demande à poser au modèle (« meteo »,
+        // « parapluie »…). Ask rend false si l'intention est inconnue ou la carte occupée.
+        virtual uint32_t TraceNumber() = 0;
+        virtual void Trace(WebTrace& trace) = 0;
+        virtual bool Ask(const std::string& intent) = 0;
     };
 
     class WebServer
