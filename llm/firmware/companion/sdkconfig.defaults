@@ -74,3 +74,10 @@ CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
 # --- HTTPS (position et meteo) ---
 # La memoire de travail du chiffrement va en PSRAM : la RAM interne est comptee.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# La page web reçoit les changements de la carte par un canal permanent (websocket) :
+# le serveur web doit savoir le tenir. Chaque page ouverte garde alors une connexion :
+# on porte de 10 à 16 le nombre de connexions réseau que la carte peut ouvrir en tout
+# (serveur web, météo, heure, nom « .local »…).
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_LWIP_MAX_SOCKETS=16

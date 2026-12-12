@@ -15,9 +15,13 @@
 //                  requête est une liste « clé=valeur&clé=valeur », comme celle
 //                  d'un formulaire ; seules les clés présentes changent.
 //
-// La page ne contient aucune valeur : son programme (JavaScript) demande
-// /api/etat toutes les dix secondes et remplit les cases. Comparaison C# : une
-// API web minimale, et une page statique qui l'appelle avec fetch.
+// S'y ajoutent /api/wifi, /api/message, /api/heure, et /ws : le canal permanent
+// (websocket) par lequel la carte pousse à la page ce qui change.
+//
+// La page ne contient aucune valeur : son programme (JavaScript) lit ces adresses
+// au chargement et remplit les cases, puis reste branché sur /ws. Comparaison C# :
+// une API web minimale, une page statique qui l'appelle avec fetch, et un canal
+// à la manière de SignalR pour les mises à jour.
 //
 // D'où viennent les données ? Le serveur ne connaît ni le capteur ni le journal.
 // Il les demande à un IWebSource, que le programme principal lui fournit. C'est
@@ -180,6 +184,17 @@ namespace companion::web {
         // s'ouvrir toute seule sur le téléphone qui rejoint ce réseau. false : une
         // adresse inconnue reçoit l'erreur habituelle.
         void SetCaptive(bool captive);
+
+        // Le canal permanent (« /ws », un websocket). Une page ouverte y reste branchée,
+        // et la carte lui POUSSE ce qui change, au lieu d'attendre qu'elle redemande :
+        // les mesures, les réglages, les messages en attente, l'état du Wi-Fi, et chaque
+        // nouveau point des courbes. (En .NET, c'est le rôle de SignalR.)
+        //
+        // Publish est à appeler régulièrement (une fois par seconde) par le programme. Elle
+        // ne fait que réveiller la tâche du serveur, qui compare chaque sujet à ce qu'elle
+        // a envoyé la dernière fois et n'envoie que ce qui a changé. Sans page branchée,
+        // elle ne coûte presque rien. Elle ne bloque pas.
+        void Publish();
 
     private:
         void* server_ = nullptr;         // httpd_handle_t, gardé opaque pour ne pas imposer son en-tête
