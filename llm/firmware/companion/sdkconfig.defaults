@@ -50,7 +50,9 @@ CONFIG_ESP_LVGL_ADAPTER_FREETYPE_MINIMAL_BUILD=y
 CONFIG_ESP_LVGL_ADAPTER_FREETYPE_SMALL_RENDER_POOL=y
 # Mémoire de LVGL : le tas du système (qui déborde en PSRAM pour les gros blocs)
 # au lieu de sa réserve interne de 64 Ko, trop petite pour FreeType.
-CONFIG_LV_USE_CLIB_MALLOC=y
+# La mémoire de l'écran : LVGL appelle nos fonctions (components/ui/lvgl_memory.c), qui
+# prennent tout en PSRAM au lieu de remplir la mémoire interne.
+CONFIG_LV_USE_CUSTOM_MALLOC=y
 # FreeType lit sa police à travers les fichiers de LVGL, et LVGL expose notre police
 # intégrée au firmware comme un fichier d'un disque en mémoire (lettre M = code 77).
 CONFIG_LV_FREETYPE_USE_LVGL_PORT=y
