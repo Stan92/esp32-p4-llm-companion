@@ -2181,6 +2181,9 @@ namespace companion::ui {
         constexpr int kSettingsHeaderY = 10;
         constexpr int kSettingsListY = 56;           // où commence la liste, sous l'en-tête
         constexpr int kSettingsCardY = 4;            // la carte, dans la liste
+        // Les panneaux sans liste (page web, réveil) : leur première carte commence sous
+        // l'en-tête, qui porte le titre et le bouton de fermeture.
+        constexpr int kPanelCardY = 60;
         constexpr int kSettingsBottom = 20;          // marge sous le dernier élément de la liste
         constexpr int kSettingsPad = 14;             // marge intérieure de la carte, à gauche et à droite
         constexpr int kSettingsChip = 34;            // la pastille carrée qui porte l'icône
@@ -2582,7 +2585,7 @@ namespace companion::ui {
         // --- La carte : le code dans son carré blanc, puis l'adresse en clair ---
         lv_obj_t* card = CreateBox(webPanel_, kColorCard, 16);
         lv_obj_set_size(card, kContentWidth, kWebCardHeight);
-        lv_obj_set_pos(card, kMargin, kSettingsCardY);
+        lv_obj_set_pos(card, kMargin, kPanelCardY);
 
         // Un lecteur de code QR veut du sombre sur du clair, avec une marge claire autour.
         lv_obj_t* white = CreateBox(card, 0xFFFFFF, 12);
@@ -2603,7 +2606,7 @@ namespace companion::ui {
         webHint_ = CreateLabel(webPanel_, fontSmall, kColorMuted, "");
         lv_obj_set_width(webHint_, kContentWidth - 48);
         lv_obj_set_style_text_align(webHint_, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_align(webHint_, LV_ALIGN_TOP_MID, 0, kSettingsCardY + kWebCardHeight + 18);
+        lv_obj_align(webHint_, LV_ALIGN_TOP_MID, 0, kPanelCardY + kWebCardHeight + 18);
     }
 
     void CompanionScreen::OnWebRowClicked(lv_event_t* event)
@@ -2816,7 +2819,7 @@ namespace companion::ui {
         constexpr int kAlarmDigitsHeight = 56;
         constexpr int kAlarmColumnGap = 24;       // l'écart entre les deux colonnes, où se loge le « : »
         constexpr int kAlarmMinuteStep = 5;       // les minutes avancent de cinq en cinq
-        constexpr int kAlarmOptionsY = kSettingsCardY + kAlarmTimeCardHeight + 10;
+        constexpr int kAlarmOptionsY = kPanelCardY + kAlarmTimeCardHeight + 10;
         constexpr int kAlarmSwitchRow = 58;
         constexpr int kAlarmDay = 32;             // diamètre d'une pastille de jour
         constexpr int kAlarmDayPitch = 39;        // d'une pastille à la suivante
@@ -2906,7 +2909,7 @@ namespace companion::ui {
         // --- La carte de l'heure : deux colonnes de part et d'autre du « : » ---
         lv_obj_t* timeCard = CreateBox(alarm_, kColorCard, 16);
         lv_obj_set_size(timeCard, kContentWidth, kAlarmTimeCardHeight);
-        lv_obj_set_pos(timeCard, kMargin, kSettingsCardY);
+        lv_obj_set_pos(timeCard, kMargin, kPanelCardY);
 
         const int hourX = kContentWidth / 2 - kAlarmColumnGap / 2 - kAlarmColumnWidth;
         const int minuteX = kContentWidth / 2 + kAlarmColumnGap / 2;
