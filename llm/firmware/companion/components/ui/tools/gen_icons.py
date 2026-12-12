@@ -237,6 +237,14 @@ def globe(c):
     c.arc(4.97, 12, 11.03, -50.4, 50.4)
 
 
+def person(c):
+    # Une silhouette qui marche : le détecteur de mouvement.
+    c.dot(12, 4.5, r=2.4)
+    c.line(12, 9, 12, 14.5)
+    c.line(7.5, 12.5, 12, 9.5, 16.5, 12.5)
+    c.line(8.5, 20.5, 12, 14.5, 15.5, 20.5)
+
+
 def chevron(c):
     # Une pointe vers la droite : « toucher pour passer à la valeur suivante ».
     c.line(9, 5, 16, 12, 9, 19)
@@ -260,6 +268,7 @@ ICONS = [
     ('Moon', moon, 18),
     ('Screen', screen, 18),
     ('Globe', globe, 18),
+    ('Person', person, 18),
     ('Chevron', chevron, 12),
     # Le panneau des prévisions : le temps de chaque jour, dans l'ordre des six mots
     # de météo (soleil, nuages, pluie, neige, orage, brouillard), puis le baromètre.

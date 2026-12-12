@@ -270,6 +270,7 @@ namespace companion::ui {
             int idleSeconds = 60;   // délai avant l'horloge de veille ; 0 = jamais
             bool autoStandby = true;   // la veille automatique de l'écran (atténuation, puis extinction)
             int offSeconds = 15 * 60;  // délai avant l'extinction de l'écran ; 0 = jamais (il reste atténué)
+            bool wakeOnMotion = true;  // le détecteur de mouvement rallume l'écran et le garde allumé
         };
 
         // ---- Le réveil ----
@@ -582,12 +583,15 @@ namespace companion::ui {
         lv_obj_t* offText_ = nullptr;           // le mot « Écran éteint après »
         lv_obj_t* offButton_ = nullptr;         // son bouton
         lv_obj_t* offValue_ = nullptr;          // la durée écrite dessus
+        lv_obj_t* motionText_ = nullptr;        // les mots « Réveil au mouvement »
+        lv_obj_t* motionSwitch_ = nullptr;      // leur interrupteur
         // Les valeurs en cours : écrites par la tâche de LVGL, lues par celle du LLM.
         std::atomic<int> settingVolume_{60};
         std::atomic<int> settingBrightness_{80};
         std::atomic<int> settingIdleSeconds_{60};
         std::atomic<bool> settingAutoStandby_{true};
         std::atomic<int> settingOffSeconds_{15 * 60};
+        std::atomic<bool> settingWakeOnMotion_{true};
         ValueHandler volumeHandler_ = nullptr;
         TileHandler settingsHandler_ = nullptr;
         int settingsIndex_ = 0;
@@ -597,6 +601,7 @@ namespace companion::ui {
         static void OnIdleChoiceClicked(lv_event_t* event);
         static void OnStandbySwitchChanged(lv_event_t* event);
         static void OnOffChoiceClicked(lv_event_t* event);
+        static void OnMotionSwitchChanged(lv_event_t* event);
         static void OnSettingsCloseClicked(lv_event_t* event);
         void CreateSettings();
 

@@ -57,6 +57,7 @@
 #include "SoundService.h"       // Composant "audio" : les sons du haut-parleur
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
+#include "MotionSensor.h"       // Composant "sensors" : le détecteur de mouvement infrarouge
 #include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
 #include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
@@ -310,6 +311,24 @@ static bool capteurPresent = false;
 static bool mesureConnue = false;   // true dès que le capteur a donné une première mesure
 static companion::tools::EnvironmentTool vraiAir(ambiance);
 static companion::tools::PressureTool vraiPression(ambiance);   // get_pressure : le baromètre
+
+// Le détecteur de mouvement infrarouge (type AM312), facultatif. Il se branche sur le
+// connecteur à broches de la carte : alimentation sur la broche 1 (3,3 volts), masse sur
+// la broche 3, signal sur la broche 9, qui est le GPIO2. Sans détecteur, la broche reste
+// à l'état bas et la carte ne voit jamais de mouvement.
+//
+// Son rôle : tant que quelqu'un bouge devant lui, l'écran ne s'endort pas ; s'il dort, un
+// mouvement le rallume (réglage « Réveil au mouvement »). Un mouvement n'est pas une
+// demande : l'horloge de veille apparaît quand même, mais à pleine luminosité.
+static constexpr int kBrocheMouvement = 2;
+static companion::sensors::MotionSensor mouvement;
+
+// Pendant la première minute, le détecteur se stabilise et se déclenche tout seul : ce
+// qu'il dit n'est pas écouté.
+static constexpr int64_t kMouvementStabilisationUs = 60 * 1000000LL;
+
+// L'instant du dernier mouvement vu, en microsecondes depuis le démarrage ; -1 = aucun.
+static int64_t dernierMouvementUs = -1;
 
 // L'historique des mesures, pour les courbes : une mesure toutes les 5 minutes (toutes les
 // 10 secondes pendant l'essai du capteur). Il vit en mémoire vive.
@@ -1543,7 +1562,8 @@ static void AfficherVeille()
 // L'écran montre le panneau et retient ce que le doigt choisit ; ici, on applique ces
 // choix et on les garde en mémoire permanente (NVS, espace "companion") :
 //   set_vol (0 à 100), set_bri (10 à 100), set_idle (secondes ; 0 = jamais),
-//   set_auto (1 = veille automatique de l'écran), set_off (secondes ; 0 = jamais éteint).
+//   set_auto (1 = veille automatique de l'écran), set_off (secondes ; 0 = jamais éteint),
+//   set_move (1 = le détecteur de mouvement rallume l'écran).
 // ---------------------------------------------------------------------------
 static companion::ui::CompanionScreen::Settings reglages;   // les réglages en vigueur
 static bool reglagesOuverts = false;                        // true : le panneau est à l'écran
@@ -1588,13 +1608,18 @@ static void ChargerReglages()
         {
             reglages.offSeconds = std::max<int>(valeur, 0);
         }
+        if (nvs_get_i32(memoire, "set_move", &valeur) == ESP_OK)
+        {
+            reglages.wakeOnMotion = valeur != 0;
+        }
 
         nvs_close(memoire);
     }
 
     AppliquerReglages();
-    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s\n", reglages.volume,
-           reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0, reglages.offSeconds);
+    printf("REGLAGES|charges|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s|mouvement %d\n",
+           reglages.volume, reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0,
+           reglages.offSeconds, reglages.wakeOnMotion ? 1 : 0);
 }
 
 // Tâche LVGL : le doigt vient de lâcher le curseur du volume. On applique le volume et on
@@ -1624,13 +1649,15 @@ static void EnregistrerReglages()
         nvs_set_i32(memoire, "set_idle", reglages.idleSeconds);
         nvs_set_i32(memoire, "set_auto", reglages.autoStandby ? 1 : 0);
         nvs_set_i32(memoire, "set_off", reglages.offSeconds);
+        nvs_set_i32(memoire, "set_move", reglages.wakeOnMotion ? 1 : 0);
         nvs_commit(memoire);
         nvs_close(memoire);
     }
 
     PublierReglagesWeb();
-    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s\n", reglages.volume,
-           reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0, reglages.offSeconds);
+    printf("REGLAGES|enregistres|volume %d|luminosite %d|veille %d s|veille auto %d|extinction %d s|mouvement %d\n",
+           reglages.volume, reglages.brightness, reglages.idleSeconds, reglages.autoStandby ? 1 : 0,
+           reglages.offSeconds, reglages.wakeOnMotion ? 1 : 0);
 }
 
 static void OuvrirReglages()
@@ -1656,7 +1683,7 @@ static void FermerReglages()
     const companion::ui::CompanionScreen::Settings choisis = ecran.CurrentSettings();
     const bool change = choisis.volume != reglages.volume || choisis.brightness != reglages.brightness ||
                         choisis.idleSeconds != reglages.idleSeconds || choisis.autoStandby != reglages.autoStandby ||
-                        choisis.offSeconds != reglages.offSeconds;
+                        choisis.offSeconds != reglages.offSeconds || choisis.wakeOnMotion != reglages.wakeOnMotion;
     reglages = choisis;
     AppliquerReglages();
     if (!change)
@@ -1669,10 +1696,33 @@ static void FermerReglages()
 
 // ---------------------------------------------------------------------------
 // L'économie d'écran, appelée une fois par seconde : compare le temps passé sans demande
-// aux délais des réglages et atténue, éteint ou rallume l'écran. Voir NiveauEcran.
+// ni mouvement aux délais des réglages et atténue, éteint ou rallume l'écran. Voir
+// NiveauEcran.
 // ---------------------------------------------------------------------------
 static void SuivreSommeilEcran()
 {
+    // 0. Le détecteur de mouvement. Poll() est appelé à chaque passage, même si sa réponse
+    //    n'est pas écoutée : c'est lui qui remet le drapeau à zéro. Le détecteur tient son
+    //    signal plusieurs secondes et le relance tant que l'on bouge : pour ne pas remplir
+    //    les logs, une ligne n'est écrite qu'au premier mouvement après 10 secondes de calme.
+    const int64_t maintenant = esp_timer_get_time();
+    if (mouvement.Poll() && maintenant >= kMouvementStabilisationUs)
+    {
+        if (dernierMouvementUs < 0 || maintenant - dernierMouvementUs > 10 * 1000000LL)
+        {
+            printf("MOUVEMENT|vu|%d s sans demande\n", secondesSansDemande);
+        }
+        dernierMouvementUs = maintenant;
+    }
+
+    // Le temps écoulé depuis le dernier signe de vie : une demande, ou un mouvement si le
+    // réglage « Réveil au mouvement » est en service. C'est lui que l'on compare aux délais.
+    int inactivite = secondesSansDemande;
+    if (reglages.wakeOnMotion && dernierMouvementUs >= 0)
+    {
+        inactivite = std::min(inactivite, static_cast<int>((maintenant - dernierMouvementUs) / 1000000));
+    }
+
     // 1. Un doigt a rallumé l'écran : l'écran a réagi tout seul, sans attendre cette
     //    tâche. On se remet d'accord avec lui et on repart pour un tour.
     if (niveauEcran != NiveauEcran::Normal && !ecran.InStandby())
@@ -1694,11 +1744,11 @@ static void SuivreSommeilEcran()
         const int horlogeApres = SommeilApresSecondes();
         const int attenuationApres =
             horlogeApres > 0 ? horlogeApres + kAttenuationApresHorloge : kAttenuationSansHorloge;
-        if (reglages.offSeconds > 0 && secondesSansDemande >= reglages.offSeconds)
+        if (reglages.offSeconds > 0 && inactivite >= reglages.offSeconds)
         {
             voulu = NiveauEcran::Eteint;
         }
-        else if (secondesSansDemande >= attenuationApres)
+        else if (inactivite >= attenuationApres)
         {
             voulu = NiveauEcran::Attenue;
         }
@@ -1711,8 +1761,15 @@ static void SuivreSommeilEcran()
 
     if (voulu == NiveauEcran::Normal)
     {
+        // Un mouvement vient de rallumer l'écran (ou un Pomodoro a commencé). Si la carte
+        // est en veille, l'horloge avait pu être retirée à l'extinction : on la remet tout
+        // de suite, pour ne pas montrer les tuiles pendant une seconde.
         niveauEcran = NiveauEcran::Normal;
         ecran.LeaveStandby();
+        if (enVeille)
+        {
+            AfficherVeille();
+        }
         printf("SOMMEIL|ecran rallume\n");
         return;
     }
@@ -1729,8 +1786,8 @@ static void SuivreSommeilEcran()
     }
 
     ecran.EnterStandby(voulu == NiveauEcran::Eteint, SurReveil, kDemandeReveil);
-    printf("SOMMEIL|ecran %s|%d s sans demande\n", voulu == NiveauEcran::Eteint ? "eteint" : "attenue",
-           secondesSansDemande);
+    printf("SOMMEIL|ecran %s|%d s sans demande|%d s sans signe de vie\n",
+           voulu == NiveauEcran::Eteint ? "eteint" : "attenue", secondesSansDemande, inactivite);
 }
 
 // ---------------------------------------------------------------------------
@@ -3512,6 +3569,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
     // Le capteur d'ambiance, sur le bus I2C de la carte (celui du tactile). S'il est absent,
     // la carte continue : la tuile Air le dira.
     capteurPresent = ambiance.Init(bsp_i2c_get_handle());
+
+    // Le détecteur de mouvement : la broche est préparée même s'il n'est pas branché.
+    printf("MOUVEMENT|broche %d|%s\n", kBrocheMouvement, mouvement.Init(kBrocheMouvement) ? "prete" : "echec");
     if (capteurPresent)
     {
         // Une première mesure tout de suite, pour que la phrase d'accueil ait des valeurs :
