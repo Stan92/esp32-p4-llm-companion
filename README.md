@@ -68,9 +68,11 @@ La carte parle aussi **sans qu'on la touche**. Elle se pose alors elle-même la 
 
 Une demande type : la tuile envoie `<intent=sortie>`, le modèle écrit `<call>get_weather()`, le code exécute l'outil et ajoute `<result>meteo=pluie;temp_ext=9>`, puis le modèle écrit la phrase : « Il pleut et il fait 9 degrés : prends un parapluie ! ». Environ 0,6 seconde sur la carte.
 
+Cet échange se regarde en vrai : la page **« Sous le capot »** (`http://compagnon-xxxx.local/capot`, ou le bouton « Regarder » de la page web) montre la dernière réponse du modèle token par token. On y voit ce que le code a écrit et ce que le modèle a écrit, les trois tokens que le modèle préférait à chaque pas avec leur probabilité, le temps de calcul de chacun, les endroits où la grammaire des appels d'outils ne laissait qu'un choix, et le passage des marqueurs (`<TEMP_EXT>`) à la phrase affichée. Huit boutons posent une demande au modèle ; la carte répond sur son écran, et la page reçoit le détail. Les réponses que la carte donne d'elle-même (une tuile touchée, une alerte) s'y affichent aussi.
+
 ## Les écrans
 
-Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vraies mesures et les phrases du modèle ; les deux dernières montrent la page web servie par la carte, vue dans un navigateur :
+Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vraies mesures et les phrases du modèle ; les images « Page web » montrent les pages servies par la carte, vues dans un navigateur :
 
 <table>
 <tr>
@@ -96,6 +98,9 @@ Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vrai
 <td align="center"><img src="images/page-web-reglages.png" width="200" alt="Page web : réveil et réglages"><br>Page web : réveil et réglages</td>
 <td align="center"><img src="images/page-web-dessin.png" width="200" alt="Page web : un dessin à envoyer"><br>Page web : un dessin à envoyer</td>
 <td align="center"><img src="images/dessin.png" width="200" alt="Le dessin, rejoué trait par trait sur la carte"><br>Le dessin, rejoué trait par trait sur la carte</td>
+</tr>
+<tr>
+<td align="center"><img src="images/page-web-capot.png" width="200" alt="Page web : sous le capot, le modèle token par token"><br>Page web : sous le capot, le modèle token par token</td>
 </tr>
 </table>
 

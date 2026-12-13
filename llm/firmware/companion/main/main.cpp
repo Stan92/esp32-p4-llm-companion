@@ -163,6 +163,9 @@ static constexpr int kDemandeAlarmeReport = -25;
 static constexpr int kDemandeMessageArrive = -31;
 static constexpr int kDemandeMessageVu = -32;
 
+// La page « sous le capot » pose une demande au modèle (laquelle : voir intentionCapot).
+static constexpr int kDemandeCapot = -41;
+
 // Un cas du contrôle de démarrage : la demande à donner au modèle, et ce que les FAUX outils
 // rendront s'il les appelle. (Les tuiles, elles, n'utilisent que de vrais outils.)
 struct Scenario
@@ -524,6 +527,11 @@ public:
         std::lock_guard<std::mutex> verrou(verrouEtat);
         wifi = etatWifiWeb;
     }
+
+    // « Sous le capot » : écrites plus bas, avec le relevé.
+    uint32_t TraceNumber() override;
+    void Trace(companion::web::WebTrace& trace) override;
+    bool Ask(const std::string& intent) override;
 
     // La recherche des réseaux se fait ici même, dans la tâche du serveur web : elle
     // dure deux à trois secondes, que la tâche principale n'a pas à attendre.
@@ -1293,6 +1301,204 @@ static void ApresConnexion()
 }
 
 // ---------------------------------------------------------------------------
+// « Sous le capot » : le relevé de la dernière réponse du modèle, pour la page web.
+//
+// Pendant chaque réponse, le moteur note les tokens qu'il écrit (ses trois favoris, leur
+// probabilité, le temps de calcul). À la fin, ce relevé est mis en forme avec le reste de
+// l'échange (la demande, les résultats des outils) et gardé pour la page « /capot ».
+// Noter ne change rien à la réponse : le moteur calcule ses probabilités sur une copie.
+// ---------------------------------------------------------------------------
+static constexpr float kTemperature = 0.8f;   // les réglages du tirage, pour toutes les réponses
+static constexpr float kTopP = 0.9f;
+
+static LlmEngine* moteurReleve = nullptr;                       // le moteur des tuiles, une fois chargé
+static std::vector<companion::llm::TokenTrace> releveTokens;    // rempli par le moteur (tâche du LLM seulement)
+static companion::web::WebTrace releveWeb;                      // le dernier relevé mis en forme (sous verrouEtat)
+static std::atomic<uint32_t> numeroReleve{0};
+static bool demandeDeLaPage = false;                            // true pendant une demande posée par la page
+
+// Les demandes que la page peut poser : le nom de l'intention, et la tuile dont la réponse
+// prend la légende (la scène animée pour la météo). Mêmes noms que les boutons de capot.html.
+struct IntentionCapot
+{
+    const char* nom;
+    int tuile;
+};
+static constexpr IntentionCapot kIntentionsCapot[] = {
+    {"air_etat", kTuileAir},   {"air_conseil", kTuileAir},  {"aerer", kTuileAir},
+    {"meteo", kTuileMeteo},    {"sortie", kTuileMeteo},     {"prevision", kAucuneTuile},
+    {"parapluie", kAucuneTuile}, {"barometre", kAucuneTuile},
+};
+static std::atomic<int> intentionCapot{0};   // la demande choisie par la page, pour la tâche du LLM
+
+// Le texte d'un token tel qu'on peut l'écrire dans la page. Un token est une suite
+// d'octets : il peut être la MOITIÉ d'une lettre accentuée (deux octets en UTF-8), ou un
+// caractère de commande. Ces cas-là sont écrits sous forme de code, « 0xC3 ».
+static std::string TexteToken(const std::string& brut)
+{
+    bool lisible = !brut.empty();
+    for (size_t i = 0; i < brut.size() && lisible;)
+    {
+        const auto octet = static_cast<unsigned char>(brut[i]);
+        // Le premier octet d'un caractère dit combien d'octets le composent.
+        const size_t longueur = octet < 0x80 ? 1 : (octet & 0xE0) == 0xC0 ? 2 : (octet & 0xF0) == 0xE0 ? 3 :
+                                (octet & 0xF8) == 0xF0 ? 4 : 0;
+        lisible = longueur != 0 && i + longueur <= brut.size() && octet >= 0x20;
+        for (size_t suite = 1; suite < longueur && lisible; suite++)
+        {
+            lisible = (static_cast<unsigned char>(brut[i + suite]) & 0xC0) == 0x80;
+        }
+        i += longueur;
+    }
+    if (lisible)
+    {
+        return brut;
+    }
+
+    std::string codes;
+    for (const char c : brut)
+    {
+        char code[8];
+        snprintf(code, sizeof(code), "%s0x%02X", codes.empty() ? "" : " ", static_cast<unsigned>(static_cast<unsigned char>(c)));
+        codes += code;
+    }
+    return codes;
+}
+
+// Met en forme le relevé d'un échange terminé et le range pour la page.
+static void PublierReleve(const std::string& demande, const AgentAnswer& reponse, float millisecondes)
+{
+    const companion::llm::BpeTokenizer& vocabulaire = moteurReleve->Tokenizer();
+    const companion::llm::GenerationStats& mesures = moteurReleve->LastStats();
+
+    companion::web::WebTrace releve;
+    releve.origin = demandeDeLaPage ? "page" : "carte";
+    releve.request = demande;
+    releve.phrase = reponse.phrase;
+    releve.text = reponse.text;
+    releve.problem = reponse.problem;
+    releve.success = reponse.success;
+    releve.readTokens = mesures.promptTokens;
+    releve.reusedTokens = mesures.reusedTokens;
+    releve.writtenTokens = mesures.generatedTokens;
+    releve.modelCalls = mesures.modelCalls;
+    releve.vocabulary = vocabulaire.VocabSize();
+    releve.millis = millisecondes;
+    releve.temperature = kTemperature;
+    releve.topP = kTopP;
+
+    // L'échange, dans l'ordre : la demande (écrite par le code), puis à chaque tour ce que
+    // le modèle a écrit, suivi du résultat de l'outil qu'il a appelé (écrit par le code).
+    releve.steps.push_back({false, demande, {}});
+    const int tours = releveTokens.empty() ? 0 : releveTokens.back().step + 1;
+    for (int tour = 0; tour < tours; tour++)
+    {
+        companion::web::WebTraceStep& etape = releve.steps.emplace_back();
+        etape.model = true;
+        for (const companion::llm::TokenTrace& note : releveTokens)
+        {
+            if (note.step != tour)
+            {
+                continue;
+            }
+
+            companion::web::WebTraceToken& token = etape.tokens.emplace_back();
+            token.end = note.token == companion::llm::BpeTokenizer::kBosToken;
+            token.text = token.end ? "" : TexteToken(vocabulaire.TokenText(note.token));
+            token.percent = note.probability * 100.0f;
+            token.millis = note.micros / 1000.0f;
+            token.allowed = note.allowed;
+            for (int i = 0; i < 3; i++)
+            {
+                const int favori = note.best[i].token;
+                token.best[i].text = favori < 0 ? "" : favori == companion::llm::BpeTokenizer::kBosToken
+                                         ? "(fin)" : TexteToken(vocabulaire.TokenText(favori));
+                token.best[i].percent = note.best[i].probability * 100.0f;
+            }
+        }
+
+        if (tour < static_cast<int>(reponse.calls.size()))
+        {
+            releve.steps.push_back({false, reponse.calls[static_cast<size_t>(tour)].result + ">", {}});
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        releve.number = numeroReleve.load() + 1;
+        releveWeb = std::move(releve);
+    }
+    numeroReleve++;
+}
+
+// Une demande de la page à laquelle le CODE a répondu seul, sans appeler le modèle (pas de
+// Wi-Fi pour les prévisions, baromètre sans tendance). La page reçoit un relevé sans token,
+// qui porte la phrase du code : elle n'attend pas une réponse qui ne viendra pas.
+static void PublierEmpechement(const std::string& demande, const char* phrase)
+{
+    companion::web::WebTrace releve;
+    releve.origin = "page";
+    releve.request = demande;
+    releve.problem = phrase;
+    releve.vocabulary = moteurReleve != nullptr ? moteurReleve->Tokenizer().VocabSize() : 0;
+    releve.temperature = kTemperature;
+    releve.topP = kTopP;
+    releve.steps.push_back({false, demande, {}});
+
+    {
+        std::lock_guard<std::mutex> verrou(verrouEtat);
+        releve.number = numeroReleve.load() + 1;
+        releveWeb = std::move(releve);
+    }
+    numeroReleve++;
+}
+
+// Pose une demande au modèle, en relevant son travail pour la page « sous le capot ».
+static AgentAnswer LancerAgent(AgentRuntime& agent, const std::string& demande, uint64_t graine)
+{
+    if (moteurReleve == nullptr)
+    {
+        return agent.Run(demande, kTemperature, kTopP, graine);
+    }
+
+    releveTokens.clear();
+    moteurReleve->SetTrace(&releveTokens);
+    const int64_t debut = esp_timer_get_time();
+    AgentAnswer reponse = agent.Run(demande, kTemperature, kTopP, graine);
+    const float millisecondes = (esp_timer_get_time() - debut) / 1000.0f;
+    moteurReleve->SetTrace(nullptr);
+    PublierReleve(demande, reponse, millisecondes);
+    return reponse;
+}
+
+uint32_t SourceWeb::TraceNumber()
+{
+    return numeroReleve.load();
+}
+
+void SourceWeb::Trace(companion::web::WebTrace& trace)
+{
+    std::lock_guard<std::mutex> verrou(verrouEtat);
+    trace = releveWeb;
+}
+
+// Tâche du SERVEUR WEB : la page pose une demande. On retient laquelle, puis on dépose une
+// demande dans la file, comme le ferait une tuile : c'est la tâche du LLM qui la traitera.
+bool SourceWeb::Ask(const std::string& intent)
+{
+    for (size_t i = 0; i < std::size(kIntentionsCapot); i++)
+    {
+        if (intent == kIntentionsCapot[i].nom)
+        {
+            intentionCapot.store(static_cast<int>(i));
+            return DeposerDemande(kDemandeCapot);
+        }
+    }
+
+    return false;   // intention inconnue
+}
+
+// ---------------------------------------------------------------------------
 //   discret : true pour une demande que personne n'a faite (rafraîchissement de la météo).
 //             L'écran ne passe pas en « réflexion », et en cas d'échec rien ne change.
 static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::string& demande, int64_t instantDepot,
@@ -1311,7 +1517,7 @@ static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::st
     const uint64_t graine = static_cast<uint64_t>(debut) | 1;
     const int echecsMeteoAvant = meteo.Failures();
     const int echecsCapteurAvant = ambiance.Failures();
-    const AgentAnswer reponse = agent.Run(demande, /*temperature*/ 0.8f, /*topP*/ 0.9f, graine);
+    const AgentAnswer reponse = LancerAgent(agent, demande, graine);
 
     // En cas d'échec (appel impossible, phrase refusée, réponse coupée) : phrase de secours.
     // Cas particulier : la météo a manqué pendant cette demande. On le dit clairement,
@@ -2062,7 +2268,7 @@ static void AfficherPrevisions(AgentRuntime& agent)
     const int sujet = ouvertures++ % sujets;
     const char* demande = sujet == 0 ? "<intent=prevision>" : sujet == 1 ? "<intent=parapluie>" : "<intent=barometre>";
     const uint64_t graine = static_cast<uint64_t>(esp_timer_get_time()) | 1;
-    const AgentAnswer commentaire = agent.Run(demande, /*temperature*/ 0.8f, /*topP*/ 0.9f, graine);
+    const AgentAnswer commentaire = LancerAgent(agent, demande, graine);
     if (!commentaire.success)
     {
         ESP_LOGW(TAG, "Commentaire des previsions refuse : %s", commentaire.problem.c_str());
@@ -3834,6 +4040,55 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
         return;
     }
 
+    if (demande.tuile == kDemandeCapot)
+    {
+        // La page « sous le capot » pose une demande : même traitement qu'une tuile, avec
+        // la légende de la tuile qui y correspond (aucune pour les prévisions).
+        const IntentionCapot& choix = kIntentionsCapot[intentionCapot.load()];
+        const std::string nom = choix.nom;
+        tuileAffichee = choix.tuile;
+
+        // Deux cas où le modèle appellerait un outil qui n'a rien à rendre : le code le dit
+        // lui-même, par une phrase, sans déranger le modèle.
+        //  - « demain » et « parapluie » relisent les prévisions déjà obtenues : on les
+        //    demande d'abord (une à deux secondes la première fois) ;
+        //  - le baromètre ne connaît sa tendance qu'après une heure de mesures.
+        const char* empechement = nullptr;
+        if (nom == "prevision" || nom == "parapluie")
+        {
+            ecran.SetBusy(true);
+            companion::wifi::Forecast previsions;
+            if (!reseau.IsConnected())
+            {
+                empechement = "Il me faut le Wi-Fi pour les pr\xC3\xA9visions.";
+            }
+            else if (!meteo.GetForecast(previsions))
+            {
+                empechement = "Je n'arrive pas \xC3\xA0 obtenir les pr\xC3\xA9visions.";
+            }
+        }
+        else if (nom == "barometre" &&
+                 ambiance.Barometer().Tendency() == companion::sensors::PressureTendency::Unknown)
+        {
+            empechement = "Il me faut une heure de mesures pour conna\xC3\xAEtre la tendance du barom\xC3\xA8tre.";
+        }
+        if (empechement != nullptr)
+        {
+            PublierEmpechement(std::string("<intent=") + choix.nom + ">", empechement);
+            ecran.ShowPhrase(empechement);
+            ecran.ShowCaption("");
+            ecran.SetSelectedTile(tuileAffichee);
+            ecran.SetBusy(false);
+            return;
+        }
+
+        demandeAffichee = std::string("<intent=") + choix.nom + ">";
+        demandeDeLaPage = true;
+        TraiterDemande(moteur, agent, demandeAffichee, demande.instantMicros);
+        demandeDeLaPage = false;
+        return;
+    }
+
     // La tuile et la demande sont retenues AVANT le traitement : la légende en dépend.
     // (La demande d'accueil, numéro -1, parle de l'air : elle prend la légende de cette tuile.)
     tuileAffichee = demande.tuile == kDemandeAccueil ? kTuileAir : demande.tuile;
@@ -4242,6 +4497,7 @@ static void TacheLlm(void* /*parametre inutilise*/)
     // pour de bon. (Le contrôle de démarrage, lui, garde des faux outils : il lui faut des
     // valeurs connues d'avance pour être comparé au PC.)
     AgentRuntime agent(*moteur, kOutilsReels);
+    moteurReleve = moteur.get();   // à partir d'ici, chaque réponse est relevée pour la page web
 
     if (kEssaiOutils)
     {

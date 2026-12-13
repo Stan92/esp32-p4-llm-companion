@@ -1,0 +1,381 @@
+<!doctype html>
+<!--
+  « Sous le capot » : la page qui montre le travail du modèle de langage de la carte.
+
+  Le modèle n'écrit pas des phrases toutes faites : il écrit un TOKEN à la fois (un petit
+  morceau de texte), en choisissant parmi les 512 de son vocabulaire d'après une
+  probabilité qu'il calcule pour chacun. Cette page montre, pour la dernière réponse :
+    - l'échange complet, en distinguant ce que le CODE a écrit (la demande, le résultat
+      d'un outil) de ce que le MODÈLE a écrit (l'appel d'un outil, la phrase) ;
+    - pour chaque token du modèle : ses trois favoris, leur probabilité, le temps de calcul,
+      et le nombre de tokens que la grammaire des appels d'outils laissait permis ;
+    - le passage de la phrase du modèle, qui contient des marqueurs, à la phrase affichée.
+
+    /api/capot   lue : le relevé de la dernière réponse ; écrite (« demande=meteo ») :
+                 pose une demande au modèle, qui répond aussi sur l'écran de la carte
+    /ws          le canal permanent : la carte y pousse chaque nouveau relevé (sujet « capot »)
+
+  Les boutons portent les noms d'intention que la carte accepte (kIntentionsCapot, dans
+  main.cpp) : en ajouter un se fait des deux côtés.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sous le capot</title>
+<!-- Une icône vide : sans cette ligne, le navigateur demanderait /favicon.ico à la carte. -->
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --fond: #0E141B; --carte: #16202A; --tuile: #1D2B38; --texte: #EEF2F5; --gris: #9FB0BD;
+    --bleu: #7CC4F0; --ambre: #FFC857; --vert: #5BD08A; --rouge: #FF8A7A; --violet: #C9A0F5; --grille: #24323F;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { max-width: 100%; overflow-x: hidden; }
+  body { margin: 0; background: var(--fond); color: var(--texte);
+         font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .pile { display: flex; flex-direction: column; gap: 14px; }   /* les cartes du relevé, les unes sous les autres */
+  main { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 760px; margin: 0 auto;
+         padding: 20px 16px 28px; overflow-x: hidden; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 24px; font-weight: 600; }
+  h2 { margin: 10px 0 0; font-size: 17px; font-weight: 600; }
+  a { color: var(--bleu); }
+  .discret { font-size: 13px; color: var(--gris); line-height: 1.45; }
+  .carte { background: var(--carte); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column;
+           gap: 10px; min-width: 0; max-width: 100%; overflow: hidden; }
+  .retour { height: 30px; padding: 0 12px; border-radius: 15px; background: var(--tuile); font-size: 13px;
+            display: flex; align-items: center; text-decoration: none; color: var(--texte); }
+  code, .mono { font-family: ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace; }
+
+  /* Les demandes à poser. */
+  .demandes { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+  .demande { height: 40px; padding: 0 10px; border: 0; border-radius: 12px; background: var(--tuile); color: var(--texte);
+             font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .demande:hover { background: #2C4358; }
+  .demande:disabled { color: var(--gris); cursor: default; background: var(--tuile); }
+
+  /* La réponse et ses chiffres. */
+  #phrase { font-size: 20px; font-weight: 500; line-height: 1.35; }
+  #phrase.echec { color: var(--rouge); }
+  .chiffres { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+  .chiffre { background: var(--tuile); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .chiffre b { font-size: 18px; font-weight: 600; }
+
+  /* L'échange : des morceaux à la suite. Ceux du code sont gris ; ceux du modèle prennent
+     une couleur selon l'assurance qu'il avait en les écrivant. */
+  #echange { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .morceau { font-size: 14px; line-height: 20px; padding: 3px 6px; border-radius: 6px; white-space: pre-wrap;
+             word-break: break-all; border-bottom: 2px solid transparent; }
+  .morceau.code { background: var(--tuile); color: var(--gris); }
+  .morceau.sur { background: rgba(91, 208, 138, .16); border-color: var(--vert); }
+  .morceau.moyen { background: rgba(255, 200, 87, .16); border-color: var(--ambre); }
+  .morceau.hesitant { background: rgba(255, 138, 122, .18); border-color: var(--rouge); }
+  .morceau.fin { background: none; color: var(--gris); border: 1px dashed var(--gris); }
+  button.morceau { font-family: ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace; color: var(--texte);
+                   border-top: 0; border-left: 0; border-right: 0; cursor: pointer; }
+  button.morceau.impose { border-bottom-style: dotted; }
+  .legende { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .legende span { display: flex; align-items: center; gap: 6px; }
+  .legende i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+  /* Token par token. */
+  .tour { font-size: 13px; color: var(--gris); padding: 8px 0 2px; border-top: 1px solid var(--grille); word-break: break-all; }
+  .tour:first-child { border-top: 0; padding-top: 0; }
+  .rang { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 4px 10px; align-items: start;
+          padding: 6px 6px; border-radius: 8px; }
+  .rang.vise { background: var(--tuile); }
+  .rang .choisi { font-size: 14px; white-space: pre-wrap; word-break: break-all; padding: 2px 6px; border-radius: 6px;
+                  background: var(--tuile); justify-self: start; max-width: 100%; }
+  .rang .gauche { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-width: 0; }
+  .rang .temps { font-size: 12px; color: var(--gris); padding-left: 6px; }
+  .favoris { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .favori { display: grid; grid-template-columns: 72px minmax(0, 1fr) 46px; gap: 6px; align-items: center; font-size: 12px; }
+  .favori .nom { white-space: pre; overflow: hidden; text-overflow: ellipsis; color: var(--gris); }
+  .favori.pris .nom { color: var(--texte); font-weight: 600; }
+  .favori .barre { height: 6px; border-radius: 3px; background: var(--grille); overflow: hidden; }
+  .favori .barre i { display: block; height: 100%; border-radius: 3px; background: var(--gris); }
+  .favori.pris .barre i { background: var(--bleu); }
+  .favori .part { text-align: right; color: var(--gris); }
+  .note { grid-column: 2; font-size: 12px; color: var(--violet); }
+
+  details summary { cursor: pointer; font-size: 15px; font-weight: 500; }
+  details[open] summary { margin-bottom: 10px; }
+  details p { margin: 0 0 8px; font-size: 14px; line-height: 1.5; color: var(--gris); }
+  details b { color: var(--texte); font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--bleu); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Sous le capot</h1>
+      <span class="discret">Ce que le modèle de la carte écrit, token par token.</span>
+    </div>
+    <a class="retour" href="/">← La carte</a>
+  </header>
+
+  <h2>Poser une demande</h2>
+  <div class="carte">
+    <div class="demandes" id="demandes">
+      <button class="demande" data-demande="air_etat">L'air de la pièce</button>
+      <button class="demande" data-demande="air_conseil">Un conseil</button>
+      <button class="demande" data-demande="aerer">Faut-il aérer ?</button>
+      <button class="demande" data-demande="meteo">La météo</button>
+      <button class="demande" data-demande="sortie">Avant de sortir</button>
+      <button class="demande" data-demande="prevision">Demain</button>
+      <button class="demande" data-demande="parapluie">Un parapluie ?</button>
+      <button class="demande" data-demande="barometre">Le baromètre</button>
+    </div>
+    <span class="discret" id="etat">La carte répond sur son écran, et le détail s'affiche ici. Une réponse venue de la carte elle-même (une tuile touchée, une alerte) s'affiche aussi.</span>
+  </div>
+
+  <div id="rien" class="carte" hidden>
+    <span class="discret">Le modèle n'a encore rien écrit depuis le démarrage de la carte : pose une demande.</span>
+  </div>
+
+  <div id="releve" class="pile" hidden>
+    <h2>La réponse</h2>
+    <div class="carte">
+      <div id="phrase"></div>
+      <span class="discret" id="origine"></span>
+      <div class="chiffres">
+        <div class="chiffre"><span class="discret">Durée</span><b id="duree">–</b></div>
+        <div class="chiffre"><span class="discret">Tokens écrits</span><b id="ecrits">–</b></div>
+        <div class="chiffre"><span class="discret">Tokens lus</span><b id="lus">–</b></div>
+        <div class="chiffre"><span class="discret">Passages dans le modèle</span><b id="appels">–</b></div>
+      </div>
+    </div>
+
+    <div id="detail" class="pile">
+    <h2>L'échange</h2>
+    <div class="carte">
+      <div id="echange" class="mono"></div>
+      <div class="legende discret">
+        <span><i style="background: var(--tuile)"></i>écrit par le code</span>
+        <span><i style="background: var(--vert)"></i>modèle sûr de lui (90 % et plus)</span>
+        <span><i style="background: var(--ambre)"></i>assez sûr</span>
+        <span><i style="background: var(--rouge)"></i>hésitant (moins de 50 %)</span>
+      </div>
+      <span class="discret">Touche un morceau du modèle pour voir ses favoris plus bas.</span>
+    </div>
+
+    <h2>Token par token</h2>
+    <div class="carte" id="tokens" style="gap: 2px;"></div>
+
+    <h2>Des marqueurs à la phrase</h2>
+    <div class="carte">
+      <span class="discret">Le modèle a écrit</span>
+      <div class="mono" id="avec-marqueurs" style="font-size: 14px; word-break: break-word;"></div>
+      <span class="discret">Le code a remplacé les marqueurs par les valeurs</span>
+      <div id="sans-marqueurs" style="font-size: 15px;"></div>
+      <span class="discret">Le modèle n'écrit jamais un chiffre : il écrit un marqueur, <code>&lt;TEMP&gt;</code> par exemple, et le code y met la valeur rendue par l'outil, avec son unité. Une phrase qui contiendrait un chiffre ou un marqueur sans valeur est refusée.</span>
+    </div>
+    </div>
+  </div>
+
+  <div class="carte">
+    <details>
+      <summary>Comment lire cette page</summary>
+      <p><b>Un token</b> est un morceau de texte : un mot courant, une syllabe, un signe. Le modèle en connaît <span id="vocabulaire">512</span>. Pour écrire, il calcule une probabilité pour chacun, en choisit un, le relit, et recommence.</p>
+      <p><b>Les probabilités</b> affichées sont celles du modèle. Le choix, lui, se fait après deux réglages : la <b>température</b> (<span id="temperature">0,8</span>), qui accentue les favoris, et le <b>top-p</b> (<span id="top-p">0,9</span>), qui écarte les candidats les moins probables. C'est ce tirage qui donne des phrases différentes pour une même demande, et c'est pourquoi le token choisi n'est pas toujours le premier favori.</p>
+      <p><b>La grammaire.</b> Pendant un appel d'outil, le code interdit au modèle tout token qui donnerait un appel mal écrit ou un outil inconnu. « Imposé » : un seul token était permis. La phrase, elle, est libre.</p>
+      <p><b>Lus et écrits.</b> Le modèle lit la demande et le résultat des outils, puis écrit. Quand une demande commence comme la précédente, il ne relit pas ce début : ces tokens sont « repris ».</p>
+      <p><b>Qui décide quoi.</b> Le modèle décide d'appeler un outil, lequel, et écrit la phrase. Le code exécute l'outil, vérifie tout, et remplace les marqueurs.</p>
+    </details>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// Un nombre à la française : la virgule, et l'espace insécable devant l'unité.
+const nombre = (valeur, decimales = 0) => valeur.toFixed(decimales).replace(".", ",");
+const part = (p) => (p >= 99.95 ? "100" : p >= 10 ? nombre(p) : p >= 0.05 ? nombre(p, 1) : "0") + "\u00A0%";
+
+// Crée un élément : sa balise, sa classe, son texte.
+function creer(balise, classe, texte) {
+  const element = document.createElement(balise);
+  if (classe) element.className = classe;
+  if (texte !== undefined) element.textContent = texte;
+  return element;
+}
+
+// Un token fait d'une seule espace ne se verrait pas : on l'écrit en toutes lettres.
+const lisible = (texte) => texte !== "" && texte.trim() === "" ? "(espace)" : texte;
+
+// La couleur d'un token : l'assurance du modèle au moment de l'écrire.
+const assurance = (p) => p >= 90 ? "sur" : p >= 50 ? "moyen" : "hesitant";
+
+let numeroAffiche = -1;     // le numéro du relevé à l'écran
+let numeroAttendu = 0;      // après une demande : on attend un relevé de numéro supérieur
+
+function afficher(releve) {
+  if (releve.numero === numeroAffiche) return;
+  numeroAffiche = releve.numero;
+  $("rien").hidden = releve.numero !== 0;
+  $("releve").hidden = releve.numero === 0;
+  if (releve.numero === 0) return;
+
+  if (releve.numero > numeroAttendu) finAttente();
+
+  // --- La réponse et ses chiffres ---
+  // Trois cas : une phrase du modèle ; une phrase du modèle refusée par le code ; une
+  // demande à laquelle le code a répondu seul, sans appeler le modèle (aucun token écrit).
+  const sansModele = !releve.ok && releve.ecrits === 0;
+  $("detail").hidden = sansModele;
+  $("phrase").textContent = releve.ok ? releve.texte
+                          : sansModele ? releve.probleme + " (Phrase du code : le modèle n'a pas été appelé.)"
+                          : "Réponse refusée : " + releve.probleme;
+  $("phrase").classList.toggle("echec", !releve.ok);
+  $("origine").textContent = (releve.origine === "page" ? "Demandée depuis cette page" : "Venue de la carte") +
+                             " · demande " + releve.demande;
+  $("duree").textContent = nombre(releve.ms) + "\u00A0ms";
+  $("ecrits").textContent = releve.ecrits;
+  $("lus").textContent = releve.lus + (releve.repris ? " (" + releve.repris + " repris)" : "");
+  $("appels").textContent = releve.appels;
+  $("vocabulaire").textContent = releve.vocabulaire;
+  $("temperature").textContent = nombre(releve.temperature, 1);
+  $("top-p").textContent = nombre(releve.top_p, 1);
+
+  // --- L'échange, puis le détail de chaque token ---
+  const echange = $("echange"), tokens = $("tokens");
+  echange.replaceChildren();
+  tokens.replaceChildren();
+  let rang = 0;
+  for (const etape of releve.etapes) {
+    if (etape.qui === "code") {
+      echange.appendChild(creer("span", "morceau code", etape.texte));
+      tokens.appendChild(creer("div", "tour mono", "Le code écrit  " + etape.texte));
+      continue;
+    }
+
+    tokens.appendChild(creer("div", "tour", "Le modèle écrit"));
+    for (const token of etape.tokens) {
+      const numero = rang++;
+      const impose = token.n === 1;
+      const morceau = creer("button", "morceau " + (token.fin ? "fin" : assurance(token.p)) + (impose ? " impose" : ""),
+                            token.fin ? "fin" : lisible(token.t));
+      morceau.title = part(token.p);
+      morceau.onclick = () => viser(numero);
+      echange.appendChild(morceau);
+      tokens.appendChild(ligneToken(token, numero, releve.vocabulaire));
+    }
+  }
+
+  // --- Des marqueurs à la phrase ---
+  $("avec-marqueurs").textContent = releve.phrase || "(aucune phrase)";
+  $("sans-marqueurs").textContent = releve.ok ? releve.texte : "Refusée : " + releve.probleme;
+}
+
+// La ligne d'un token : celui qui a été choisi, les trois favoris du modèle, le temps.
+function ligneToken(token, numero, vocabulaire) {
+  const ligne = creer("div", "rang");
+  ligne.id = "rang-" + numero;
+  const gauche = creer("div", "gauche");
+  gauche.appendChild(creer("span", "choisi mono", token.fin ? "(fin)" : lisible(token.t)));
+  gauche.appendChild(creer("span", "temps", nombre(token.ms) + "\u00A0ms"));
+  ligne.appendChild(gauche);
+
+  const favoris = creer("div", "favoris");
+  const choisi = token.fin ? "(fin)" : token.t;
+  let dansLesFavoris = false;
+  for (const [texte, p] of token.c) {
+    if (texte === "" && p === 0) continue;
+    const pris = texte === choisi;
+    dansLesFavoris = dansLesFavoris || pris;
+    favoris.appendChild(ligneFavori(texte, p, pris));
+  }
+  // Le tirage a pris un token que le modèle ne classait pas dans ses trois premiers.
+  if (!dansLesFavoris) favoris.appendChild(ligneFavori(choisi, token.p, true));
+  ligne.appendChild(favoris);
+
+  if (token.n === 1) {
+    ligne.appendChild(creer("span", "note", "Imposé par la grammaire : un seul token permis."));
+  } else if (token.n <= vocabulaire / 2) {
+    // (Dans une phrase, la grammaire n'écarte que les balises : pas la peine de le dire.)
+    ligne.appendChild(creer("span", "note", "Grammaire : " + token.n + " tokens permis sur " + vocabulaire + "."));
+  }
+  return ligne;
+}
+
+function ligneFavori(texte, p, pris) {
+  const favori = creer("div", "favori" + (pris ? " pris" : ""));
+  favori.appendChild(creer("span", "nom mono", lisible(texte)));
+  const barre = creer("span", "barre");
+  const plein = creer("i");
+  plein.style.width = Math.max(1, Math.min(100, p)) + "%";
+  barre.appendChild(plein);
+  favori.appendChild(barre);
+  favori.appendChild(creer("span", "part", part(p)));
+  return favori;
+}
+
+// Un morceau touché dans l'échange : sa ligne est mise en avant plus bas.
+function viser(numero) {
+  document.querySelectorAll(".rang.vise").forEach((ligne) => ligne.classList.remove("vise"));
+  const ligne = $("rang-" + numero);
+  ligne.classList.add("vise");
+  ligne.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// ---------------------------------------------------------------------------
+// Poser une demande
+// ---------------------------------------------------------------------------
+const TEXTE_REPOS = $("etat").textContent;
+let attente = null;   // la minuterie qui rend les boutons si aucune réponse ne vient
+
+function finAttente() {
+  clearTimeout(attente);
+  attente = null;
+  document.querySelectorAll(".demande").forEach((bouton) => { bouton.disabled = false; });
+  $("etat").textContent = TEXTE_REPOS;
+}
+
+document.querySelectorAll(".demande").forEach((bouton) => {
+  bouton.onclick = async () => {
+    document.querySelectorAll(".demande").forEach((autre) => { autre.disabled = true; });
+    $("etat").textContent = "Le modèle écrit…";
+    numeroAttendu = Math.max(numeroAffiche, 0);
+    // Sans réponse au bout de vingt secondes (carte occupée ailleurs), on rend les boutons.
+    attente = setTimeout(() => { finAttente(); $("etat").textContent = "Pas de réponse de la carte."; }, 20000);
+    try {
+      const reponse = await fetch("/api/capot", { method: "POST", body: new URLSearchParams({ demande: bouton.dataset.demande }) });
+      if (!reponse.ok) { finAttente(); $("etat").textContent = "La carte a refusé cette demande."; }
+    } catch (erreur) {
+      finAttente();
+      $("etat").textContent = "La carte ne répond pas.";
+    }
+  };
+});
+
+// ---------------------------------------------------------------------------
+// Recevoir les relevés
+// ---------------------------------------------------------------------------
+// Le relevé est lu une fois au chargement. Ensuite la carte pousse chaque nouveau relevé
+// par le canal permanent ; tant que ce canal est fermé, la page relit l'adresse.
+async function lire() {
+  try {
+    afficher(await (await fetch("/api/capot")).json());
+  } catch (erreur) {
+    // La carte ne répond pas : on réessaiera.
+  }
+}
+
+let canal = null;
+function ouvrirCanal() {
+  canal = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  canal.onmessage = (message) => {
+    const envoi = JSON.parse(message.data);
+    if (envoi.sujet === "capot") afficher(envoi.donnees);
+  };
+  canal.onclose = () => { canal = null; setTimeout(ouvrirCanal, 3000); };
+}
+setInterval(() => { if (!canal || canal.readyState !== WebSocket.OPEN) lire(); }, 2000);
+
+lire().then(ouvrirCanal);
+</script>
+</body>
+</html>

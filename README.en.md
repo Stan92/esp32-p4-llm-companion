@@ -70,9 +70,11 @@ The board also speaks **without being touched**. It then asks itself the request
 
 A typical request: the tile sends `<intent=sortie>`, the model writes `<call>get_weather()`, the code runs the tool and appends `<result>meteo=pluie;temp_ext=9>`, then the model writes the sentence: "Il pleut et il fait 9 degrés : prends un parapluie !" (it is raining and 9 degrees: take an umbrella). About 0.6 second on the board.
 
+That exchange can be watched for real: the **"Sous le capot"** (under the hood) page (`http://compagnon-xxxx.local/capot`, or the "Regarder" button of the web page) shows the model's latest answer token by token. It shows what the code wrote and what the model wrote, the model's three preferred tokens at each step with their probability, the time each one took, the places where the tool-call grammar left a single choice, and how the markers (`<TEMP_EXT>`) become the displayed sentence. Eight buttons ask the model a request; the board answers on its screen, and the page receives the details. Answers the board gives on its own (a tile touched, an alert) show up there too.
+
 ## Screens
 
-Screenshots taken on the board itself (320 × 480 pixels), with real measurements and the model's own sentences; the last two show the web page served by the board, seen in a browser:
+Screenshots taken on the board itself (320 × 480 pixels), with real measurements and the model's own sentences; the "Web page" images show the pages served by the board, seen in a browser:
 
 <table>
 <tr>
@@ -98,6 +100,9 @@ Screenshots taken on the board itself (320 × 480 pixels), with real measurement
 <td align="center"><img src="images/page-web-reglages.png" width="200" alt="Web page: alarm and settings"><br>Web page: alarm and settings</td>
 <td align="center"><img src="images/page-web-dessin.png" width="200" alt="Web page: a drawing to send"><br>Web page: a drawing to send</td>
 <td align="center"><img src="images/dessin.png" width="200" alt="The drawing, replayed stroke by stroke on the board"><br>The drawing, replayed stroke by stroke on the board</td>
+</tr>
+<tr>
+<td align="center"><img src="images/page-web-capot.png" width="200" alt="Web page: under the hood, the model token by token"><br>Web page: under the hood, the model token by token</td>
 </tr>
 </table>
 

@@ -22,5 +22,5 @@ idf_component_register(
     INCLUDE_DIRS "include"
     REQUIRES esp_http_server sensors
     PRIV_REQUIRES lwip
-    EMBED_TXTFILES "page.html" "wifi.html"
+    EMBED_TXTFILES "page.html" "wifi.html" "capot.html"
 )
