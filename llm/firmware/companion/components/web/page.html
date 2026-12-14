@@ -56,9 +56,18 @@
   body { margin: 0; background: var(--fond); color: var(--texte);
          font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main, #mesures, .vue { display: flex; flex-direction: column; gap: 14px; }
-  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 28px; }
-  header { display: flex; align-items: center; gap: 12px; }
+  main { max-width: 760px; margin: 0 auto; padding: 84px 16px 28px; }   /* 84 = l'en-tête (72) et un écart */
+  /* L'en-tête reste collé en haut de l'écran pendant que la page défile dessous, comme
+     la barre d'une application de téléphone. Sa hauteur est fixe (la page lui réserve
+     cette place par la marge haute de « main ») : un nom trop long est donc coupé par
+     des points de suspension au lieu de passer à la ligne. Sur un grand écran, ses
+     marges de côté l'alignent sur la colonne de 760 points de la page. */
+  header { position: fixed; z-index: 5; top: 0; left: 0; right: 0; height: 72px;
+           padding: 0 max(16px, calc(50% - 364px)); background: var(--fond);
+           border-bottom: 1px solid var(--grille); display: flex; align-items: center; gap: 12px; }
   header .titres { flex: 1 1 0; min-width: 0; }
+  header .titres > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .pastille { flex-shrink: 0; }
   h2:first-child { margin-top: 0; }   /* le titre en tête d'une vue n'a pas à s'écarter de ce qui précède */
   h1 { margin: 0; font-size: 24px; font-weight: 600; }
   h2 { margin: 10px 0 0; font-size: 17px; font-weight: 600; }
