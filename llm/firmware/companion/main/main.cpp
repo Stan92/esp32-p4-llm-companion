@@ -2859,6 +2859,12 @@ static void DemarrerPointAcces()
 
     pointAccesActif = true;
 
+    // Sans Internet, deux tuiles n'ont rien à montrer : elles sont grisées, plutôt que de
+    // répondre « il me faut le Wi-Fi » à chaque appui. Le reste de la carte marche comme
+    // d'habitude, et sa page web se consulte par le réseau qu'elle vient de créer.
+    ecran.SetTileEnabled(kTuileMeteo, false);
+    ecran.SetTileEnabled(kTuilePrevisions, false);
+
     // La page web, qui ne tournait pas encore si la carte n'a jamais été connectée.
     if (!serveurWeb.Running())
     {
@@ -2876,7 +2882,7 @@ static void DemarrerPointAcces()
     tuileAffichee = kAucuneTuile;
     ecran.ShowCaption("");
     ecran.SetSelectedTile(tuileAffichee);
-    ecran.ShowPhrase("Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Ouvre R\xC3\xA9glages, puis Page web.");
+    ecran.ShowPhrase("Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour ma page web : R\xC3\xA9glages, puis Page web.");
     printf("POINT_ACCES|cree|%s\n", nom.c_str());
 }
 
@@ -2886,6 +2892,8 @@ static void ArreterPointAcces()
     serveurNoms.Stop();
     reseau.StopAccessPoint();
     pointAccesActif = false;
+    ecran.SetTileEnabled(kTuileMeteo, true);   // la carte a un réseau : Internet revient
+    ecran.SetTileEnabled(kTuilePrevisions, true);
     printf("POINT_ACCES|arrete\n");
 }
 
