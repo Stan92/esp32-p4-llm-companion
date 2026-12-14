@@ -12,7 +12,11 @@ The project covers the whole chain: tokenizer, transformer, training, int8 quant
 
 The companion in one minute (the web page is the one served by the board; the board's screens are redrawn from the code):
 
+<div align="center">
+
 https://github.com/user-attachments/assets/dbb0bcad-27e9-4c2b-a5ce-ec17072c014d
+
+</div>
 
 ## In numbers
 
@@ -137,6 +141,8 @@ These images are produced by the firmware: with `kEssaiCaptures = true` in `main
 
 - **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** board ([Amazon](https://www.amazon.fr/dp/B0HQ48VD8B)): dual-core ESP32-P4, 32 MB of PSRAM, 16 MB of flash, 320 × 480 touch screen, camera, speaker, Wi-Fi through an ESP32-C6.
 - **BME680** sensor on I2C, address 0x76 ([Amazon](https://www.amazon.fr/dp/B0DPQDJVF1)).
+
+<p align="center"><img src="images/carte-waveshare.jpg" width="640" alt="The Waveshare board: dimensions, connectors and buttons"><br>The board: dimensions, connectors and buttons (manufacturer's illustration, Waveshare)</p>
 
 The sensor plugs into the board's I2C bus (the touch controller's bus, GPIO 7 and 8) with four wires:
 

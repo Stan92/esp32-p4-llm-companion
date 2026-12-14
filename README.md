@@ -10,7 +10,11 @@ Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quant
 
 Le compagnon en une minute (la page web est celle de la carte ; les écrans de la carte sont redessinés d'après le code) :
 
+<div align="center">
+
 https://github.com/user-attachments/assets/6579555d-be71-4948-ace4-9fac95914cb6
+
+</div>
 
 ## En chiffres
 
@@ -135,6 +139,8 @@ Ces images sont produites par le firmware : avec `kEssaiCaptures = true` dans `m
 
 - Carte **Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5** ([Amazon](https://www.amazon.fr/dp/B0HQ48VD8B)) : ESP32-P4 double cœur, 32 Mo de PSRAM, 16 Mo de flash, écran tactile 320 × 480, caméra, haut-parleur, Wi-Fi par un ESP32-C6.
 - Capteur **BME680** en I2C, adresse 0x76 ([Amazon](https://www.amazon.fr/dp/B0DPQDJVF1)).
+
+<p align="center"><img src="images/carte-waveshare.jpg" width="640" alt="La carte Waveshare : dimensions, connecteurs et boutons"><br>La carte : dimensions, connecteurs et boutons (illustration du fabricant, Waveshare)</p>
 
 Le capteur se branche sur le bus I2C de la carte (celui du tactile, GPIO 7 et 8), avec quatre fils :
 
