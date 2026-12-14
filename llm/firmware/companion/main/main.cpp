@@ -4607,7 +4607,7 @@ static void CapturerVisages()
         {"visage-bonnet", "D\xC3\xA9" "cor : le bonnet.", Face::Serene, Mood::None, FaceDecor::WinterHat, 1200},
         {"visage-lunettes", "D\xC3\xA9" "cor : les lunettes de soleil.", Face::Serene, Mood::None, FaceDecor::Sunglasses, 1200},
         {"visage-confettis", "D\xC3\xA9" "cor : les confettis.", Face::Joyful, Mood::None, FaceDecor::Confetti, 3000},
-        {"visage-chaud", "Humeur : il fait chaud.", Face::Serene, Mood::Hot, FaceDecor::None, 1100},
+        {"visage-chaud", "Humeur : il fait chaud.", Face::Serene, Mood::Hot, FaceDecor::None, 600},
         {"visage-rire", "Expression : le rire.", Face::Laughing, Mood::None, FaceDecor::None, 1000},
         {"visage-boude", "Expression : il boude.", Face::Sulking, Mood::None, FaceDecor::None, 1000},
         {"visage-sursaut", "Expression : le sursaut.", Face::Startled, Mood::None, FaceDecor::None, 1000},

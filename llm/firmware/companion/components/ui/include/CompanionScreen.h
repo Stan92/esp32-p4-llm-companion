@@ -630,7 +630,7 @@ namespace companion::ui {
 
         // L'humeur et le décor : les objets sont créés avec le visage et cachés ; c'est
         // UpdateFaceExtras qui montre ceux du moment et lance ou arrête leurs animations.
-        static constexpr int kConfettiCount = 10;
+        static constexpr int kConfettiCount = 14;
         Mood mood_ = Mood::None;
         FaceDecor decor_ = FaceDecor::None;
         int moodMs_ = 4000;                    // temps avant le prochain geste d'humeur

@@ -113,7 +113,8 @@ namespace companion::ui {
     constexpr uint32_t kColorHat = 0xE5534B;       // le rouge du bonnet
     constexpr uint32_t kColorLens = 0x05080B;      // les verres des lunettes de soleil
     constexpr uint32_t kConfettiColors[] = {0xFFC857, 0x7CC4F0, 0x5BD08A, 0xFF8A7A, 0xC9A0F5};
-    constexpr int kSweatFall = 18;                 // course de la goutte de sueur, en points
+    constexpr uint32_t kColorSweat = 0x7CC4F0;     // le bleu clair de la goutte de sueur
+    constexpr int kSweatFall = 22;                 // course de la goutte de sueur, en points
 
         // ---- L'écran de visée ----
         constexpr int kViewSize = 320;        // côté de l'image affichée : toute la largeur de l'écran
@@ -805,14 +806,15 @@ namespace companion::ui {
         // Le bonnet, au-dessus des yeux. L'ordre de création est l'ordre d'empilement : le
         // bord blanc recouvre le bas de la calotte.
         hatParts_[0] = CreateBox(parent, kColorHat, 16);
-        lv_obj_set_size(hatParts_[0], 70, 18);
-        lv_obj_set_pos(hatParts_[0], kFaceCenterX - 35, 3);
-        hatParts_[1] = CreateBox(parent, kColorText, 4);
-        lv_obj_set_size(hatParts_[1], 84, 8);
-        lv_obj_set_pos(hatParts_[1], kFaceCenterX - 42, 15);
+        lv_obj_set_size(hatParts_[0], 78, 26);
+        lv_obj_set_pos(hatParts_[0], kFaceCenterX - 39, 0);
+        hatParts_[1] = CreateBox(parent, kColorText, 5);
+        lv_obj_set_size(hatParts_[1], 94, 10);
+        lv_obj_set_pos(hatParts_[1], kFaceCenterX - 47, 15);
+        // Le pompon retombe sur le côté, à cheval sur le bord.
         hatParts_[2] = CreateBox(parent, kColorText, LV_RADIUS_CIRCLE);
-        lv_obj_set_size(hatParts_[2], 12, 12);
-        lv_obj_set_pos(hatParts_[2], kFaceCenterX + 28, 1);
+        lv_obj_set_size(hatParts_[2], 16, 16);
+        lv_obj_set_pos(hatParts_[2], kFaceCenterX + 38, 6);
 
         // Les lunettes de soleil, par-dessus les yeux.
         for (int i = 0; i < 2; i++)
@@ -828,15 +830,16 @@ namespace companion::ui {
         lv_obj_set_pos(glasses_[2], kFaceCenterX - (2 * kEyeOffsetX - 44 + 4) / 2, kEyeCenterY - 6);
 
         // La goutte de sueur, à la tempe droite.
-        sweat_ = CreateBox(parent, kColorAccent, LV_RADIUS_CIRCLE);
-        lv_obj_set_size(sweat_, 7, 10);
-        lv_obj_set_pos(sweat_, kFaceCenterX + kEyeOffsetX + 24, kEyeCenterY - 22);
+        sweat_ = CreateBox(parent, kColorSweat, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(sweat_, 10, 15);
+        lv_obj_set_pos(sweat_, kFaceCenterX + kEyeOffsetX + 24, kEyeCenterY - 24);
 
         // Les confettis, répartis sur la largeur de la carte, au-dessus de son bord.
         for (int i = 0; i < kConfettiCount; i++)
         {
             confetti_[i] = CreateBox(parent, kConfettiColors[i % std::size(kConfettiColors)], 1);
-            lv_obj_set_size(confetti_[i], 6, 6);
+            const int side = 5 + (i * 3) % 4;   // de 5 à 8 points : ils ne sont pas tous pareils
+            lv_obj_set_size(confetti_[i], side, side);
             lv_obj_set_pos(confetti_[i], 14 + i * (kContentWidth - 34) / (kConfettiCount - 1), -8);
         }
 
