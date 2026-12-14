@@ -254,6 +254,7 @@
     <div class="ligne"><label for="mouvement">Réveil au mouvement</label><input type="checkbox" class="bascule" id="mouvement"></div>
     <div class="ligne"><label for="accueil">Bonjour et bonsoir</label><input type="checkbox" class="bascule" id="accueil"></div>
     <div class="ligne"><label for="citations">Citation sous l'horloge</label><input type="checkbox" class="bascule" id="citations"></div>
+    <div class="ligne"><label for="humeur">Humeur du visage</label><input type="checkbox" class="bascule" id="humeur"></div>
   </div>
   <span class="discret centre">Chaque changement est appliqué tout de suite par la carte.</span>
 
@@ -510,6 +511,7 @@ function afficherReglages(r) {
   poser("mouvement", r.mouvement);
   poser("accueil", r.accueil);
   poser("citations", r.citations);
+  poser("humeur", r.humeur);
   $("mouvement").disabled = !r.veille;    // ni le réveil d'un écran qui ne s'endort pas
 }
 
@@ -545,6 +547,7 @@ $("extinction").onchange = (e) => envoyer({ extinction: e.target.value });
 $("mouvement").onchange = (e) => envoyer({ mouvement: e.target.checked ? 1 : 0 });
 $("accueil").onchange = (e) => envoyer({ accueil: e.target.checked ? 1 : 0 });
 $("citations").onchange = (e) => envoyer({ citations: e.target.checked ? 1 : 0 });
+$("humeur").onchange = (e) => envoyer({ humeur: e.target.checked ? 1 : 0 });
 // Un curseur : le pourcentage suit le doigt, la valeur part quand on le lâche.
 for (const nom of ["volume", "luminosite"]) {
   $(nom).oninput = (e) => { $(nom + "-texte").textContent = e.target.value + " %"; };

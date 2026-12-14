@@ -55,6 +55,28 @@ namespace companion::ui {
         Laughing,   // rire : yeux plissés, très grand sourire (on le chatouille)
         Sulking,    // boude : yeux mi-clos, moue (on l'a trop chatouillé)
         Startled,   // sursaut : yeux écarquillés (on le réveille)
+        Yawning,    // bâillement : yeux fermés, bouche ronde (il est tard)
+    };
+
+    // L'humeur du visage au repos, d'après la pièce et l'heure. Elle ne change pas
+    // l'expression demandée par SetFace : elle y ajoute un petit geste de temps en temps,
+    // et seulement quand le visage est serein.
+    enum class Mood
+    {
+        None,     // rien de particulier
+        Hot,      // il fait chaud : une goutte de sueur perle à sa tempe
+        Cold,     // il fait froid : il frissonne
+        Tired,    // il est tard : il bâille
+        Stuffy,   // l'air est chargé : il a l'air gêné par moments
+    };
+
+    // Un décor posé sur le visage pour un jour particulier.
+    enum class FaceDecor
+    {
+        None,
+        WinterHat,    // un bonnet à pompon
+        Sunglasses,   // des lunettes de soleil
+        Confetti,     // des confettis qui tombent
     };
 
     // Ce qui arrive au visage quand on le touche. L'écran réagit tout seul (expression,
@@ -128,6 +150,11 @@ namespace companion::ui {
 
         // La fonction à prévenir quand on touche le visage (nullptr : personne).
         void SetFaceHandler(FaceHandler handler);
+
+        // L'humeur du visage au repos, et le décor du jour. Sans effet visible tant que le
+        // visage n'est pas à l'écran.
+        void SetMood(Mood mood);
+        void SetFaceDecor(FaceDecor decor);
 
         // ---- La barre d'état ----
 
@@ -600,6 +627,22 @@ namespace companion::ui {
         static void AnimateDroop(void* self, int32_t percent);
         static void AnimateGlance(void* self, int32_t offset);
         static void AnimateBounce(void* self, int32_t offset);
+
+        // L'humeur et le décor : les objets sont créés avec le visage et cachés ; c'est
+        // UpdateFaceExtras qui montre ceux du moment et lance ou arrête leurs animations.
+        static constexpr int kConfettiCount = 10;
+        Mood mood_ = Mood::None;
+        FaceDecor decor_ = FaceDecor::None;
+        int moodMs_ = 4000;                    // temps avant le prochain geste d'humeur
+        lv_obj_t* sweat_ = nullptr;            // la goutte de sueur
+        bool sweatOn_ = false;
+        lv_obj_t* hatParts_[3] = {};           // le bonnet : la calotte, le bord, le pompon
+        lv_obj_t* glasses_[3] = {};            // les lunettes : deux verres et le pont
+        lv_obj_t* confetti_[kConfettiCount] = {};
+        bool confettiOn_ = false;
+        void CreateFaceExtras(lv_obj_t* parent);
+        void UpdateFaceExtras();
+        void Shiver();
 
         // La scène météo, qui prend la place du visage pour une réponse de météo.
         WeatherScene scene_;

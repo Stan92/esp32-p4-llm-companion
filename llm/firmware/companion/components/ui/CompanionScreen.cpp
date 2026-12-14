@@ -109,6 +109,12 @@ namespace companion::ui {
     constexpr int kSulkMs = 4000;          // … pendant quatre secondes
     constexpr int kDroopMs = 2000;         // temps que mettent les paupières à tomber
 
+    // L'humeur et les décors du visage.
+    constexpr uint32_t kColorHat = 0xE5534B;       // le rouge du bonnet
+    constexpr uint32_t kColorLens = 0x05080B;      // les verres des lunettes de soleil
+    constexpr uint32_t kConfettiColors[] = {0xFFC857, 0x7CC4F0, 0x5BD08A, 0xFF8A7A, 0xC9A0F5};
+    constexpr int kSweatFall = 18;                 // course de la goutte de sueur, en points
+
         // ---- L'écran de visée ----
         constexpr int kViewSize = 320;        // côté de l'image affichée : toute la largeur de l'écran
         constexpr int kViewTop = 44;          // l'image commence sous le titre
@@ -534,6 +540,7 @@ namespace companion::ui {
                 lv_obj_set_hidden(part, true);
             }
             scene_.Show(sceneSpec_);
+            UpdateFaceExtras();   // le bonnet et le reste disparaissent avec le visage
         }
         else
         {
@@ -609,6 +616,8 @@ namespace companion::ui {
             lv_obj_set_hidden(sleepMarks_[i], true);
         }
 
+        CreateFaceExtras(parent);
+
         // La zone sensible : un rectangle invisible posé sur le visage, qui capte le doigt.
         // (Les yeux et la bouche, eux, ne réagissent pas : CreateBox les rend insensibles.)
         faceTouch_ = CreateBox(parent, kColorCard, 0);
@@ -680,6 +689,7 @@ namespace companion::ui {
 
         const bool visible = FaceVisible();
         ShowSleepMarks(visible && ShownFace() == Face::Sleepy);
+        UpdateFaceExtras();
 
         // Une réaction dure un temps donné, puis l'expression demandée revient.
         if (reacting_)
@@ -719,6 +729,224 @@ namespace companion::ui {
             {
                 Blink();
             }
+        }
+
+        // L'humeur : un geste de temps en temps, quand le visage est serein. (La goutte de
+        // sueur, elle, est tenue par UpdateFaceExtras : elle coule sans arrêt.)
+        if (shown != Face::Serene || mood_ == Mood::None || mood_ == Mood::Hot)
+        {
+            return;
+        }
+
+        moodMs_ -= milliseconds;
+        if (moodMs_ <= 0)
+        {
+            switch (mood_)
+            {
+            case Mood::Cold:
+                Shiver();
+                moodMs_ = static_cast<int>(lv_rand(2500, 4500));
+                break;
+            case Mood::Tired:
+                React(Face::Yawning, 1800);
+                moodMs_ = static_cast<int>(lv_rand(9000, 16000));
+                break;
+            case Mood::Stuffy:
+                React(Face::Worried, 1500);
+                moodMs_ = static_cast<int>(lv_rand(7000, 12000));
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
+    // Le frisson : les yeux tremblent quelques fois, très vite.
+    void CompanionScreen::Shiver()
+    {
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, this);
+        lv_anim_set_exec_cb(&animation, AnimateGlance);
+        lv_anim_set_values(&animation, 0, 3);
+        lv_anim_set_duration(&animation, 40);
+        lv_anim_set_reverse_duration(&animation, 40);
+        lv_anim_set_repeat_count(&animation, 8);
+        lv_anim_start(&animation);
+    }
+
+    // -----------------------------------------------------------------------
+    // L'humeur et les décors du visage
+    // -----------------------------------------------------------------------
+    // Tout est dessiné avec des rectangles arrondis, comme le visage : pas d'image.
+    //   - la goutte de sueur : un petit ovale bleu qui descend le long de la tempe ;
+    //   - le bonnet : une calotte rouge, un bord blanc par-dessus, un pompon ;
+    //   - les lunettes de soleil : deux verres sombres cerclés de blanc et un pont ;
+    //   - les confettis : de petits carrés de couleur qui tombent sans fin.
+
+    namespace {
+        // La goutte : « progress » va de 0 à 100. Elle descend, et s'efface sur la fin.
+        void AnimateSweat(void* drop, int32_t progress)
+        {
+            auto* object = static_cast<lv_obj_t*>(drop);
+            lv_obj_set_style_translate_y(object, progress * kSweatFall / 100, 0);
+            const int32_t opacity = progress < 60 ? LV_OPA_COVER : LV_OPA_COVER * (100 - progress) / 40;
+            lv_obj_set_style_bg_opa(object, static_cast<lv_opa_t>(opacity), 0);
+        }
+
+        void AnimateConfetti(void* piece, int32_t y)
+        {
+            lv_obj_set_style_translate_y(static_cast<lv_obj_t*>(piece), y, 0);
+        }
+    }
+
+    void CompanionScreen::CreateFaceExtras(lv_obj_t* parent)
+    {
+        // Le bonnet, au-dessus des yeux. L'ordre de création est l'ordre d'empilement : le
+        // bord blanc recouvre le bas de la calotte.
+        hatParts_[0] = CreateBox(parent, kColorHat, 16);
+        lv_obj_set_size(hatParts_[0], 70, 18);
+        lv_obj_set_pos(hatParts_[0], kFaceCenterX - 35, 3);
+        hatParts_[1] = CreateBox(parent, kColorText, 4);
+        lv_obj_set_size(hatParts_[1], 84, 8);
+        lv_obj_set_pos(hatParts_[1], kFaceCenterX - 42, 15);
+        hatParts_[2] = CreateBox(parent, kColorText, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(hatParts_[2], 12, 12);
+        lv_obj_set_pos(hatParts_[2], kFaceCenterX + 28, 1);
+
+        // Les lunettes de soleil, par-dessus les yeux.
+        for (int i = 0; i < 2; i++)
+        {
+            glasses_[i] = CreateBox(parent, kColorLens, 10);
+            lv_obj_set_size(glasses_[i], 44, 28);
+            lv_obj_set_pos(glasses_[i], kFaceCenterX + (i == 0 ? -kEyeOffsetX : kEyeOffsetX) - 22, kEyeCenterY - 14);
+            lv_obj_set_style_border_width(glasses_[i], 3, 0);
+            lv_obj_set_style_border_color(glasses_[i], lv_color_hex(kColorText), 0);
+        }
+        glasses_[2] = CreateBox(parent, kColorText, 2);
+        lv_obj_set_size(glasses_[2], 2 * kEyeOffsetX - 44 + 4, 3);
+        lv_obj_set_pos(glasses_[2], kFaceCenterX - (2 * kEyeOffsetX - 44 + 4) / 2, kEyeCenterY - 6);
+
+        // La goutte de sueur, à la tempe droite.
+        sweat_ = CreateBox(parent, kColorAccent, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(sweat_, 7, 10);
+        lv_obj_set_pos(sweat_, kFaceCenterX + kEyeOffsetX + 24, kEyeCenterY - 22);
+
+        // Les confettis, répartis sur la largeur de la carte, au-dessus de son bord.
+        for (int i = 0; i < kConfettiCount; i++)
+        {
+            confetti_[i] = CreateBox(parent, kConfettiColors[i % std::size(kConfettiColors)], 1);
+            lv_obj_set_size(confetti_[i], 6, 6);
+            lv_obj_set_pos(confetti_[i], 14 + i * (kContentWidth - 34) / (kConfettiCount - 1), -8);
+        }
+
+        for (lv_obj_t* part : hatParts_) { lv_obj_set_hidden(part, true); }
+        for (lv_obj_t* part : glasses_) { lv_obj_set_hidden(part, true); }
+        for (lv_obj_t* part : confetti_) { lv_obj_set_hidden(part, true); }
+        lv_obj_set_hidden(sweat_, true);
+    }
+
+    void CompanionScreen::UpdateFaceExtras()
+    {
+        if (sweat_ == nullptr)
+        {
+            return;   // appelée pendant la création du visage, avant celle des décors
+        }
+
+        // « Dessiné » : les yeux sont à l'écran (même sous un panneau, qui les cache sans
+        // rien coûter). « Visible » : on les voit vraiment, et une animation a un sens.
+        const bool drawn = !scene_.Visible() && !lv_obj_has_flag(eyeLeft_, LV_OBJ_FLAG_HIDDEN);
+        const bool visible = drawn && FaceVisible();
+        const Face shown = ShownFace();
+
+        // Le bonnet reste tant que le visage est dessiné, quelle que soit l'expression.
+        for (lv_obj_t* part : hatParts_)
+        {
+            lv_obj_set_hidden(part, !(drawn && decor_ == FaceDecor::WinterHat));
+        }
+
+        // Les lunettes cachent les yeux : seulement sur un visage serein ou joyeux, pour ne
+        // pas masquer une expression qui passe par eux (inquiet, endormi, en réflexion…).
+        const bool glassesOn = drawn && decor_ == FaceDecor::Sunglasses && (shown == Face::Serene || shown == Face::Joyful);
+        for (lv_obj_t* part : glasses_)
+        {
+            lv_obj_set_hidden(part, !glassesOn);
+        }
+
+        // La goutte de sueur : elle coule sans fin, tant que le visage serein est visible.
+        const bool sweatWanted = visible && mood_ == Mood::Hot && shown == Face::Serene;
+        if (sweatWanted != sweatOn_)
+        {
+            sweatOn_ = sweatWanted;
+            lv_anim_delete(sweat_, AnimateSweat);
+            lv_obj_set_hidden(sweat_, !sweatWanted);
+            if (sweatWanted)
+            {
+                lv_anim_t animation;
+                lv_anim_init(&animation);
+                lv_anim_set_var(&animation, sweat_);
+                lv_anim_set_exec_cb(&animation, AnimateSweat);
+                lv_anim_set_values(&animation, 0, 100);
+                lv_anim_set_duration(&animation, 1500);
+                lv_anim_set_repeat_delay(&animation, 1800);
+                lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
+                lv_anim_start(&animation);
+            }
+        }
+
+        // Les confettis : chacun tombe à sa vitesse et repart d'en haut, sans fin.
+        const bool confettiWanted = visible && decor_ == FaceDecor::Confetti;
+        if (confettiWanted != confettiOn_)
+        {
+            confettiOn_ = confettiWanted;
+            for (int i = 0; i < kConfettiCount; i++)
+            {
+                lv_anim_delete(confetti_[i], AnimateConfetti);
+                lv_obj_set_hidden(confetti_[i], !confettiWanted);
+                if (confettiWanted)
+                {
+                    lv_anim_t animation;
+                    lv_anim_init(&animation);
+                    lv_anim_set_var(&animation, confetti_[i]);
+                    lv_anim_set_exec_cb(&animation, AnimateConfetti);
+                    lv_anim_set_values(&animation, 0, kFaceBottom + 8);
+                    lv_anim_set_duration(&animation, 1700 + (i * 37) % 5 * 260);
+                    lv_anim_set_delay(&animation, (i * 53) % 7 * 230);
+                    lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
+                    lv_anim_start(&animation);
+                }
+            }
+        }
+    }
+
+    void CompanionScreen::SetMood(Mood mood)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        if (mood != mood_)
+        {
+            mood_ = mood;
+            moodMs_ = 3000;   // le premier geste arrive vite : on voit que l'humeur a changé
+            UpdateFaceExtras();
+        }
+    }
+
+    void CompanionScreen::SetFaceDecor(FaceDecor decor)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        if (decor != decor_)
+        {
+            decor_ = decor;
+            UpdateFaceExtras();
         }
     }
 
@@ -945,6 +1173,7 @@ namespace companion::ui {
         int eyeHeight = 26;
         int eyeY = kEyeCenterY;
         int lineWidth = 0;        // 0 : pas de trait, la bouche est une courbe
+        int lineHeight = 5;       // épaisseur du trait ; plus haut, la bouche devient un « o »
         int arcStart = 0;         // angles de la courbe, en degrés (voir plus bas)
         int arcEnd = 0;
         int arcWidth = 5;         // épaisseur du trait de la courbe
@@ -991,7 +1220,12 @@ namespace companion::ui {
             break;
         case Face::Startled:
             eyeWidth = 30; eyeHeight = 34;  // yeux écarquillés
-            lineWidth = 12;                 // petite bouche
+            lineWidth = 12; lineHeight = 12;   // petite bouche ronde
+            break;
+        case Face::Yawning:
+            eyeHeight = 5;                  // yeux fermés
+            eyeY = kEyeCenterY + 4;
+            lineWidth = 18; lineHeight = 22;   // bouche grande ouverte
             break;
         }
 
@@ -1006,8 +1240,8 @@ namespace companion::ui {
         if (lineWidth > 0)
         {
             // Bouche droite : on montre le trait et on cache la courbe.
-            lv_obj_set_size(mouthLine_, lineWidth, 5);
-            lv_obj_set_pos(mouthLine_, kFaceCenterX - lineWidth / 2, kMouthLineY - 2);
+            lv_obj_set_size(mouthLine_, lineWidth, lineHeight);
+            lv_obj_set_pos(mouthLine_, kFaceCenterX - lineWidth / 2, kMouthLineY - lineHeight / 2);
             lv_obj_set_hidden(mouthLine_, false);
             lv_obj_set_hidden(mouthArc_, true);
         }
@@ -1030,6 +1264,8 @@ namespace companion::ui {
             StartEyeAnimation(eyeLeft_);
             StartEyeAnimation(eyeRight_);
         }
+
+        UpdateFaceExtras();   // la goutte, le bonnet, les lunettes : selon l'expression dessinée
     }
 
     void CompanionScreen::SetFace(Face face)

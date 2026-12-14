@@ -247,6 +247,11 @@ static constexpr bool kEssaiSalutations = false;
 // ciels, de jour puis de nuit), photographie chacune et l'envoie par le port série
 // (côté PC : tools\captures_ecran.py). Aucun réseau n'est nécessaire.
 static constexpr bool kEssaiScenes = false;
+
+// Essai du visage : au démarrage, la carte montre ses expressions, ses humeurs et ses décors
+// l'un après l'autre et en envoie une copie d'écran par le port série (à recevoir avec
+// tools\captures_ecran.py). À false en temps normal.
+static constexpr bool kEssaiVisages = false;
 static constexpr int kCapturesMesures = 12;   // une heure de mesures, à une toutes les 5 minutes
 
 // Durée maximale de la visée : au-delà, la caméra s'arrête et l'écran normal revient.
@@ -1915,6 +1920,13 @@ static void AfficherVeille()
 //   set_move (1 = le détecteur de mouvement rallume l'écran).
 // ---------------------------------------------------------------------------
 static companion::ui::CompanionScreen::Settings reglages;   // les réglages en vigueur
+
+// L'humeur du visage : il transpire quand la pièce est chaude, frissonne quand elle est
+// froide, bâille le soir, porte un bonnet en décembre… Ce réglage se change par la page web
+// seulement ; il est gardé à part des réglages du panneau de l'écran (clé « set_mood »).
+static bool humeurVisage = true;
+static companion::ui::Mood humeurMontree = companion::ui::Mood::None;
+static companion::ui::FaceDecor decorMontre = companion::ui::FaceDecor::None;
 static bool reglagesOuverts = false;                        // true : le panneau est à l'écran
 
 // Le délai avant l'horloge de veille, en secondes ; 0 = jamais. (30 s pendant l'essai du capteur.)
@@ -1968,6 +1980,10 @@ static void ChargerReglages()
         if (nvs_get_i32(memoire, "set_greet", &valeur) == ESP_OK)
         {
             reglages.greetings = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "set_mood", &valeur) == ESP_OK)
+        {
+            humeurVisage = valeur != 0;
         }
 
         nvs_close(memoire);
@@ -2584,6 +2600,7 @@ static void PublierReglagesWeb()
     copie.wakeOnMotion = reglages.wakeOnMotion;
     copie.greetings = reglages.greetings;
     copie.quotes = reglages.quotes;
+    copie.faceMood = humeurVisage;
     copie.alarmEnabled = alarme.Settings().enabled;
     copie.alarmHour = alarme.Settings().hour;
     copie.alarmMinute = alarme.Settings().minute;
@@ -3430,6 +3447,97 @@ static constexpr int64_t kReessayerCitationsUs = 30 * 60 * 1000000LL;
 // elle renouvelle sa réserve de citations ; l'écran dit lesquelles tiennent sous l'horloge.
 // Sans Wi-Fi, ou si le service ne répond pas, la réserve précédente continue de servir.
 // L'appel bloque une à deux secondes, comme une demande de météo.
+// ---------------------------------------------------------------------------
+// L'humeur et le décor du visage. Appelée chaque seconde : elle regarde la dernière mesure
+// du capteur, l'heure, la date et la météo, et ne prévient l'écran que si quelque chose
+// change. L'écran, lui, ne montre l'humeur que sur un visage au repos.
+//
+// L'humeur, par ordre de priorité :
+//   - air chargé                       → il a l'air gêné par moments ;
+//   - 27 degrés ou plus dans la pièce  → une goutte de sueur ;
+//   - 17 degrés ou moins               → il frissonne ;
+//   - de 22 h à 5 h                    → il bâille.
+// (27 et 17 sont les seuils « chaud » et « froid » des conseils sur l'air.)
+//
+// Le décor :
+//   - le 1er janvier                                  → des confettis ;
+//   - en décembre                                     → un bonnet ;
+//   - grand soleil, de jour, 25 degrés ou plus dehors → des lunettes de soleil.
+// ---------------------------------------------------------------------------
+static void SuivreHumeur()
+{
+    using companion::ui::FaceDecor;
+    using companion::ui::Mood;
+
+    Mood humeur = Mood::None;
+    FaceDecor decor = FaceDecor::None;
+
+    if (humeurVisage)
+    {
+        // L'heure et la date locales, si la carte les connaît.
+        int heure = -1;
+        int mois = 0;
+        int jour = 0;
+        int64_t secondes = 0;
+        if (HeureLocale(secondes))
+        {
+            // gmtime_r découpe des secondes en date et heure sans appliquer de fuseau : le
+            // décalage du lieu est déjà dans « secondes ».
+            const time_t instant = static_cast<time_t>(secondes);
+            struct tm date = {};
+            gmtime_r(&instant, &date);
+            heure = date.tm_hour;
+            mois = date.tm_mon + 1;
+            jour = date.tm_mday;
+        }
+
+        if (mesureConnue && derniereMesure.air == companion::sensors::AirLevel::High)
+        {
+            humeur = Mood::Stuffy;
+        }
+        else if (mesureConnue && derniereMesure.temperature >= 27)
+        {
+            humeur = Mood::Hot;
+        }
+        else if (mesureConnue && derniereMesure.temperature <= 17)
+        {
+            humeur = Mood::Cold;
+        }
+        else if (heure >= 22 || (heure >= 0 && heure < 5))
+        {
+            humeur = Mood::Tired;
+        }
+
+        companion::wifi::Weather temps;
+        if (mois == 1 && jour == 1)
+        {
+            decor = FaceDecor::Confetti;
+        }
+        else if (mois == 12)
+        {
+            decor = FaceDecor::WinterHat;
+        }
+        else if (meteo.Last(temps) && temps.kind == "soleil" && temps.isDay && temps.temperature >= 25)
+        {
+            decor = FaceDecor::Sunglasses;
+        }
+    }
+
+    if (humeur == humeurMontree && decor == decorMontre)
+    {
+        return;
+    }
+
+    humeurMontree = humeur;
+    decorMontre = decor;
+    ecran.SetMood(humeur);
+    ecran.SetFaceDecor(decor);
+
+    static const char* const kHumeurs[] = {"aucune", "chaud", "froid", "fatigue", "air charge"};
+    static const char* const kDecors[] = {"aucun", "bonnet", "lunettes", "confettis"};
+    printf("HUMEUR|%s|decor %s\n", kHumeurs[static_cast<int>(humeur)], kDecors[static_cast<int>(decor)]);
+}
+
 static void SuivreCitations()
 {
     static bool dejaEssaye = false;
@@ -3578,6 +3686,20 @@ static void AppliquerChangementWeb()
     if (alarmeASauver)
     {
         EnregistrerAlarme();
+    }
+
+    // L'humeur du visage : appliquée au passage suivant de SuivreHumeur, en moins d'une seconde.
+    if (voulu.faceMood != humeurVisage)
+    {
+        humeurVisage = voulu.faceMood;
+        nvs_handle_t memoire;
+        if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+        {
+            nvs_set_i32(memoire, "set_mood", humeurVisage ? 1 : 0);
+            nvs_commit(memoire);
+            nvs_close(memoire);
+        }
+        printf("HUMEUR|reglage|%d\n", humeurVisage ? 1 : 0);
     }
 
     // Le nom de la carte.
@@ -4462,6 +4584,56 @@ static void CapturerScenes()
     printf("CAPTURES_FIN\n");
 }
 
+// ---------------------------------------------------------------------------
+// Essai kEssaiVisages : montre et photographie le visage dans tous ses états, sans réseau
+// ni modèle.
+// ---------------------------------------------------------------------------
+static void CapturerVisages()
+{
+    using companion::ui::FaceDecor;
+    using companion::ui::Mood;
+
+    // Une étape : ce qu'on règle, le temps laissé à l'animation, le nom de la copie d'écran.
+    struct Etape
+    {
+        const char* nom;
+        const char* phrase;
+        Face visage;
+        Mood humeur;
+        FaceDecor decor;
+        int attenteMs;
+    };
+    static const Etape kEtapes[] = {
+        {"visage-bonnet", "D\xC3\xA9" "cor : le bonnet.", Face::Serene, Mood::None, FaceDecor::WinterHat, 1200},
+        {"visage-lunettes", "D\xC3\xA9" "cor : les lunettes de soleil.", Face::Serene, Mood::None, FaceDecor::Sunglasses, 1200},
+        {"visage-confettis", "D\xC3\xA9" "cor : les confettis.", Face::Joyful, Mood::None, FaceDecor::Confetti, 3000},
+        {"visage-chaud", "Humeur : il fait chaud.", Face::Serene, Mood::Hot, FaceDecor::None, 1100},
+        {"visage-rire", "Expression : le rire.", Face::Laughing, Mood::None, FaceDecor::None, 1000},
+        {"visage-boude", "Expression : il boude.", Face::Sulking, Mood::None, FaceDecor::None, 1000},
+        {"visage-sursaut", "Expression : le sursaut.", Face::Startled, Mood::None, FaceDecor::None, 1000},
+        {"visage-baille", "Expression : le b\xC3\xA2illement.", Face::Yawning, Mood::None, FaceDecor::None, 1000},
+        {"visage-dort", "Expression : il dort.", Face::Sleepy, Mood::None, FaceDecor::None, 2000},
+    };
+
+    for (const Etape& etape : kEtapes)
+    {
+        ecran.ShowPhrase(etape.phrase);
+        ecran.SetFace(etape.visage);
+        ecran.SetMood(etape.humeur);
+        ecran.SetFaceDecor(etape.decor);
+        vTaskDelay(pdMS_TO_TICKS(etape.attenteMs));
+        ecran.WriteScreenshot(etape.nom);
+    }
+
+    // Retour à la normale : SuivreHumeur remettra l'humeur et le décor du moment.
+    ecran.SetFace(Face::Serene);
+    ecran.SetMood(Mood::None);
+    ecran.SetFaceDecor(FaceDecor::None);
+    humeurMontree = Mood::None;
+    decorMontre = FaceDecor::None;
+    printf("CAPTURES_FIN\n");
+}
+
 static void TacheLlm(void* /*parametre inutilise*/)
 {
     // make_unique : l'objet est créé sur le tas et détruit automatiquement.
@@ -4692,6 +4864,15 @@ static void TacheLlm(void* /*parametre inutilise*/)
             secondesSansDemande = 0;
         }
 
+        // Pendant l'essai du visage : le montrer et le photographier dans tous ses états.
+        static bool visagesFaits = false;
+        if (kEssaiVisages && !visagesFaits)
+        {
+            visagesFaits = true;
+            CapturerVisages();
+            secondesSansDemande = 0;
+        }
+
         // Pendant l'essai du capteur : ouvrir une fois les courbes toutes seules, dès que
         // l'historique a quatre mesures, pour vérifier le panneau sans toucher l'écran.
         static bool courbesEssayees = false;
@@ -4756,6 +4937,7 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // La réserve de citations, renouvelée une fois par jour.
         SuivreCitations();
+        SuivreHumeur();
 
         // Un message à montrer, que les demandes n'auraient pas déjà mis à l'écran.
         SuivreMessages();
