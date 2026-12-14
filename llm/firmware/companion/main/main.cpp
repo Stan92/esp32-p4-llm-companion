@@ -1203,6 +1203,15 @@ static std::string Legende()
     }
 
     std::string texte = kTuiles[tuileAffichee].label;
+    if (tuileAffichee == kTuilePomodoro && pomodoro.Completed() > 0)
+    {
+        // « Pomodoro · 3 terminés aujourd'hui » : le compteur de la journée.
+        const int termines = pomodoro.Completed();
+        texte += " \xC2\xB7 " + std::to_string(termines) +
+                 (termines > 1 ? " termin\xC3\xA9s aujourd'hui" : " termin\xC3\xA9 aujourd'hui");
+        return texte;
+    }
+
     const int age = meteo.AgeSeconds();
     if (tuileAffichee != kTuileMeteo || age < 0)
     {
@@ -3881,6 +3890,76 @@ static void ActualiserEtatWeb()
     etatWeb = etat;
 }
 
+// ---------------------------------------------------------------------------
+// Le compteur de Pomodoros de la journée
+// ---------------------------------------------------------------------------
+// Le service compte les Pomodoros terminés depuis le démarrage. Pour que le compteur soit
+// celui de la JOURNÉE, on retient en mémoire permanente le nombre atteint et le jour
+// (clés « pomo_n » et « pomo_day », le jour étant le nombre de jours depuis 1970, à l'heure
+// locale) :
+//   - après un redémarrage le même jour, le compteur reprend où il en était ;
+//   - quand la date change, il repart de zéro.
+// Sans heure connue (pas de Wi-Fi), rien n'est retenu : le compteur vaut depuis le démarrage.
+static int32_t jourDesPomodoros = -1;   // le jour en cours ; -1 tant que l'heure est inconnue
+
+static void RetenirPomodoros()
+{
+    int64_t locale = 0;
+    if (!HeureLocale(locale))
+    {
+        return;
+    }
+
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_i32(memoire, "pomo_day", static_cast<int32_t>(locale / 86400));
+        nvs_set_i32(memoire, "pomo_n", pomodoro.Completed());
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+    printf("POMODORO|retenu|%d termine(s) aujourd'hui\n", pomodoro.Completed());
+}
+
+// Appelée chaque seconde.
+static void SuivreJourPomodoros()
+{
+    int64_t locale = 0;
+    if (!HeureLocale(locale))
+    {
+        return;
+    }
+
+    const int32_t jour = static_cast<int32_t>(locale / 86400);
+    if (jourDesPomodoros < 0)
+    {
+        // L'heure vient d'arriver : si des Pomodoros ont été retenus aujourd'hui, avant un
+        // redémarrage, ils s'ajoutent à ceux terminés depuis.
+        jourDesPomodoros = jour;
+        nvs_handle_t memoire;
+        if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+        {
+            int32_t jourRetenu = -1;
+            int32_t nombre = 0;
+            nvs_get_i32(memoire, "pomo_day", &jourRetenu);
+            nvs_get_i32(memoire, "pomo_n", &nombre);
+            nvs_close(memoire);
+            if (jourRetenu == jour && nombre > 0)
+            {
+                pomodoro.Restore(pomodoro.Completed() + nombre);
+                printf("POMODORO|repris|%d termine(s) aujourd'hui\n", pomodoro.Completed());
+            }
+        }
+    }
+    else if (jour != jourDesPomodoros)
+    {
+        // Minuit est passé : une nouvelle journée commence.
+        jourDesPomodoros = jour;
+        pomodoro.Restore(0);
+        printf("POMODORO|nouvelle journee\n");
+    }
+}
+
 static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
 {
     // Avant tout : les réglages venus de la page web, le panneau du réveil s'il est ouvert,
@@ -4001,7 +4080,15 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
         sons.Play(companion::audio::Sound::PomodoroDone);   // le son part tout de suite, la phrase suit
         tuileAffichee = kTuilePomodoro;
         TraiterDemande(moteur, agent, "<intent=pomodoro_stop;raison=fin>", esp_timer_get_time());
+
+        // La carte est fière de toi : le visage rit et tressaute sous une pluie de confettis.
+        // Le compteur du jour, que l'outil vient d'augmenter, est gardé en mémoire permanente.
+        ecran.Celebrate();
+        RetenirPomodoros();
     }
+
+    // 1 bis. Le compteur de Pomodoros est celui de la journée : voir SuivreJourPomodoros.
+    SuivreJourPomodoros();
 
     // 2. La tuile du Pomodoro : le temps restant et la barre de progression.
     //    "static" : ces variables gardent leur valeur d'un appel à l'autre (≈ un champ privé).
@@ -4550,6 +4637,18 @@ static void EssayerOutils(LlmEngine& moteur, AgentRuntime& agent)
     demander(kTuilePomodoro);       // … interrompu : la même tuile l'arrête
 
     printf("OUTIL|fin de l'essai|%d pomodoro(s) termine(s)\n", pomodoro.Completed());
+
+    // L'essai ne laisse pas de faux Pomodoros au compteur de la journée : ce qu'il a fait
+    // retenir en mémoire permanente est effacé, et le compteur repart de zéro.
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_erase_key(memoire, "pomo_day");
+        nvs_erase_key(memoire, "pomo_n");
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+    pomodoro.Restore(0);
 }
 
 // ---------------------------------------------------------------------------

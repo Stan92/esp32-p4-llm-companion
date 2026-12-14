@@ -159,6 +159,10 @@ namespace companion::ui {
         // L'humeur du visage au repos, et le décor du jour. Sans effet visible tant que le
         // visage n'est pas à l'écran.
         void SetMood(Mood mood);
+
+        // Une petite fête de quelques secondes : le visage rit, tressaute, et des confettis
+        // tombent. Sans effet si le visage n'est pas à l'écran.
+        void Celebrate();
         void SetFaceDecor(FaceDecor decor);
 
         // ---- La barre d'état ----
@@ -639,6 +643,7 @@ namespace companion::ui {
         Mood mood_ = Mood::None;
         FaceDecor decor_ = FaceDecor::None;
         int moodMs_ = 4000;                    // temps avant le prochain geste d'humeur
+        int celebrateMs_ = 0;                  // temps de fête restant (confettis)
         lv_obj_t* sweat_ = nullptr;            // la goutte de sueur
         bool sweatOn_ = false;
         lv_obj_t* hatParts_[3] = {};           // le bonnet : la calotte, le bord, le pompon
