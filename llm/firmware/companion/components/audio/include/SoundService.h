@@ -29,6 +29,8 @@ namespace companion::audio {
         AirAlert,       // alerte sur l'air : deux notes douces
         Feedback,       // une note brève : fait entendre le volume pendant qu'on le règle
         Message,        // un message vient d'arriver : deux notes qui montent
+        Giggle,         // le visage rit : cinq notes vives qui montent
+        Grumble,        // le visage boude : deux notes graves qui descendent
         Alarm,          // le réveil : un air d'une douzaine de secondes, que l'appelant relance tant qu'il sonne
     };
 

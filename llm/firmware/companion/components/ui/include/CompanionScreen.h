@@ -52,7 +52,24 @@ namespace companion::ui {
         Sleepy,     // endormi : yeux fermés (personne n'a rien demandé depuis un moment)
         Joyful,     // joyeux : grand sourire (Pomodoro terminé)
         Thinking,   // réflexion : les yeux vont et viennent pendant que le modèle calcule
+        Laughing,   // rire : yeux plissés, très grand sourire (on le chatouille)
+        Sulking,    // boude : yeux mi-clos, moue (on l'a trop chatouillé)
+        Startled,   // sursaut : yeux écarquillés (on le réveille)
     };
+
+    // Ce qui arrive au visage quand on le touche. L'écran réagit tout seul (expression,
+    // animation) ; il prévient ensuite le programme, qui peut y ajouter un son.
+    enum class FaceTouch
+    {
+        Tickle,   // un appui : il sourit
+        Laugh,    // plusieurs appuis rapprochés : il rit
+        Sulk,     // on insiste : il boude quelques secondes, et n'écoute plus
+        Wake,     // il dormait : il sursaute et se réveille
+    };
+
+    // La fonction appelée quand on touche le visage. Elle s'exécute dans la tâche de
+    // l'écran, verrou pris : elle doit être brève et n'appeler aucune méthode de l'écran.
+    using FaceHandler = void (*)(FaceTouch touch);
 
     // Les icônes des tuiles (dessinées par tools\gen_icons.py, rangées dans Icons.h).
     enum class Icon
@@ -104,6 +121,13 @@ namespace companion::ui {
 
         // Change l'expression du visage. Pendant un calcul, elle est retenue et dessinée après.
         void SetFace(Face face);
+
+        // Le visage s'endort : ses paupières tombent en deux secondes, puis il dort
+        // (expression Sleepy). Sans effet s'il dort déjà.
+        void FallAsleep();
+
+        // La fonction à prévenir quand on touche le visage (nullptr : personne).
+        void SetFaceHandler(FaceHandler handler);
 
         // ---- La barre d'état ----
 
@@ -543,6 +567,39 @@ namespace companion::ui {
         lv_obj_t* mouthLine_ = nullptr;
         Face face_ = Face::Serene;   // l'expression demandée par SetFace
         bool busy_ = false;          // true pendant un calcul : le visage montre Thinking
+
+        // La vie du visage : il cligne des yeux et regarde ailleurs de temps en temps, il
+        // réagit quand on le touche, et de petits « z » flottent quand il dort.
+        lv_obj_t* faceTouch_ = nullptr;        // la zone sensible, invisible, posée sur le visage
+        lv_obj_t* sleepMarks_[2] = {};         // les « z » du sommeil
+        bool sleepMarksOn_ = false;
+        lv_timer_t* faceTimer_ = nullptr;      // bat quatre fois par seconde
+        FaceHandler faceHandler_ = nullptr;
+        int eyeWidth_ = 26;                    // les yeux de l'expression dessinée : les
+        int eyeHeight_ = 26;                   // animations partent de là et y reviennent
+        int eyeY_ = 0;
+        bool reacting_ = false;                // true : une réaction passe avant face_
+        Face reaction_ = Face::Serene;
+        int reactionMs_ = 0;                   // temps que la réaction doit encore durer
+        bool sulking_ = false;                 // true : il boude, les appuis sont ignorés
+        int taps_ = 0;                         // appuis rapprochés déjà comptés
+        int tapWindowMs_ = 0;                  // temps avant d'oublier ces appuis
+        int idleMs_ = 3000;                    // temps avant le prochain clignement
+        Face ShownFace() const;                // l'expression à dessiner à cet instant
+        bool Covered() const;                  // true : un panneau recouvre la carte
+        bool FaceVisible() const;              // true : le visage est à l'écran
+        void React(Face face, int milliseconds);
+        void TickFace(int milliseconds);
+        void Blink();
+        void Glance();
+        void Bounce();
+        void ShowSleepMarks(bool on);
+        static void OnFaceTimer(lv_timer_t* timer);
+        static void OnFaceClicked(lv_event_t* event);
+        static void AnimateBlink(void* self, int32_t percent);
+        static void AnimateDroop(void* self, int32_t percent);
+        static void AnimateGlance(void* self, int32_t offset);
+        static void AnimateBounce(void* self, int32_t offset);
 
         // La scène météo, qui prend la place du visage pour une réponse de météo.
         WeatherScene scene_;

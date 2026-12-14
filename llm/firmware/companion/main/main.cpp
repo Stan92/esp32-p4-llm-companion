@@ -1735,6 +1735,32 @@ static bool SurReveil(int /*numero*/)
 }
 
 // ---------------------------------------------------------------------------
+// Fonction du visage : on l'a touché. L'écran a déjà réagi tout seul (sourire, rire,
+// bouderie, sursaut) ; il reste le son, et à compter ce geste comme un signe de vie pour
+// que l'horloge de veille ne vienne pas l'interrompre.
+// Tâche LVGL : jouer un son (une simple mise en file) et déposer une demande, rien d'autre.
+// ---------------------------------------------------------------------------
+static void SurVisage(companion::ui::FaceTouch geste)
+{
+    using companion::ui::FaceTouch;
+    if (geste == FaceTouch::Laugh && !sons.Busy())
+    {
+        sons.Play(companion::audio::Sound::Giggle);
+    }
+    else if (geste == FaceTouch::Sulk)
+    {
+        sons.Play(companion::audio::Sound::Grumble);
+    }
+    DeposerDemande(kDemandeReveil);
+}
+
+// true entre le moment où le visage s'assoupit et la demande suivante. Tâche principale.
+static bool visageAssoupi = false;
+
+// Le visage s'assoupit quelques secondes avant l'arrivée de l'horloge de veille.
+static constexpr int kSecondesAssoupissement = 8;
+
+// ---------------------------------------------------------------------------
 // La veille : quand personne ne demande rien, une horloge recouvre l'écran.
 // ---------------------------------------------------------------------------
 static bool enVeille = false;        // true : la carte est en veille (horloge affichée si l'heure est connue)
@@ -4616,6 +4642,7 @@ static void TacheLlm(void* /*parametre inutilise*/)
         ecran.SetTileEnabled(kTuileAir, false);
         ecran.SetTileEnabled(kTuileCourbes, false);
     }
+    ecran.SetFaceHandler(SurVisage);   // un appui sur le visage : il réagit
     ecran.ShowWifiButton(SurBoutonWifi, kDemandeWifi);
     ecran.ShowClockButton(SurAlarme, kDemandeAlarmeOuvrir);   // un appui sur l'heure : le réveil
     ecran.SetAlarmArmed(alarme.Settings().enabled && alarme.Settings().days != 0);
@@ -4629,6 +4656,14 @@ static void TacheLlm(void* /*parametre inutilise*/)
     {
         if (xQueueReceive(fileDemandes, &demande, pdMS_TO_TICKS(1000)) == pdTRUE)
         {
+            // Le visage s'assoupissait : une demande le réveille. (Avant le traitement, pour
+            // que l'expression choisie par la réponse ait le dernier mot.)
+            if (visageAssoupi)
+            {
+                visageAssoupi = false;
+                ecran.SetFace(Face::Serene);
+            }
+
             Traiter(*moteur, agent, demande);
             secondesSansDemande = 0;
             QuitterVeille();   // toute demande sort de la veille
@@ -4688,6 +4723,7 @@ static void TacheLlm(void* /*parametre inutilise*/)
             if (!enVeille)
             {
                 enVeille = true;
+                visageAssoupi = false;   // la veille prend le relais : c'est elle qui le réveillera
                 // Une autre citation à chaque apparition de l'horloge ; aucune si le réglage est coupé.
                 citationVeille = reglages.quotes ? citations.Next() : std::string();
                 ecran.SetFace(Face::Sleepy);   // le visage s'endort (visible si l'heure est inconnue)
@@ -4702,6 +4738,14 @@ static void TacheLlm(void* /*parametre inutilise*/)
                 AfficherVeille();
             }
             RetenirAspectHorloge();
+        }
+        else if (!visageAssoupi && SommeilApresSecondes() >= 30
+                 && secondesSansDemande == SommeilApresSecondes() - kSecondesAssoupissement)
+        {
+            // L'horloge de veille arrive dans quelques secondes : les paupières du visage
+            // tombent, il s'endort. Une demande d'ici là le réveille.
+            ecran.FallAsleep();
+            visageAssoupi = true;
         }
 
         // L'économie d'écran : atténuation, puis extinction, selon les réglages.

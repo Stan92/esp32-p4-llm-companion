@@ -97,6 +97,18 @@ namespace companion::ui {
         constexpr int kMouthArcSize = 58;      // diamètre du cercle dont la bouche courbe est un morceau
         constexpr int kFaceBottom = 102;       // la phrase commence sous cette hauteur
 
+    // La vie du visage : clignements au repos, réactions au toucher, endormissement.
+    constexpr int kFaceTouchWidth = 160;   // largeur de la zone sensible posée sur le visage
+    constexpr int kFaceTickMs = 250;       // le battement qui fait vivre le visage
+    constexpr int kBlinkEveryMinMs = 2500; // un clignement toutes les 2,5 à 6,5 secondes
+    constexpr int kBlinkEveryMaxMs = 6500;
+    constexpr int kGlanceOffset = 7;       // déplacement des yeux pour un regard de côté
+    constexpr int kTapWindowMs = 1500;     // deux appuis plus espacés ne sont pas « de suite »
+    constexpr int kTapsToLaugh = 3;        // au troisième appui de suite, il rit
+    constexpr int kTapsToSulk = 7;         // au septième, il boude
+    constexpr int kSulkMs = 4000;          // … pendant quatre secondes
+    constexpr int kDroopMs = 2000;         // temps que mettent les paupières à tomber
+
         // ---- L'écran de visée ----
         constexpr int kViewSize = 320;        // côté de l'image affichée : toute la largeur de l'écran
         constexpr int kViewTop = 44;          // l'image commence sous le titre
@@ -512,16 +524,7 @@ namespace companion::ui {
         // calcul (le visage réfléchit), ni sous un panneau, l'horloge de veille ou le voile
         // de la veille de l'écran. Une scène animée sous un panneau ferait redessiner ce
         // panneau trente fois par seconde pour rien.
-        bool covered = false;
-        for (lv_obj_t* cover :
-             {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, alarm_, ringing_, message_,
-              standbyCover_})
-        {
-            // Un panneau pas encore créé vaut nullptr.
-            covered = covered || (cover != nullptr && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN));
-        }
-
-        if (sceneWanted_ && !busy_ && !covered)
+        if (sceneWanted_ && !busy_ && !Covered())
         {
             // La scène prend la place du visage.
             StopEyeAnimation(eyeLeft_);
@@ -538,8 +541,23 @@ namespace companion::ui {
             scene_.Clear();
             lv_obj_set_hidden(eyeLeft_, false);
             lv_obj_set_hidden(eyeRight_, false);
-            ApplyFace(busy_ ? Face::Thinking : face_);   // règle aussi la bouche
+            ApplyFace(ShownFace());   // règle aussi la bouche
         }
+    }
+
+    bool CompanionScreen::Covered() const
+    {
+        for (lv_obj_t* cover :
+             {viewfinder_, idleClock_, curves_, forecast_, settings_, webPanel_, alarm_, ringing_, message_,
+              standbyCover_})
+        {
+            // Un panneau pas encore créé vaut nullptr.
+            if (cover != nullptr && !lv_obj_has_flag(cover, LV_OBJ_FLAG_HIDDEN))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     void CompanionScreen::ShowWeatherScene(const WeatherSceneSpec& spec)
@@ -578,7 +596,330 @@ namespace companion::ui {
         // La bouche droite : un rectangle fin aux bouts arrondis.
         mouthLine_ = CreateBox(parent, kColorText, LV_RADIUS_CIRCLE);
 
+        // Les « z » du sommeil : deux lettres, à droite au-dessus des yeux, cachées tant
+        // que le visage ne dort pas.
+        const char* letters[] = {"z", "Z"};
+        for (int i = 0; i < 2; i++)
+        {
+            sleepMarks_[i] = lv_label_create(parent);
+            lv_label_set_text(sleepMarks_[i], letters[i]);
+            lv_obj_set_style_text_font(sleepMarks_[i], i == 0 ? fontLabel : fontTitle, 0);
+            lv_obj_set_style_text_color(sleepMarks_[i], lv_color_hex(kColorMuted), 0);
+            lv_obj_set_pos(sleepMarks_[i], kFaceCenterX + kEyeOffsetX + 22 + i * 14, 22 - i * 18);
+            lv_obj_set_hidden(sleepMarks_[i], true);
+        }
+
+        // La zone sensible : un rectangle invisible posé sur le visage, qui capte le doigt.
+        // (Les yeux et la bouche, eux, ne réagissent pas : CreateBox les rend insensibles.)
+        faceTouch_ = CreateBox(parent, kColorCard, 0);
+        lv_obj_set_style_bg_opa(faceTouch_, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(faceTouch_, kFaceTouchWidth, kFaceBottom);
+        lv_obj_set_pos(faceTouch_, kFaceCenterX - kFaceTouchWidth / 2, 0);
+        lv_obj_add_flag(faceTouch_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(faceTouch_, OnFaceClicked, LV_EVENT_CLICKED, this);
+
         ApplyFace(face_);
+
+        // Le battement du visage : un lv_timer appelle OnFaceTimer à intervalles réguliers,
+        // dans la tâche de l'écran. Comparaison C# : un DispatcherTimer de WPF.
+        faceTimer_ = lv_timer_create(OnFaceTimer, kFaceTickMs, this);
+    }
+
+    // -----------------------------------------------------------------------
+    // La vie du visage
+    // -----------------------------------------------------------------------
+    // Trois choses le rendent vivant, toutes décidées ici sans rien demander au reste du
+    // programme :
+    //   - au repos, il cligne des yeux à intervalles irréguliers et jette parfois un regard
+    //     de côté ;
+    //   - touché, il sourit ; touché plusieurs fois de suite, il rit ; si l'on insiste, il
+    //     boude et n'écoute plus pendant quelques secondes ;
+    //   - endormi, de petits « z » clignotent au-dessus de lui, et un appui le fait sursauter.
+    // Rien de tout cela ne tourne quand le visage n'est pas visible (calcul en cours, scène
+    // météo, panneau ouvert, horloge de veille) : une animation cachée ferait redessiner
+    // l'écran pour rien.
+
+    Face CompanionScreen::ShownFace() const
+    {
+        // Par ordre de priorité : le calcul, une réaction en cours, l'expression demandée.
+        return busy_ ? Face::Thinking : reacting_ ? reaction_ : face_;
+    }
+
+    bool CompanionScreen::FaceVisible() const
+    {
+        return !busy_ && !scene_.Visible() && !Covered();
+    }
+
+    void CompanionScreen::React(Face face, int milliseconds)
+    {
+        reacting_ = true;
+        reaction_ = face;
+        reactionMs_ = milliseconds;
+        if (FaceVisible())
+        {
+            ApplyFace(ShownFace());
+        }
+    }
+
+    void CompanionScreen::OnFaceTimer(lv_timer_t* timer)
+    {
+        static_cast<CompanionScreen*>(lv_timer_get_user_data(timer))->TickFace(kFaceTickMs);
+    }
+
+    void CompanionScreen::TickFace(int milliseconds)
+    {
+        // Les appuis rapprochés sont oubliés après un moment de calme.
+        if (tapWindowMs_ > 0)
+        {
+            tapWindowMs_ -= milliseconds;
+            if (tapWindowMs_ <= 0)
+            {
+                taps_ = 0;
+            }
+        }
+
+        const bool visible = FaceVisible();
+        ShowSleepMarks(visible && ShownFace() == Face::Sleepy);
+
+        // Une réaction dure un temps donné, puis l'expression demandée revient.
+        if (reacting_)
+        {
+            reactionMs_ -= milliseconds;
+            if (reactionMs_ <= 0)
+            {
+                reacting_ = false;
+                sulking_ = false;
+                if (visible)
+                {
+                    ApplyFace(ShownFace());
+                }
+            }
+            return;
+        }
+
+        // Au repos : un clignement de temps en temps, parfois un regard de côté. Pas quand
+        // il dort ou réfléchit, ni pendant que ses paupières tombent.
+        const Face shown = ShownFace();
+        if (!visible || shown == Face::Sleepy || shown == Face::Thinking ||
+            lv_anim_get(this, AnimateDroop) != nullptr)
+        {
+            return;
+        }
+
+        idleMs_ -= milliseconds;
+        if (idleMs_ <= 0)
+        {
+            // lv_rand(a, b) : un nombre au hasard entre a et b compris.
+            idleMs_ = static_cast<int>(lv_rand(kBlinkEveryMinMs, kBlinkEveryMaxMs));
+            if (lv_rand(0, 4) == 0)
+            {
+                Glance();
+            }
+            else
+            {
+                Blink();
+            }
+        }
+    }
+
+    // Les animations ci-dessous passent « this » à LVGL comme objet animé : la fonction
+    // appelée à chaque image retrouve ainsi l'écran, et règle les deux yeux à la fois.
+
+    // La hauteur des yeux, en pour cent de celle de l'expression : 100 = ouverts.
+    void CompanionScreen::AnimateBlink(void* self, int32_t percent)
+    {
+        auto* screen = static_cast<CompanionScreen*>(self);
+        const int height = std::max(3, screen->eyeHeight_ * static_cast<int>(percent) / 100);
+        PlaceEye(screen->eyeLeft_, kFaceCenterX - kEyeOffsetX, screen->eyeY_, screen->eyeWidth_, height);
+        PlaceEye(screen->eyeRight_, kFaceCenterX + kEyeOffsetX, screen->eyeY_, screen->eyeWidth_, height);
+    }
+
+    // Même réglage, sous un autre nom : LVGL reconnaît une animation à sa fonction, et le
+    // clignement ne doit pas être confondu avec les paupières qui tombent.
+    void CompanionScreen::AnimateDroop(void* self, int32_t percent)
+    {
+        AnimateBlink(self, percent);
+    }
+
+    void CompanionScreen::AnimateGlance(void* self, int32_t offset)
+    {
+        auto* screen = static_cast<CompanionScreen*>(self);
+        lv_obj_set_style_translate_x(screen->eyeLeft_, offset, 0);
+        lv_obj_set_style_translate_x(screen->eyeRight_, offset, 0);
+    }
+
+    void CompanionScreen::AnimateBounce(void* self, int32_t offset)
+    {
+        auto* screen = static_cast<CompanionScreen*>(self);
+        for (lv_obj_t* part : {screen->eyeLeft_, screen->eyeRight_, screen->mouthArc_, screen->mouthLine_})
+        {
+            lv_obj_set_style_translate_y(part, offset, 0);
+        }
+    }
+
+    // Un clignement : les yeux se ferment en 70 ms, restent clos un instant, se rouvrent.
+    void CompanionScreen::Blink()
+    {
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, this);
+        lv_anim_set_exec_cb(&animation, AnimateBlink);
+        lv_anim_set_values(&animation, 100, 8);
+        lv_anim_set_duration(&animation, 70);
+        lv_anim_set_reverse_delay(&animation, 40);
+        lv_anim_set_reverse_duration(&animation, 90);
+        lv_anim_start(&animation);
+    }
+
+    // Un regard de côté : les yeux glissent, s'attardent, reviennent.
+    void CompanionScreen::Glance()
+    {
+        const int side = lv_rand(0, 1) == 0 ? -kGlanceOffset : kGlanceOffset;
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, this);
+        lv_anim_set_exec_cb(&animation, AnimateGlance);
+        lv_anim_set_values(&animation, 0, side);
+        lv_anim_set_duration(&animation, 200);
+        lv_anim_set_reverse_delay(&animation, 600);
+        lv_anim_set_reverse_duration(&animation, 200);
+        lv_anim_start(&animation);
+    }
+
+    // Le rire : tout le visage tressaute quatre fois.
+    void CompanionScreen::Bounce()
+    {
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, this);
+        lv_anim_set_exec_cb(&animation, AnimateBounce);
+        lv_anim_set_values(&animation, 0, -6);
+        lv_anim_set_duration(&animation, 90);
+        lv_anim_set_reverse_duration(&animation, 90);
+        lv_anim_set_repeat_count(&animation, 4);
+        lv_anim_start(&animation);
+    }
+
+    void CompanionScreen::ShowSleepMarks(bool on)
+    {
+        if (on == sleepMarksOn_)
+        {
+            return;
+        }
+        sleepMarksOn_ = on;
+
+        for (int i = 0; i < 2; i++)
+        {
+            lv_anim_delete(sleepMarks_[i], AnimateTextOpacity);
+            lv_obj_set_hidden(sleepMarks_[i], !on);
+            if (on)
+            {
+                // Chaque lettre apparaît et s'efface sans fin, la seconde en décalé.
+                lv_anim_t animation;
+                lv_anim_init(&animation);
+                lv_anim_set_var(&animation, sleepMarks_[i]);
+                lv_anim_set_exec_cb(&animation, AnimateTextOpacity);
+                lv_anim_set_values(&animation, LV_OPA_TRANSP, LV_OPA_COVER);
+                lv_anim_set_duration(&animation, 900);
+                lv_anim_set_reverse_duration(&animation, 900);
+                lv_anim_set_delay(&animation, i * 600);
+                lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
+                lv_obj_set_style_text_opa(sleepMarks_[i], LV_OPA_TRANSP, 0);
+                lv_anim_start(&animation);
+            }
+        }
+    }
+
+    // On a touché le visage. Tâche de l'écran, verrou déjà pris.
+    void CompanionScreen::OnFaceClicked(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        if (!screen->FaceVisible() || screen->sulking_)
+        {
+            return;   // la scène météo est à sa place, ou il boude
+        }
+
+        FaceTouch touch = FaceTouch::Tickle;
+        if (screen->ShownFace() == Face::Sleepy)
+        {
+            // Il dormait : il sursaute, puis reprend son expression de tous les jours.
+            screen->face_ = Face::Serene;
+            screen->React(Face::Startled, 700);
+            touch = FaceTouch::Wake;
+        }
+        else
+        {
+            screen->taps_++;
+            screen->tapWindowMs_ = kTapWindowMs;
+            if (screen->taps_ >= kTapsToSulk)
+            {
+                screen->taps_ = 0;
+                screen->sulking_ = true;
+                screen->React(Face::Sulking, kSulkMs);
+                touch = FaceTouch::Sulk;
+            }
+            else if (screen->taps_ >= kTapsToLaugh)
+            {
+                screen->React(Face::Laughing, 1200);
+                screen->Bounce();
+                touch = FaceTouch::Laugh;
+            }
+            else
+            {
+                screen->React(Face::Joyful, 1200);
+            }
+        }
+
+        if (screen->faceHandler_ != nullptr)
+        {
+            screen->faceHandler_(touch);
+        }
+    }
+
+    void CompanionScreen::SetFaceHandler(FaceHandler handler)
+    {
+        DisplayLock lock;
+        faceHandler_ = handler;
+    }
+
+    void CompanionScreen::FallAsleep()
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        if (face_ == Face::Sleepy)
+        {
+            return;
+        }
+
+        reacting_ = false;
+        sulking_ = false;
+        if (!FaceVisible())
+        {
+            face_ = Face::Sleepy;   // personne ne le voit : il dort tout de suite
+            return;
+        }
+
+        // Les paupières tombent lentement ; à la fin de l'animation, il dort pour de bon.
+        ApplyFace(face_);
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, this);
+        lv_anim_set_exec_cb(&animation, AnimateDroop);
+        lv_anim_set_values(&animation, 100, 20);
+        lv_anim_set_duration(&animation, kDroopMs);
+        lv_anim_set_completed_cb(&animation, [](lv_anim_t* done) {
+            auto* screen = static_cast<CompanionScreen*>(done->var);
+            screen->face_ = Face::Sleepy;
+            if (screen->FaceVisible())
+            {
+                screen->ApplyFace(screen->ShownFace());
+            }
+        });
+        lv_anim_start(&animation);
     }
 
     void CompanionScreen::ApplyFace(Face face)
@@ -587,6 +928,16 @@ namespace companion::ui {
         // précédente était « réflexion ».
         StopEyeAnimation(eyeLeft_);
         StopEyeAnimation(eyeRight_);
+
+        // … et les petites animations du visage vivant, qui partent de l'expression dessinée.
+        lv_anim_delete(this, AnimateBlink);
+        lv_anim_delete(this, AnimateDroop);
+        lv_anim_delete(this, AnimateGlance);
+        lv_anim_delete(this, AnimateBounce);
+        for (lv_obj_t* part : {eyeLeft_, eyeRight_, mouthArc_, mouthLine_})
+        {
+            lv_obj_set_style_translate_y(part, 0, 0);
+        }
 
         // Chaque expression se résume à cinq réglages : la taille des yeux, leur hauteur,
         // et la bouche (un trait d'une certaine largeur, ou une courbe entre deux angles).
@@ -628,7 +979,26 @@ namespace companion::ui {
             eyeY = kEyeCenterY - 6;         // regard vers le haut
             lineWidth = 18;
             break;
+        case Face::Laughing:
+            eyeHeight = 9;                  // yeux plissés par le rire
+            arcStart = 10; arcEnd = 170;    // très grand sourire
+            arcWidth = 7;
+            break;
+        case Face::Sulking:
+            eyeHeight = 12;                 // yeux mi-clos
+            eyeY = kEyeCenterY + 2;
+            arcStart = 235; arcEnd = 305;   // petite moue
+            break;
+        case Face::Startled:
+            eyeWidth = 30; eyeHeight = 34;  // yeux écarquillés
+            lineWidth = 12;                 // petite bouche
+            break;
         }
+
+        // Retenus pour les animations (clignement, paupières), qui en partent et y reviennent.
+        eyeWidth_ = eyeWidth;
+        eyeHeight_ = eyeHeight;
+        eyeY_ = eyeY;
 
         PlaceEye(eyeLeft_, kFaceCenterX - kEyeOffsetX, eyeY, eyeWidth, eyeHeight);
         PlaceEye(eyeRight_, kFaceCenterX + kEyeOffsetX, eyeY, eyeWidth, eyeHeight);
@@ -670,10 +1040,15 @@ namespace companion::ui {
         }
 
         DisplayLock lock;
-        face_ = face;          // retenue dans tous les cas
+        if (face != face_)
+        {
+            reacting_ = false;   // une NOUVELLE expression met fin à une réaction en cours
+            sulking_ = false;
+        }
+        face_ = face;            // retenue dans tous les cas
         if (!busy_ && !scene_.Visible())
         {
-            ApplyFace(face);   // dessinée tout de suite, sauf pendant un calcul ou sous la scène météo
+            ApplyFace(ShownFace());   // dessinée tout de suite, sauf pendant un calcul ou sous la scène météo
         }
     }
 
