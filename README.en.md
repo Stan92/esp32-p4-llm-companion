@@ -54,6 +54,8 @@ The model's sentence **is written before your eyes**, a few letters at a time, w
 
 At the end of a **Pomodoro**, the face laughs under falling confetti, and the board counts the day's sessions (the count survives a restart and resets at midnight).
 
+Three **reminders at fixed times** are set from the web page (a time, days, a short text): when the time comes, the board plays a sound and shows the reminder until someone touches "Vu" (seen).
+
 A **night range** (11 pm to 7 am by default, adjustable from the web page) keeps the board quiet: no unprompted alert or greeting, no sound when a note arrives, screen off after one minute even if someone moves. The alarm clock still rings, and anything you ask by touching the screen works as it does by day.
 
 The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, a note to leave on the screen, the readings log to download as CSV, the alarm, the settings and the board's memory usage. It updates by itself: the board pushes what changes over a permanent channel (websocket), within about a second. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements, change the settings and send a message.

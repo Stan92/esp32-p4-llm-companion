@@ -119,6 +119,16 @@ namespace companion::web {
         int alarmDays = 0b0011111;   // un bit par jour coché : bit 0 = lundi … bit 6 = dimanche
     };
 
+    // Un rappel à heure fixe, tel que la page le lit et l'écrit.
+    struct WebReminder
+    {
+        bool enabled = false;
+        int hour = 8;        // 0 à 23
+        int minute = 0;      // 0 à 59
+        int days = 127;      // un bit par jour : bit 0 = lundi … bit 6 = dimanche
+        std::string text;    // ce que la carte affichera à l'heure dite
+    };
+
     // Ce que la carte a fait d'un message envoyé par « /api/message ».
     enum class WebMessageResult
     {
@@ -250,6 +260,12 @@ namespace companion::web {
         virtual uint32_t TraceNumber() = 0;
         virtual void Trace(WebTrace& trace) = 0;
         virtual bool Ask(const std::string& intent) = 0;
+
+        // Les rappels à heure fixe : la liste entière, et le remplacement de l'un d'eux
+        // (numéro à partir de 0). SetReminder rend false si le numéro n'existe pas ou si
+        // le texte est trop long.
+        virtual void Reminders(std::vector<WebReminder>& reminders) = 0;
+        virtual bool SetReminder(int index, const WebReminder& reminder) = 0;
     };
 
     class WebServer

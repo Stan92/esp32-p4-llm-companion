@@ -52,6 +52,8 @@ La phrase du modèle **s'écrit sous les yeux**, par petits morceaux, pendant qu
 
 À la fin d'un **Pomodoro**, le visage rit sous une pluie de confettis, et la carte compte ceux de la journée (le compteur survit à un redémarrage et repart de zéro à minuit).
 
+Trois **rappels à heure fixe** se règlent depuis la page web (une heure, des jours, un texte court) : à l'heure dite, la carte sonne et affiche le rappel jusqu'à ce qu'on touche « Vu ».
+
 Une **plage de nuit** (de 23 h à 7 h par défaut, réglable depuis la page web) fait taire la carte : ni alerte spontanée ni bonjour, pas de son à l'arrivée d'un mot, écran éteint après une minute même si l'on bouge. Le réveil sonne quand même, et tout ce que l'on demande en touchant l'écran marche comme le jour.
 
 La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, un mot à laisser sur l'écran, le journal des mesures à télécharger en CSV, le réveil, les réglages et la mémoire vive de la carte. Elle se met à jour toute seule : la carte lui pousse ce qui change par un canal permanent (websocket), en une seconde environ. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures, changer les réglages et envoyer un message.

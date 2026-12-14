@@ -64,6 +64,7 @@
 #include "NightRange.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
 #include "Drawing.h"            // Composant "tools" : la lecture d'un dessin envoyé par la page web
 #include "MessageQueue.h"       // Composant "tools" : la file des messages reçus par la page web
+#include "ReminderList.h"       // Composant "tools" : les rappels à heure fixe
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
 #include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
@@ -538,6 +539,8 @@ public:
     uint32_t TraceNumber() override;
     void Trace(companion::web::WebTrace& trace) override;
     bool Ask(const std::string& intent) override;
+    void Reminders(std::vector<companion::web::WebReminder>& reminders) override;
+    bool SetReminder(int index, const companion::web::WebReminder& reminder) override;
 
     // La recherche des réseaux se fait ici même, dans la tâche du serveur web : elle
     // dure deux à trois secondes, que la tâche principale n'a pas à attendre.
@@ -3431,6 +3434,158 @@ companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text,
     return resultat == AddResult::Added ? WebMessageResult::Added : WebMessageResult::Replaced;
 }
 
+// ---------------------------------------------------------------------------
+// Les rappels à heure fixe
+// ---------------------------------------------------------------------------
+// Trois rappels, réglés depuis la page web (heure, jours, texte court). À l'heure dite, le
+// texte entre dans la file des messages comme un mot : il s'affiche dans la bulle, avec le
+// son d'arrivée, et reste jusqu'à ce qu'on touche « Vu ». Un rappel sonne même pendant la
+// plage de nuit : son heure a été choisie exprès.
+//
+// La liste est lue par la tâche principale (chaque seconde) et écrite par la tâche du
+// serveur web : d'où le verrou. Elle est gardée en mémoire permanente (clé « reminders »).
+// Sans heure connue (pas de Wi-Fi), aucun rappel ne sonne.
+static std::mutex verrouRappels;
+static companion::tools::ReminderList rappels;
+static constexpr size_t kRappelCaracteres = 60;   // longueur maximale du texte d'un rappel
+static bool sonRappelDu = false;                  // le prochain message affiché est un rappel
+
+static void ChargerRappels()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) != ESP_OK)
+    {
+        return;   // rien n'a encore été enregistré
+    }
+
+    // Premier appel avec nullptr : NVS rend la taille du texte ; second appel : le texte.
+    size_t taille = 0;
+    if (nvs_get_str(memoire, "reminders", nullptr, &taille) == ESP_OK && taille > 1)
+    {
+        std::string texte(taille, '\0');
+        if (nvs_get_str(memoire, "reminders", texte.data(), &taille) == ESP_OK)
+        {
+            texte.resize(taille - 1);   // sans le zéro final que NVS compte
+            std::lock_guard<std::mutex> verrou(verrouRappels);
+            rappels.Deserialize(texte);
+        }
+    }
+    nvs_close(memoire);
+
+    int actifs = 0;
+    for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+    {
+        actifs += rappels.At(i).enabled ? 1 : 0;
+    }
+    printf("RAPPEL|charges|%d en service\n", actifs);
+}
+
+// Tâche du SERVEUR WEB : la page lit la liste.
+void SourceWeb::Reminders(std::vector<companion::web::WebReminder>& reminders)
+{
+    std::lock_guard<std::mutex> verrou(verrouRappels);
+    reminders.clear();
+    for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+    {
+        const companion::tools::Reminder& rappel = rappels.At(i);
+        companion::web::WebReminder copie;
+        copie.enabled = rappel.enabled;
+        copie.hour = rappel.hour;
+        copie.minute = rappel.minute;
+        copie.days = rappel.days;
+        copie.text = rappel.text;
+        reminders.push_back(copie);
+    }
+}
+
+// Tâche du SERVEUR WEB : la page remplace un rappel. Le texte est nettoyé des caractères
+// que l'écran ne sait pas dessiner, puis la liste est enregistrée.
+bool SourceWeb::SetReminder(int index, const companion::web::WebReminder& reminder)
+{
+    companion::tools::Reminder rappel;
+    rappel.enabled = reminder.enabled;
+    rappel.hour = reminder.hour;
+    rappel.minute = reminder.minute;
+    rappel.days = static_cast<uint8_t>(reminder.days);
+    rappel.text = companion::ui::CompanionScreen::Printable(reminder.text);
+    if (NombreCaracteres(rappel.text) > kRappelCaracteres)
+    {
+        return false;
+    }
+
+    std::string aGarder;
+    {
+        std::lock_guard<std::mutex> verrou(verrouRappels);
+        if (!rappels.Set(index, rappel))
+        {
+            return false;
+        }
+        aGarder = rappels.Serialize();
+    }
+
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_str(memoire, "reminders", aGarder.c_str());
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+    printf("RAPPEL|regle|numero %d|%s|%02d:%02d|jours %d\n", index + 1, rappel.enabled ? "en service" : "coupe",
+           rappel.hour, rappel.minute, rappel.days);
+    return true;
+}
+
+// Tâche principale, chaque seconde : les rappels dus entrent dans la file des messages.
+static void SuivreRappels()
+{
+    int64_t locale = 0;
+    if (!HeureLocale(locale))
+    {
+        return;
+    }
+
+    // Les textes des rappels dus sont copiés sous le verrou, puis traités sans lui.
+    std::vector<std::string> dus;
+    {
+        std::lock_guard<std::mutex> verrou(verrouRappels);
+        const int masque = rappels.Update(locale);
+        for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+        {
+            if (masque & (1 << i))
+            {
+                dus.push_back(rappels.At(i).text);
+                printf("RAPPEL|sonne|numero %d\n", i + 1);
+            }
+        }
+    }
+
+    for (const std::string& texte : dus)
+    {
+        companion::tools::Message message;
+        message.kind = companion::tools::MessageKind::Note;
+        message.text = "Rappel : " + texte;
+        message.time = horloge.FormatTime(meteo.UtcOffsetSeconds());
+
+        companion::tools::AddResult resultat;
+        std::string aGarder;
+        {
+            std::lock_guard<std::mutex> verrou(verrouMessages);
+            resultat = messages.Add(message);
+            aGarder = messages.Serialize();
+        }
+
+        if (resultat == companion::tools::AddResult::Full)
+        {
+            printf("RAPPEL|perdu|la file des messages est pleine\n");
+            continue;
+        }
+
+        EnregistrerMessages(aGarder);
+        sonRappelDu = true;
+        DeposerDemande(kDemandeMessageArrive);
+    }
+}
+
 // Tâche LVGL : on a touché « Vu ». Comme pour une tuile, on dépose une demande.
 static bool SurMessageVu(int /*numero*/)
 {
@@ -4406,10 +4561,12 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
         // Un message vient d'arriver : une petite mélodie, et il passe à l'écran s'il est
         // en tête de file. (Toute demande sort aussi la carte de la veille et rallume l'écran.)
         // La nuit, il arrive en silence : l'écran le montre une minute, puis se rendort.
-        if (!EstLaNuit())
+        // Un rappel, lui, sonne à toute heure : c'est son rôle.
+        if (!EstLaNuit() || sonRappelDu)
         {
             sons.Play(companion::audio::Sound::Message);
         }
+        sonRappelDu = false;
         AfficherMessage();
         return;
     }
@@ -5185,6 +5342,7 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // Un message à montrer, que les demandes n'auraient pas déjà mis à l'écran.
         SuivreMessages();
+        SuivreRappels();
 
         // La mémoire de la carte : relevée pour la page web, écrite dans les logs.
         SuivreMemoire();
@@ -5236,6 +5394,7 @@ extern "C" void app_main(void)
     ChargerSalutations();     // le jour du dernier bonjour et du dernier bonsoir
     citations.Load();         // les citations gardées du dernier jour connecté
     ChargerMessages();        // les messages reçus et pas encore lus
+    ChargerRappels();         // les rappels à heure fixe
     ChargerNomCarte();        // le nom choisi depuis la page web, s'il y en a un
     ChargerAlarme();          // le réveil
     PublierReglagesWeb();     // la page web pourra les lire

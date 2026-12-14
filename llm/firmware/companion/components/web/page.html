@@ -239,6 +239,10 @@
     </div>
   </div>
 
+  <h2>Rappels</h2>
+  <div class="carte liste" id="rappels"></div>
+  <span class="discret centre">À l'heure dite, la carte sonne et affiche le rappel jusqu'à ce qu'on touche « Vu ».</span>
+
   <h2>Réglages</h2>
   <div class="carte liste">
     <div class="ligne"><label for="nom-carte">Nom</label>
@@ -531,6 +535,77 @@ function afficherReglages(r) {
   $("nuit-debut").disabled = !r.nuit;     // sans plage de nuit, ses heures ne servent à rien
   $("nuit-fin").disabled = !r.nuit;
   $("mouvement").disabled = !r.veille;    // ni le réveil d'un écran qui ne s'endort pas
+}
+
+// ---------------------------------------------------------------- Les rappels
+// Trois rappels, chacun sur deux lignes : son texte et son interrupteur, puis son heure et
+// ses jours. Chaque changement part tout de suite vers la carte, qui rend la liste entière.
+const JOURS_RAPPEL = [[127, "Tous les jours"], [31, "En semaine"], [96, "Le week-end"]];
+
+function afficherRappels(liste) {
+  const zone = $("rappels");
+  zone.textContent = "";
+  liste.forEach((rappel, numero) => {
+    const bloc = document.createElement("div");
+    bloc.className = "bloc";
+
+    const haut = document.createElement("div");
+    haut.className = "ligne";
+    const texte = document.createElement("input");
+    texte.type = "text";
+    texte.maxLength = 60;
+    texte.placeholder = "Rappel " + (numero + 1);
+    texte.value = rappel.texte;
+    texte.setAttribute("aria-label", "Texte du rappel " + (numero + 1));
+    const actif = document.createElement("input");
+    actif.type = "checkbox";
+    actif.className = "bascule";
+    actif.checked = rappel.actif;
+    actif.setAttribute("aria-label", "Rappel " + (numero + 1) + " en service");
+    haut.append(texte, actif);
+
+    const bas = document.createElement("div");
+    bas.className = "ligne";
+    const heure = document.createElement("input");
+    heure.type = "time";
+    heure.value = enHeure(rappel.heure * 60 + rappel.minute);
+    heure.setAttribute("aria-label", "Heure du rappel " + (numero + 1));
+    const jours = document.createElement("select");
+    jours.setAttribute("aria-label", "Jours du rappel " + (numero + 1));
+    // Des jours choisis autrement que par cette page restent affichés tels quels.
+    const choix = JOURS_RAPPEL.some((jour) => jour[0] === rappel.jours) ? JOURS_RAPPEL
+      : JOURS_RAPPEL.concat([[rappel.jours, "Jours choisis"]]);
+    choix.forEach((jour) => jours.add(new Option(jour[1], jour[0], false, jour[0] === rappel.jours)));
+    bas.append(heure, jours);
+
+    texte.onchange = () => envoyerRappel(numero, { texte: texte.value });
+    actif.onchange = () => envoyerRappel(numero, { actif: actif.checked ? 1 : 0, texte: texte.value });
+    heure.onchange = () => {
+      const minutes = enMinutes(heure.value);
+      if (minutes >= 0) envoyerRappel(numero, { heure: Math.floor(minutes / 60), minute: minutes % 60 });
+    };
+    jours.onchange = () => envoyerRappel(numero, { jours: jours.value });
+
+    bloc.append(haut, bas);
+    zone.append(bloc);
+  });
+}
+
+async function lireRappels() {
+  try {
+    const reponse = await fetch("/api/rappels");
+    if (reponse.ok) afficherRappels((await reponse.json()).rappels);
+  } catch (erreur) { /* la carte ne répond pas : la liste reste vide */ }
+}
+
+async function envoyerRappel(numero, champs) {
+  try {
+    const corps = new URLSearchParams(Object.assign({ n: numero }, champs));
+    const reponse = await fetch("/api/rappels", { method: "POST", body: corps });
+    afficherRappels((await reponse.json()).rappels);
+  } catch (erreur) {
+    afficherLien(false);
+  }
 }
 
 async function lireReglages() {
@@ -920,6 +995,7 @@ const sansCanal = (lire) => () => { if (!canalOuvert) lire(); };
 // ---------------------------------------------------------------------------
 lireEtat().then(lireCourbes).then(ouvrirCanal);
 lireReglages();
+lireRappels();
 lireWifi();
 lireMessages();
 lireSante();
