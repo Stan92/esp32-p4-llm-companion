@@ -110,6 +110,9 @@ namespace companion::web {
         bool greetings = true;       // la carte dit bonjour le matin et bonsoir le soir
         bool quotes = true;          // une citation sous l'horloge de veille
         bool faceMood = true;        // le visage suit la pièce et la date (goutte de sueur, bonnet…)
+        bool nightEnabled = true;    // la plage de nuit : ni alerte ni son d'arrivée, écran éteint
+        int nightFrom = 23 * 60;     // son début, en minutes depuis minuit (0 à 1439)
+        int nightTo = 7 * 60;        // sa fin
         bool alarmEnabled = false;   // le réveil
         int alarmHour = 7;           // 0 à 23
         int alarmMinute = 0;         // 0 à 59

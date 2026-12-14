@@ -60,7 +60,8 @@
 #include "MotionSensor.h"       // Composant "sensors" : le détecteur de mouvement infrarouge
 #include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
-#include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
+#include "AlarmClock.h"
+#include "NightRange.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
 #include "Drawing.h"            // Composant "tools" : la lecture d'un dessin envoyé par la page web
 #include "MessageQueue.h"       // Composant "tools" : la file des messages reçus par la page web
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
@@ -1927,6 +1928,32 @@ static companion::ui::CompanionScreen::Settings reglages;   // les réglages en 
 static bool humeurVisage = true;
 static companion::ui::Mood humeurMontree = companion::ui::Mood::None;
 static companion::ui::FaceDecor decorMontre = companion::ui::FaceDecor::None;
+
+// La plage de nuit : entre ces deux heures (en minutes depuis minuit), la carte se tait.
+//   - pas d'alerte spontanée (air, baromètre, fenêtre ouverte), pas de bonjour ;
+//   - pas de son à l'arrivée d'un message (il s'affiche quand même) ;
+//   - l'écran s'éteint après une minute sans demande, et un mouvement ne le rallume pas.
+// Le réveil, lui, sonne toujours, et tout ce que l'on demande en touchant l'écran marche
+// comme le jour. Réglages de la page web (clés « night_on », « night_from », « night_to »).
+static bool nuitActive = true;
+static int nuitDebut = 23 * 60;
+static int nuitFin = 7 * 60;
+static constexpr int kExtinctionNuitSecondes = 60;
+
+static bool HeureLocale(int64_t& secondes);   // écrite plus bas, avec le réveil
+
+// Fait-il nuit, au sens de ce réglage ? Jamais tant que la carte ne connaît pas l'heure.
+static bool EstLaNuit()
+{
+    int64_t locale = 0;
+    if (!nuitActive || !HeureLocale(locale))
+    {
+        return false;
+    }
+
+    const int minute = static_cast<int>(locale % 86400) / 60;
+    return companion::tools::InNightRange(minute, nuitDebut, nuitFin);
+}
 static bool reglagesOuverts = false;                        // true : le panneau est à l'écran
 
 // Le délai avant l'horloge de veille, en secondes ; 0 = jamais. (30 s pendant l'essai du capteur.)
@@ -1984,6 +2011,18 @@ static void ChargerReglages()
         if (nvs_get_i32(memoire, "set_mood", &valeur) == ESP_OK)
         {
             humeurVisage = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "night_on", &valeur) == ESP_OK)
+        {
+            nuitActive = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "night_from", &valeur) == ESP_OK)
+        {
+            nuitDebut = std::clamp<int>(valeur, 0, companion::tools::kMinutesPerDay - 1);
+        }
+        if (nvs_get_i32(memoire, "night_to", &valeur) == ESP_OK)
+        {
+            nuitFin = std::clamp<int>(valeur, 0, companion::tools::kMinutesPerDay - 1);
         }
 
         nvs_close(memoire);
@@ -2100,8 +2139,18 @@ static void SuivreSommeilEcran()
 
     // Le temps écoulé depuis le dernier signe de vie : une demande, ou un mouvement si le
     // réglage « Réveil au mouvement » est en service. C'est lui que l'on compare aux délais.
+    // La nuit, un mouvement ne compte pas : on ne rallume pas l'écran de quelqu'un qui se
+    // retourne dans son lit.
+    const bool nuit = EstLaNuit();
+    static bool nuitAnnoncee = false;
+    if (nuit != nuitAnnoncee)
+    {
+        nuitAnnoncee = nuit;
+        printf("NUIT|%s\n", nuit ? "debut" : "fin");
+    }
+
     int inactivite = secondesSansDemande;
-    if (reglages.wakeOnMotion && dernierMouvementUs >= 0)
+    if (reglages.wakeOnMotion && dernierMouvementUs >= 0 && !nuit)
     {
         inactivite = std::min(inactivite, static_cast<int>((maintenant - dernierMouvementUs) / 1000000));
     }
@@ -2135,6 +2184,13 @@ static void SuivreSommeilEcran()
         {
             voulu = NiveauEcran::Attenue;
         }
+    }
+
+    // La nuit, l'écran s'éteint vite, quels que soient les délais des réglages (et même si
+    // la veille automatique est coupée).
+    if (nuit && !pomodoro.Running() && !kEssaiCaptures && inactivite >= kExtinctionNuitSecondes)
+    {
+        voulu = NiveauEcran::Eteint;
     }
 
     if (voulu == niveauEcran)
@@ -2601,6 +2657,9 @@ static void PublierReglagesWeb()
     copie.greetings = reglages.greetings;
     copie.quotes = reglages.quotes;
     copie.faceMood = humeurVisage;
+    copie.nightEnabled = nuitActive;
+    copie.nightFrom = nuitDebut;
+    copie.nightTo = nuitFin;
     copie.alarmEnabled = alarme.Settings().enabled;
     copie.alarmHour = alarme.Settings().hour;
     copie.alarmMinute = alarme.Settings().minute;
@@ -3582,7 +3641,7 @@ static void Saluer(LlmEngine& moteur, AgentRuntime& agent)
     // est occupée, on ne saluera qu'à la prochaine arrivée.
     arriveeVue = false;
     int64_t locale = 0;
-    if (!reglages.greetings || !HeureLocale(locale) || !reseau.IsConnected())
+    if (!reglages.greetings || !HeureLocale(locale) || !reseau.IsConnected() || EstLaNuit())
     {
         return;
     }
@@ -3686,6 +3745,25 @@ static void AppliquerChangementWeb()
     if (alarmeASauver)
     {
         EnregistrerAlarme();
+    }
+
+    // La plage de nuit.
+    if (voulu.nightEnabled != nuitActive || voulu.nightFrom != nuitDebut || voulu.nightTo != nuitFin)
+    {
+        nuitActive = voulu.nightEnabled;
+        nuitDebut = voulu.nightFrom;
+        nuitFin = voulu.nightTo;
+        nvs_handle_t memoire;
+        if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+        {
+            nvs_set_i32(memoire, "night_on", nuitActive ? 1 : 0);
+            nvs_set_i32(memoire, "night_from", nuitDebut);
+            nvs_set_i32(memoire, "night_to", nuitFin);
+            nvs_commit(memoire);
+            nvs_close(memoire);
+        }
+        printf("NUIT|reglage|%d|de %02d:%02d a %02d:%02d\n", nuitActive ? 1 : 0, nuitDebut / 60, nuitDebut % 60,
+               nuitFin / 60, nuitFin % 60);
     }
 
     // L'humeur du visage : appliquée au passage suivant de SuivreHumeur, en moins d'une seconde.
@@ -3803,18 +3881,28 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             rappelFenetreEnAttente = evenement == WindowEvent::Reminder;
         }
 
+        // La nuit, une alerte due est notée dans les logs et perdue : la politique d'alerte
+        // la tient pour donnée, elle ne reviendra qu'après son délai habituel.
+        const bool nuit = EstLaNuit();
         bool alerteDonnee = true;
         if (alertes.Update(derniereMesure.temperature, derniereMesure.humidity, derniereMesure.air, secondes))
         {
             printf("ALERTE|%s|%d degres|%d %%|cov=%s\n", companion::sensors::ToLogWord(alertes.LastAlert()),
                    derniereMesure.temperature, derniereMesure.humidity,
                    companion::sensors::ToCorpusWord(derniereMesure.air));
-            sons.Play(companion::audio::Sound::AirAlert);   // deux notes douces pour attirer l'œil
-            QuitterVeille();
-            secondesSansDemande = 0;   // la phrase reste une minute à l'écran avant le retour de l'horloge
-            tuileAffichee = kTuileAir;
-            demandeAffichee = "<intent=air_conseil>";
-            TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            if (nuit)
+            {
+                printf("ALERTE|tue|plage de nuit\n");
+            }
+            else
+            {
+                sons.Play(companion::audio::Sound::AirAlert);   // deux notes douces pour attirer l'œil
+                QuitterVeille();
+                secondesSansDemande = 0;   // la phrase reste une minute à l'écran avant le retour de l'horloge
+                tuileAffichee = kTuileAir;
+                demandeAffichee = "<intent=air_conseil>";
+                TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            }
         }
         else if (alerteBarometre.Update(ambiance.Barometer(), secondes))
         {
@@ -3826,12 +3914,19 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             ambiance.Barometer().ObservedChange(variation);
             printf("ALERTE|barometre|%.1f hPa|%.1f hPa en %d min\n", ambiance.Barometer().CurrentHpa(), variation,
                    ambiance.Barometer().SpanMinutes());
-            sons.Play(companion::audio::Sound::AirAlert);
-            QuitterVeille();
-            secondesSansDemande = 0;
-            tuileAffichee = kTuilePrevisions;
-            demandeAffichee = "<intent=barometre>";
-            TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            if (nuit)
+            {
+                printf("ALERTE|tue|plage de nuit\n");
+            }
+            else
+            {
+                sons.Play(companion::audio::Sound::AirAlert);
+                QuitterVeille();
+                secondesSansDemande = 0;
+                tuileAffichee = kTuilePrevisions;
+                demandeAffichee = "<intent=barometre>";
+                TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            }
         }
         else
         {
@@ -3844,7 +3939,11 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
         if (rappelFenetreEnAttente && !alerteDonnee)
         {
             rappelFenetreEnAttente = false;
-            if (fenetre.IsOpen())
+            if (fenetre.IsOpen() && nuit)
+            {
+                printf("FENETRE|rappel tu|plage de nuit\n");
+            }
+            else if (fenetre.IsOpen())
             {
                 AfficherRappelFenetre(moteur, agent);
             }
@@ -4177,7 +4276,11 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
     {
         // Un message vient d'arriver : une petite mélodie, et il passe à l'écran s'il est
         // en tête de file. (Toute demande sort aussi la carte de la veille et rallume l'écran.)
-        sons.Play(companion::audio::Sound::Message);
+        // La nuit, il arrive en silence : l'écran le montre une minute, puis se rendort.
+        if (!EstLaNuit())
+        {
+            sons.Play(companion::audio::Sound::Message);
+        }
         AfficherMessage();
         return;
     }

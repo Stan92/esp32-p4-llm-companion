@@ -277,16 +277,17 @@ namespace companion::web {
             std::string hint;
             source->Settings(settings, hint);
 
-            char numbers[320];
+            char numbers[400];
             snprintf(numbers, sizeof(numbers),
                      "\"volume\":%d,\"luminosite\":%d,\"horloge\":%d,\"veille\":%s,\"extinction\":%d,"
                      "\"mouvement\":%s,\"accueil\":%s,\"citations\":%s,\"reveil\":%s,\"heure\":%d,\"minute\":%d,"
-                     "\"jours\":%d,\"humeur\":%s",
+                     "\"jours\":%d,\"humeur\":%s,\"nuit\":%s,\"nuit_debut\":%d,\"nuit_fin\":%d",
                      settings.volume, settings.brightness, settings.idleSeconds, settings.autoStandby ? "true" : "false",
                      settings.offSeconds, settings.wakeOnMotion ? "true" : "false",
                      settings.greetings ? "true" : "false", settings.quotes ? "true" : "false",
                      settings.alarmEnabled ? "true" : "false", settings.alarmHour, settings.alarmMinute,
-                     settings.alarmDays, settings.faceMood ? "true" : "false");
+                     settings.alarmDays, settings.faceMood ? "true" : "false",
+                     settings.nightEnabled ? "true" : "false", settings.nightFrom, settings.nightTo);
             return "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," + numbers + "}";
         }
 
@@ -373,6 +374,12 @@ namespace companion::web {
             {
                 settings.faceMood = flag != 0;
             }
+            if (ReadNumber(body, "nuit", 0, 1, flag))
+            {
+                settings.nightEnabled = flag != 0;
+            }
+            ReadNumber(body, "nuit_debut", 0, 1439, settings.nightFrom);
+            ReadNumber(body, "nuit_fin", 0, 1439, settings.nightTo);
             if (ReadNumber(body, "citations", 0, 1, flag))
             {
                 settings.quotes = flag != 0;

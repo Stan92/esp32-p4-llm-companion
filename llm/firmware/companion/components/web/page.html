@@ -255,6 +255,10 @@
     <div class="ligne"><label for="accueil">Bonjour et bonsoir</label><input type="checkbox" class="bascule" id="accueil"></div>
     <div class="ligne"><label for="citations">Citation sous l'horloge</label><input type="checkbox" class="bascule" id="citations"></div>
     <div class="ligne"><label for="humeur">Humeur du visage</label><input type="checkbox" class="bascule" id="humeur"></div>
+    <div class="ligne"><label for="nuit">Plage de nuit</label><input type="checkbox" class="bascule" id="nuit"></div>
+    <div class="ligne"><label for="nuit-debut">Nuit : à partir de</label><input type="time" id="nuit-debut"></div>
+    <div class="ligne"><label for="nuit-fin">Nuit : jusqu'à</label><input type="time" id="nuit-fin"></div>
+    <span class="discret">La nuit, la carte se tait : ni alerte ni son à l'arrivée d'un mot, écran éteint après une minute, même si l'on bouge. Le réveil sonne quand même.</span>
   </div>
   <span class="discret centre">Chaque changement est appliqué tout de suite par la carte.</span>
 
@@ -493,6 +497,15 @@ function poser(id, valeur) {
   if (commande.type === "checkbox") commande.checked = valeur; else commande.value = valeur;
 }
 
+// Des minutes depuis minuit vers le texte d'un champ d'heure, et retour (-1 si le champ est vide).
+function enHeure(minutes) {
+  return String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+}
+function enMinutes(texte) {
+  const morceaux = texte.split(":").map(Number);
+  return morceaux.length >= 2 && !morceaux.some(isNaN) ? morceaux[0] * 60 + morceaux[1] : -1;
+}
+
 function afficherReglages(r) {
   jours = r.jours;
   poser("reveil", r.reveil);
@@ -512,6 +525,11 @@ function afficherReglages(r) {
   poser("accueil", r.accueil);
   poser("citations", r.citations);
   poser("humeur", r.humeur);
+  poser("nuit", r.nuit);
+  poser("nuit-debut", enHeure(r.nuit_debut));
+  poser("nuit-fin", enHeure(r.nuit_fin));
+  $("nuit-debut").disabled = !r.nuit;     // sans plage de nuit, ses heures ne servent à rien
+  $("nuit-fin").disabled = !r.nuit;
   $("mouvement").disabled = !r.veille;    // ni le réveil d'un écran qui ne s'endort pas
 }
 
@@ -548,6 +566,10 @@ $("mouvement").onchange = (e) => envoyer({ mouvement: e.target.checked ? 1 : 0 }
 $("accueil").onchange = (e) => envoyer({ accueil: e.target.checked ? 1 : 0 });
 $("citations").onchange = (e) => envoyer({ citations: e.target.checked ? 1 : 0 });
 $("humeur").onchange = (e) => envoyer({ humeur: e.target.checked ? 1 : 0 });
+$("nuit").onchange = (e) => envoyer({ nuit: e.target.checked ? 1 : 0 });
+// Les heures de la nuit voyagent en minutes depuis minuit : « 23:00 » ↔ 1380.
+$("nuit-debut").onchange = (e) => { const m = enMinutes(e.target.value); if (m >= 0) envoyer({ nuit_debut: m }); };
+$("nuit-fin").onchange = (e) => { const m = enMinutes(e.target.value); if (m >= 0) envoyer({ nuit_fin: m }); };
 // Un curseur : le pourcentage suit le doigt, la valeur part quand on le lâche.
 for (const nom of ["volume", "luminosite"]) {
   $(nom).oninput = (e) => { $(nom + "-texte").textContent = e.target.value + " %"; };
