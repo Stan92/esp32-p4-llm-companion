@@ -67,6 +67,8 @@
             display: flex; align-items: center; justify-content: center; }
   .bouton:disabled { background: var(--tuile); color: var(--gris); cursor: default; }
   .bouton.discret { background: var(--tuile); color: var(--texte); }
+  .sans-wifi { display: flex; flex-direction: column; gap: 10px; padding: 16px; margin-top: 10px; }
+  .sans-wifi b { font-size: 16px; font-weight: 600; }
 
   .champ { display: flex; gap: 8px; }
   input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--tuile);
@@ -101,6 +103,15 @@
     <div class="carte" id="reseaux"></div>
     <button class="bouton discret" id="actualiser">Chercher à nouveau</button>
     <p>Seuls les réseaux en 2,4 GHz sont visibles : la carte ne connaît pas le 5 GHz.</p>
+
+    <!-- L'autre choix : ne lui donner aucun réseau, et s'en servir par celui qu'elle a créé. -->
+    <div class="carte sans-wifi">
+      <b>Pas de Wi-Fi ici ?</b>
+      <p>La carte s'utilise aussi sans : les mesures, les courbes, les messages, le réveil et les réglages
+         passent par son propre réseau, celui que tu as rejoint. Seules la météo, les prévisions et les
+         citations demandent Internet.</p>
+      <a class="bouton discret" href="/">Utiliser la carte sans Wi-Fi</a>
+    </div>
   </section>
 
   <!-- 2. Le mot de passe -->

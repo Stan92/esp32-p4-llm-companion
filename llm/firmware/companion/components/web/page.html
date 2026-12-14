@@ -111,6 +111,9 @@
   .petit { height: 36px; padding: 0 14px; border: 0; border-radius: 18px; background: var(--bleu); color: var(--fond);
            font-size: 14px; font-weight: 600; cursor: pointer; }
   .petit:hover { background: #A9DAF7; }
+  .petit.lien { display: flex; align-items: center; text-decoration: none; }   /* un lien qui a l'aspect d'un bouton */
+  .petit.sobre { background: var(--tuile); color: var(--texte); }
+  .choix-wifi { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
   :focus-visible { outline: 2px solid var(--bleu); outline-offset: 2px; }
   #nom-message a { color: var(--bleu); }
 
@@ -155,13 +158,18 @@
     <span class="pastille" id="pastille"><i></i><span id="etat">En ligne</span></span>
   </header>
 
-  <!-- Montré seulement quand la carte a créé son propre réseau, faute d'en avoir un. -->
+  <!-- Montré seulement quand la carte a créé son propre réseau, faute d'en avoir un. La
+       carte s'utilise très bien ainsi : le bandeau se referme, et ne revient qu'à la
+       prochaine ouverture de la page. -->
   <div class="carte journal" id="wifi" hidden>
     <div>
-      <b>La carte n'a pas de Wi-Fi</b><br>
-      <span class="discret">Elle a créé son propre réseau, celui que tu as rejoint. Sans Internet : ni météo ni prévisions.</span>
+      <b>La carte fonctionne sans Wi-Fi</b><br>
+      <span class="discret">Tu es sur son propre réseau. Tout marche, sauf ce qui vient d'Internet : la météo, les prévisions et les citations.</span>
     </div>
-    <a class="bouton" href="/wifi">Connecter la carte au Wi-Fi</a>
+    <div class="choix-wifi">
+      <a class="petit lien" href="/wifi">Lui donner un Wi-Fi</a>
+      <button class="petit sobre" id="wifi-fermer">Continuer ainsi</button>
+    </div>
   </div>
 
   <!-- Un mot à laisser sur l'écran de la carte. -->
@@ -749,7 +757,10 @@ $("commande").textContent = 'curl http://' + location.host + '/api/message -d "t
 // ---------------------------------------------------------------------------
 // Quand la carte n'a pas de réseau, elle crée le sien : un bandeau le dit, et mène à la
 // page /wifi, par laquelle on lui donne le réseau de la maison.
-function afficherWifi(w) { $("wifi").hidden = !w.point_acces; }
+// « Continuer ainsi » le referme jusqu'à la prochaine ouverture de la page.
+let bandeauWifiFerme = false;
+function afficherWifi(w) { $("wifi").hidden = !w.point_acces || bandeauWifiFerme; }
+$("wifi-fermer").onclick = () => { bandeauWifiFerme = true; $("wifi").hidden = true; };
 
 async function lireWifi() {
   try {

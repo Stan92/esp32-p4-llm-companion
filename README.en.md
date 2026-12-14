@@ -189,6 +189,8 @@ The remaining bottleneck is PSRAM throughput.
 
    Another way, without the camera: as long as it has no Wi-Fi, the board creates its own network. Open "Réglages" (settings), then "Page web", and scan the QR code shown: the phone joins that network and opens a page where you pick your home Wi-Fi and type its password. The board connects to it and closes its own network.
 
+   **With no Wi-Fi at all** (on the move, for a demo): the same page offers "Utiliser la carte sans Wi-Fi" (use the board without Wi-Fi). The full web page then opens over the board's own network, at `http://192.168.4.1/`: readings, charts, notes and drawings, alarm, settings, "Sous le capot". The phone gives the board the time when it opens the page. Only what comes from the Internet is missing (weather, forecast, quotes): on the screen, the Weather and Forecast tiles are greyed out.
+
 ### Showing the Wi-Fi QR code on a phone
 
 The phone must be connected to the network you want to share (2.4 GHz).

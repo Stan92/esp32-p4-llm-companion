@@ -187,6 +187,8 @@ Le frein qui reste est le débit de la PSRAM.
 
    Autre façon, sans caméra : tant qu'elle n'a pas de Wi-Fi, la carte crée son propre réseau. Ouvrir Réglages, puis Page web, et scanner le code QR affiché : le téléphone rejoint ce réseau et ouvre une page où l'on choisit le Wi-Fi de la maison et tape son mot de passe. La carte s'y connecte et ferme son réseau.
 
+   **Sans Wi-Fi du tout** (en déplacement, en démonstration) : la même page propose « Utiliser la carte sans Wi-Fi ». La page web complète s'ouvre alors par le réseau de la carte, à l'adresse `http://192.168.4.1/` : mesures, courbes, messages et dessins, réveil, réglages, « Sous le capot ». Le téléphone donne l'heure à la carte en ouvrant la page. Seul ce qui vient d'Internet manque (météo, prévisions, citations) : sur l'écran, les tuiles Météo et Prévisions sont grisées.
+
 ### Afficher le code QR du Wi-Fi sur un téléphone
 
 Le téléphone doit être connecté au réseau à partager (en 2,4 GHz).
