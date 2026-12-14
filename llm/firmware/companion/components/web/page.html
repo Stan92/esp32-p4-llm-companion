@@ -22,6 +22,11 @@
   Quand la carte a créé son propre réseau, faute d'en avoir un où se connecter, un
   bandeau mène à la page /wifi (wifi.html), par laquelle on lui donne celui de la maison.
 
+  La page est découpée en cinq vues (mesures, mot à laisser, réveil et rappels, réglages,
+  la carte), dont une seule se montre à la fois. On passe de l'une à l'autre par le menu,
+  ouvert par le bouton à trois barres ; la vue montrée est écrite dans l'adresse, après
+  le « # », pour qu'un rechargement ou le bouton « retour » la retrouvent.
+
   Les couleurs sont celles de l'écran de la carte.
 -->
 <html lang="fr">
@@ -50,9 +55,11 @@
   input, select, textarea, svg, pre { max-width: 100%; }
   body { margin: 0; background: var(--fond); color: var(--texte);
          font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main, #mesures { display: flex; flex-direction: column; gap: 14px; }
+  main, #mesures, .vue { display: flex; flex-direction: column; gap: 14px; }
   main { max-width: 760px; margin: 0 auto; padding: 20px 16px 28px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  header { display: flex; align-items: center; gap: 12px; }
+  header .titres { flex: 1 1 0; min-width: 0; }
+  h2:first-child { margin-top: 0; }   /* le titre en tête d'une vue n'a pas à s'écarter de ce qui précède */
   h1 { margin: 0; font-size: 24px; font-weight: 600; }
   h2 { margin: 10px 0 0; font-size: 17px; font-weight: 600; }
   .discret { font-size: 13px; color: var(--gris); }
@@ -146,12 +153,42 @@
         line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
   details summary { cursor: pointer; font-size: 15px; font-weight: 500; }
   details[open] summary { margin-bottom: 10px; }
+
+  /* Le menu : un bouton à trois barres dans l'en-tête, et un volet qui glisse depuis la
+     gauche par-dessus la page, assombrie par un voile. Fermé, le volet est hors de
+     l'écran et « invisible » : le clavier ne peut pas s'y arrêter. */
+  .trois-barres { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: var(--tuile);
+                  cursor: pointer; flex-shrink: 0; display: flex; flex-direction: column; align-items: center;
+                  justify-content: center; gap: 5px; }
+  .trois-barres i { width: 20px; height: 2px; border-radius: 1px; background: var(--texte); }
+  #voile { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.55); }
+  #menu { position: fixed; z-index: 11; top: 0; bottom: 0; left: 0; width: min(280px, 82vw); padding: 20px 12px;
+          background: var(--carte); display: flex; flex-direction: column; gap: 4px; overflow-y: auto;
+          transform: translateX(-100%); visibility: hidden; transition: transform 0.2s, visibility 0.2s; }
+  #menu.ouvert { transform: none; visibility: visible; }
+  #menu b { padding: 0 12px 12px; font-size: 17px; font-weight: 600; }
+  #menu a { min-height: 48px; padding: 0 12px; border-radius: 12px; display: flex; align-items: center;
+            color: var(--texte); text-decoration: none; font-size: 16px; font-weight: 500; }
+  #menu a:hover { background: var(--tuile); }
+  #menu a[aria-current=page] { background: var(--tuile); color: var(--bleu); }
 </style>
 </head>
 <body>
+<!-- Le menu. Chaque lien change la fin de l'adresse (« #/reglages ») : c'est ce changement
+     que le programme écoute pour montrer la vue demandée. -->
+<div id="voile" hidden></div>
+<nav id="menu" aria-label="Les parties de la page">
+  <b>Compagnon</b>
+  <a href="#/mesures">Mesures et courbes</a>
+  <a href="#/mot">Laisser un mot</a>
+  <a href="#/reveil">Réveil et rappels</a>
+  <a href="#/reglages">Réglages</a>
+  <a href="#/carte">La carte</a>
+</nav>
 <main>
   <header>
-    <div>
+    <button class="trois-barres" id="menu-ouvrir" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="menu"><i></i><i></i><i></i></button>
+    <div class="titres">
       <h1 id="nom">Compagnon</h1>
       <span class="discret" id="sous-titre">Connexion à la carte…</span>
     </div>
@@ -172,6 +209,7 @@
     </div>
   </div>
 
+  <section class="vue" id="vue-mot" hidden>
   <!-- Un mot à laisser sur l'écran de la carte. -->
   <h2>Laisser un mot</h2>
   <div class="carte mot">
@@ -197,6 +235,18 @@
     </div>
   </div>
 
+  <!-- La même chose depuis un programme : une ligne de commande. -->
+  <div class="carte">
+    <details>
+      <summary>Envoyer une annonce depuis un PC</summary>
+      <span class="discret">Une commande suffit, par exemple à la fin d'un script de compilation.
+        « etat » vaut ok, echec ou info ; « detail » ajoute une ligne de précision.</span>
+      <pre id="commande"></pre>
+    </details>
+  </div>
+  </section>
+
+  <section class="vue" id="vue-mesures">
   <!-- Montrée à la place des mesures et des courbes quand la carte n'a pas son capteur. -->
   <div class="carte centre" id="sans-capteur" hidden>
     <b>Capteur non branché</b>
@@ -228,6 +278,9 @@
     <a class="bouton" href="/journal.csv">Télécharger en CSV</a>
   </div>
 
+  </section>
+
+  <section class="vue" id="vue-reveil" hidden>
   <h2>Réveil</h2>
   <div class="carte liste">
     <div class="ligne"><label for="reveil">Activé</label><input type="checkbox" class="bascule" id="reveil"></div>
@@ -243,6 +296,9 @@
   <div class="carte liste" id="rappels"></div>
   <span class="discret centre">À l'heure dite, la carte sonne et affiche le rappel jusqu'à ce qu'on touche « Vu ».</span>
 
+  </section>
+
+  <section class="vue" id="vue-reglages" hidden>
   <h2>Réglages</h2>
   <div class="carte liste">
     <div class="ligne"><label for="nom-carte">Nom</label>
@@ -266,16 +322,9 @@
   </div>
   <span class="discret centre">Chaque changement est appliqué tout de suite par la carte.</span>
 
-  <!-- La même chose depuis un programme : une ligne de commande. -->
-  <div class="carte">
-    <details>
-      <summary>Envoyer une annonce depuis un PC</summary>
-      <span class="discret">Une commande suffit, par exemple à la fin d'un script de compilation.
-        « etat » vaut ok, echec ou info ; « detail » ajoute une ligne de précision.</span>
-      <pre id="commande"></pre>
-    </details>
-  </div>
+  </section>
 
+  <section class="vue" id="vue-carte" hidden>
   <h2>Le modèle</h2>
   <div class="carte journal">
     <div>
@@ -299,6 +348,7 @@
       <div class="ligne"><span>Pages branchées</span><b id="sante-pages">–</b></div>
     </details>
   </div>
+  </section>
 
   <footer id="pied">Page servie par la carte</footer>
 </main>
@@ -1015,6 +1065,37 @@ const sansCanal = (lire) => () => { if (!canalOuvert) lire(); };
 lireEtat().then(lireCourbes).then(ouvrirCanal);
 lireReglages();
 lireRappels();
+
+// ---------------------------------------------------------------- Le menu et les vues
+// Une seule vue est montrée à la fois. Son nom est écrit dans l'adresse, après « #/ » :
+// un lien du menu ne fait que changer cette fin d'adresse, et c'est ce changement qui
+// provoque l'affichage. Le bouton « retour » du navigateur revient ainsi à la vue
+// d'avant, et un rechargement de la page retrouve celle où l'on était.
+const VUES = ["mesures", "mot", "reveil", "reglages", "carte"];
+
+function ouvrirMenu(ouvert) {
+  $("menu").classList.toggle("ouvert", ouvert);
+  $("voile").hidden = !ouvert;
+  $("menu-ouvrir").setAttribute("aria-expanded", ouvert);
+}
+
+function montrerVue() {
+  const demandee = location.hash.slice(2);                        // « #/reveil » donne « reveil »
+  const vue = VUES.includes(demandee) ? demandee : VUES[0];       // adresse nue ou inconnue : les mesures
+  VUES.forEach((nom) => { $("vue-" + nom).hidden = nom !== vue; });
+  document.querySelectorAll("#menu a").forEach((lien) => {
+    if (lien.getAttribute("href") === "#/" + vue) lien.setAttribute("aria-current", "page");
+    else lien.removeAttribute("aria-current");
+  });
+  window.scrollTo(0, 0);
+}
+
+$("menu-ouvrir").onclick = () => ouvrirMenu(true);
+$("voile").onclick = () => ouvrirMenu(false);
+$("menu").onclick = (e) => { if (e.target.closest("a")) ouvrirMenu(false); };   // même pour la vue déjà montrée
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") ouvrirMenu(false); });
+window.addEventListener("hashchange", montrerVue);
+montrerVue();
 lireWifi();
 lireMessages();
 lireSante();
