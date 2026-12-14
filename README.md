@@ -106,17 +106,26 @@ Copies d'écran prises sur la carte elle-même (320 × 480 pixels), avec de vrai
 <td align="center"><img src="images/annonce.png" width="200" alt="Une annonce envoyée par un programme"><br>Une annonce envoyée par un programme</td>
 </tr>
 <tr>
-<td align="center"><img src="images/page-web.png" width="200" alt="Page web : un mot à laisser, les mesures"><br>Page web : un mot à laisser, les mesures</td>
-<td align="center"><img src="images/page-web-reglages.png" width="200" alt="Page web : réveil et réglages"><br>Page web : réveil et réglages</td>
+<td align="center"><img src="images/visage-bonnet.png" width="200" alt="En décembre, le visage porte un bonnet"><br>En décembre, le visage porte un bonnet</td>
+<td align="center"><img src="images/visage-rire.png" width="200" alt="Trois appuis sur le visage : il rit"><br>Trois appuis sur le visage : il rit</td>
+<td align="center"><img src="images/visage-lunettes.png" width="200" alt="Grand soleil dehors : les lunettes"><br>Grand soleil dehors : les lunettes</td>
+<td align="center"><img src="images/visage-confettis.png" width="200" alt="Fin d'un Pomodoro : les confettis"><br>Fin d'un Pomodoro : les confettis</td>
+</tr>
+<tr>
+<td align="center"><img src="images/page-web.png" width="200" alt="Page web : les mesures et les courbes"><br>Page web : les mesures et les courbes</td>
+<td align="center"><img src="images/page-web-menu.png" width="200" alt="Page web : le menu"><br>Page web : le menu</td>
 <td align="center"><img src="images/page-web-dessin.png" width="200" alt="Page web : un dessin à envoyer"><br>Page web : un dessin à envoyer</td>
 <td align="center"><img src="images/dessin.png" width="200" alt="Le dessin, rejoué trait par trait sur la carte"><br>Le dessin, rejoué trait par trait sur la carte</td>
 </tr>
 <tr>
+<td align="center"><img src="images/page-web-rappels.png" width="200" alt="Page web : réveil et rappels"><br>Page web : réveil et rappels</td>
+<td align="center"><img src="images/page-web-reglages.png" width="200" alt="Page web : réglages"><br>Page web : réglages</td>
+<td align="center"><img src="images/page-web-carte.png" width="200" alt="Page web : la carte (mémoire, réseau, redémarrage)"><br>Page web : la carte (mémoire, réseau, redémarrage)</td>
 <td align="center"><img src="images/page-web-capot.png" width="200" alt="Page web : sous le capot, le modèle token par token"><br>Page web : sous le capot, le modèle token par token</td>
 </tr>
 </table>
 
-Ces images sont produites par le firmware : avec `kEssaiCaptures = true` dans `main.cpp`, la carte fait défiler ses écrans et les envoie par le port série, et `tools/captures_ecran.py` en fait des fichiers PNG.
+Ces images sont produites par le firmware : avec `kEssaiCaptures = true` dans `main.cpp`, la carte fait défiler ses écrans et les envoie par le port série, et `tools/captures_ecran.py` en fait des fichiers PNG. `kEssaiVisages` fait de même pour les expressions et les décors du visage, avec une phrase qui nomme chacun.
 
 ## Matériel
 

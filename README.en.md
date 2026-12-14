@@ -108,17 +108,26 @@ Screenshots taken on the board itself (320 × 480 pixels), with real measurement
 <td align="center"><img src="images/annonce.png" width="200" alt="An announcement sent by a program"><br>An announcement sent by a program</td>
 </tr>
 <tr>
-<td align="center"><img src="images/page-web.png" width="200" alt="Web page: a note to leave, the readings"><br>Web page: a note to leave, the readings</td>
-<td align="center"><img src="images/page-web-reglages.png" width="200" alt="Web page: alarm and settings"><br>Web page: alarm and settings</td>
+<td align="center"><img src="images/visage-bonnet.png" width="200" alt="In December, the face wears a winter hat"><br>In December, the face wears a winter hat</td>
+<td align="center"><img src="images/visage-rire.png" width="200" alt="Three taps on the face: it laughs"><br>Three taps on the face: it laughs</td>
+<td align="center"><img src="images/visage-lunettes.png" width="200" alt="Bright sun outside: sunglasses"><br>Bright sun outside: sunglasses</td>
+<td align="center"><img src="images/visage-confettis.png" width="200" alt="End of a Pomodoro: confetti"><br>End of a Pomodoro: confetti</td>
+</tr>
+<tr>
+<td align="center"><img src="images/page-web.png" width="200" alt="Web page: readings and charts"><br>Web page: readings and charts</td>
+<td align="center"><img src="images/page-web-menu.png" width="200" alt="Web page: the menu"><br>Web page: the menu</td>
 <td align="center"><img src="images/page-web-dessin.png" width="200" alt="Web page: a drawing to send"><br>Web page: a drawing to send</td>
 <td align="center"><img src="images/dessin.png" width="200" alt="The drawing, replayed stroke by stroke on the board"><br>The drawing, replayed stroke by stroke on the board</td>
 </tr>
 <tr>
+<td align="center"><img src="images/page-web-rappels.png" width="200" alt="Web page: alarm and reminders"><br>Web page: alarm and reminders</td>
+<td align="center"><img src="images/page-web-reglages.png" width="200" alt="Web page: settings"><br>Web page: settings</td>
+<td align="center"><img src="images/page-web-carte.png" width="200" alt="Web page: the board (memory, network, restart)"><br>Web page: the board (memory, network, restart)</td>
 <td align="center"><img src="images/page-web-capot.png" width="200" alt="Web page: under the hood, the model token by token"><br>Web page: under the hood, the model token by token</td>
 </tr>
 </table>
 
-These images are produced by the firmware: with `kEssaiCaptures = true` in `main.cpp`, the board cycles through its screens and sends them over the serial port, and `tools/captures_ecran.py` turns them into PNG files.
+These images are produced by the firmware: with `kEssaiCaptures = true` in `main.cpp`, the board cycles through its screens and sends them over the serial port, and `tools/captures_ecran.py` turns them into PNG files. `kEssaiVisages` does the same for the face's expressions and decorations, with a phrase naming each one.
 
 ## Hardware
 
