@@ -454,6 +454,10 @@ namespace companion::llm {
             }
 
             tokenizer_.AppendToken(previous, next, step.text);
+            if (textListener_ != nullptr)
+            {
+                textListener_->OnStepText(step.text);   // le texte du tour, token après token
+            }
 
             if (cachedTokens_.size() >= seqLen)
             {

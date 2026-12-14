@@ -1507,6 +1507,40 @@ bool SourceWeb::Ask(const std::string& intent)
 // ---------------------------------------------------------------------------
 //   discret : true pour une demande que personne n'a faite (rafraîchissement de la météo).
 //             L'écran ne passe pas en « réflexion », et en cas d'échec rien ne change.
+// La phrase au fil de l'eau : pendant que le modèle écrit sa phrase, l'agent en donne le
+// brouillon après chaque token, et cet objet le pose à l'écran. On voit ainsi la phrase
+// s'écrire, lettre après lettre, au lieu de la voir arriver d'un bloc.
+// À false : la phrase n'apparaît qu'une fois terminée (pour comparer les vitesses).
+static constexpr bool kPhraseAuFilDeLEau = true;
+
+class BrouillonEcran : public companion::agents::IPhraseListener
+{
+public:
+    // Le modèle écrit un token toutes les 15 millisecondes environ, bien plus vite que
+    // l'écran ne se redessine (une trentaine d'images par seconde). Poser chaque brouillon
+    // ferait attendre le modèle pour des images que personne ne verrait : on n'en pose
+    // qu'un toutes les 50 millisecondes. La phrase complète, elle, est posée à la fin par
+    // TraiterDemande, quoi qu'il arrive.
+    static constexpr int64_t kEcartUs = 50 * 1000;
+
+    void OnPhraseDraft(const std::string& text) override
+    {
+        const int64_t maintenant = esp_timer_get_time();
+        if (maintenant - dernierUs < kEcartUs)
+        {
+            return;
+        }
+
+        dernierUs = maintenant;
+        ecran.ShowPhraseDraft(text);
+        count++;
+    }
+
+    int count = 0;           // nombre de brouillons posés à l'écran pour la demande en cours
+    int64_t dernierUs = 0;   // instant du dernier brouillon posé
+};
+static BrouillonEcran brouillonEcran;
+
 static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::string& demande, int64_t instantDepot,
                            bool discret = false)
 {
@@ -1523,7 +1557,11 @@ static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::st
     const uint64_t graine = static_cast<uint64_t>(debut) | 1;
     const int echecsMeteoAvant = meteo.Failures();
     const int echecsCapteurAvant = ambiance.Failures();
+    // Une demande discrète ne montre rien avant d'avoir réussi : pas de brouillon pour elle.
+    brouillonEcran.count = 0;
+    agent.SetPhraseListener(kPhraseAuFilDeLEau && !discret ? &brouillonEcran : nullptr);
     const AgentAnswer reponse = LancerAgent(agent, demande, graine);
+    agent.SetPhraseListener(nullptr);
 
     // En cas d'échec (appel impossible, phrase refusée, réponse coupée) : phrase de secours.
     // Cas particulier : la météo a manqué pendant cette demande. On le dit clairement,
@@ -1576,6 +1614,10 @@ static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::st
     printf("TUILE|%s|%s|%d outil(s), %d appels au modele|attente %.0f ms|calcul %.0f ms|total %.0f ms\n",
            reponse.transcript.c_str(), finale.c_str(), reponse.toolCalls, moteur.LastStats().modelCalls,
            (debut - instantDepot) / 1000.0, (fin - debut) / 1000.0, (fin - instantDepot) / 1000.0);
+    if (brouillonEcran.count > 0)
+    {
+        printf("BROUILLON|%d morceaux affiches pendant l'ecriture\n", brouillonEcran.count);
+    }
 }
 
 // ---------------------------------------------------------------------------

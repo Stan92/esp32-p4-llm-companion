@@ -1327,7 +1327,32 @@ namespace companion::ui {
 
         // lv_label_set_text recopie le texte : la std::string peut disparaître ensuite.
         lv_label_set_text(phraseLabel_, text.c_str());
-        FadeIn(phraseLabel_);
+        if (drafting_)
+        {
+            drafting_ = false;   // la phrase s'est écrite sous les yeux : pas de fondu
+        }
+        else
+        {
+            FadeIn(phraseLabel_);
+        }
+    }
+
+    void CompanionScreen::ShowPhraseDraft(const std::string& text)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        if (!drafting_)
+        {
+            // Premier morceau : un fondu de la phrase précédente a pu rester en route.
+            drafting_ = true;
+            lv_anim_delete(phraseLabel_, AnimateTextOpacity);
+            lv_obj_set_style_text_opa(phraseLabel_, LV_OPA_COVER, 0);
+        }
+        lv_label_set_text(phraseLabel_, text.c_str());
     }
 
     void CompanionScreen::ShowCaption(const std::string& text)

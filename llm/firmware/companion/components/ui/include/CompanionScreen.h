@@ -131,6 +131,11 @@ namespace companion::ui {
         //               true la laisse en place (la phrase est une réponse de météo).
         void ShowPhrase(const std::string& text, bool keepScene = false);
 
+        // Affiche le début d'une phrase pendant que le modèle l'écrit : tout de suite, sans
+        // fondu, sans toucher au visage ni à la scène. ShowPhrase viendra poser la phrase
+        // définitive (sans fondu non plus : elle est déjà sous les yeux).
+        void ShowPhraseDraft(const std::string& text);
+
         // Remplace le visage par la scène météo animée (ciel, soleil ou lune, nuages, pluie...).
         // Elle reste jusqu'à la prochaine phrase affichée sans « keepScene ». Pendant un calcul
         // le visage qui réfléchit reprend sa place, puis la scène revient. Elle se met en
@@ -642,6 +647,7 @@ namespace companion::ui {
         bool confettiOn_ = false;
         void CreateFaceExtras(lv_obj_t* parent);
         void UpdateFaceExtras();
+        bool drafting_ = false;   // la phrase à l'écran est un brouillon en cours d'écriture
         int FaceShift() const;   // de combien le visage descend pour faire place au décor
         void Shiver();
 

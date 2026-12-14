@@ -45,7 +45,21 @@ namespace companion::agents {
         std::vector<AgentCall> calls;   // ces outils, dans l'ordre
     };
 
-    class AgentRuntime
+    // Quelqu'un qui veut voir la phrase finale pendant que le modèle l'écrit : il reçoit le
+    // brouillon après chaque token, marqueurs déjà remplacés (« Il fait 22 degrés i »). Le
+    // brouillon ne contient jamais de marqueur à moitié écrit ni de caractère incomplet.
+    // La phrase définitive, elle, reste celle que rend Run : elle seule a passé le dernier
+    // contrôle, et peut différer du dernier brouillon si elle est refusée.
+    class IPhraseListener
+    {
+    public:
+        virtual ~IPhraseListener() = default;
+        virtual void OnPhraseDraft(const std::string& text) = 0;
+    };
+
+    // « private llm::ITextListener » : l'orchestrateur écoute le moteur, mais c'est un détail
+    // interne ; vu de l'extérieur, il n'est pas un ITextListener.
+    class AgentRuntime : private llm::ITextListener
     {
     public:
         // Nombre maximal d'appels d'outils par demande : le garde-fou contre un modèle qui boucle.
@@ -66,7 +80,18 @@ namespace companion::agents {
         //   temperature : 0 = toujours le token le plus probable
         AgentAnswer Run(const std::string& request, float temperature, float topP = 0.9f, uint64_t seed = 1);
 
+        // Branche un lecteur des brouillons de la phrase pour les prochains Run, ou le
+        // débranche avec nullptr. L'objet doit vivre tant qu'il est branché.
+        void SetPhraseListener(IPhraseListener* listener) { phraseListener_ = listener; }
+
     private:
+        // Appelée par le moteur après chaque token (voir llm::ITextListener).
+        void OnStepText(std::string_view text) override;
+
+        IPhraseListener* phraseListener_ = nullptr;
+        const std::string* draftInput_ = nullptr;   // les valeurs connues pendant un Run
+        std::string lastDraft_;                     // le dernier brouillon donné au lecteur
+
         ITool* FindTool(std::string_view name) const;
 
         llm::LlmEngine& engine_;
