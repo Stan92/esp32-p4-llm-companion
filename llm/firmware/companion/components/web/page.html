@@ -12,6 +12,7 @@
     /api/message   le nombre de messages en attente ; écrite pour laisser un mot ou un dessin
     /api/heure     écrite une fois, si la carte n'a pas l'heure
     /api/sante     la mémoire de la carte
+    /api/carte     écrite pour redémarrer la carte, l'arrêter, créer ou supprimer son réseau
     /capot         une autre page (capot.html) : le travail du modèle, token par token
     /ws            le canal permanent (websocket)
 
@@ -356,6 +357,28 @@
       <div class="ligne"><span>Allumée depuis</span><b id="sante-duree">–</b></div>
       <div class="ligne"><span>Pages branchées</span><b id="sante-pages">–</b></div>
     </details>
+  </div>
+
+  <h2>Réseau de la carte</h2>
+  <div class="carte liste">
+    <div class="ligne"><label for="reseau-carte">Créer son propre réseau Wi-Fi</label><input type="checkbox" class="bascule" id="reseau-carte"></div>
+    <span class="discret" id="reseau-aide" style="padding: 10px 0 12px"></span>
+    <!-- De quoi rejoindre ce réseau : son code QR, son nom et son mot de passe. -->
+    <div class="bloc centre" id="reseau-acces" hidden>
+      <img id="reseau-code" alt="Code QR du réseau de la carte" style="width: 200px; height: 200px; margin: 0 auto; border-radius: 10px">
+      <div class="ligne"><span>Réseau</span><b id="reseau-nom"></b></div>
+      <div class="ligne"><span>Mot de passe</span><b id="reseau-passe" style="user-select: all; -webkit-user-select: all"></b></div>
+      <span class="discret">Scanne ce code avec un autre téléphone. Sur celui-ci : appui long sur le code, ou copie du mot de passe.</span>
+    </div>
+  </div>
+
+  <h2>Alimentation</h2>
+  <div class="carte journal">
+    <div class="choix-wifi">
+      <button class="petit" id="redemarrer">Redémarrer</button>
+      <button class="petit sobre" id="arreter">Arrêter</button>
+    </div>
+    <span class="discret" id="alimentation-etat">Une carte arrêtée ne se rallume pas d'ici : il faut la débrancher puis la rebrancher.</span>
   </div>
   </section>
 
@@ -937,7 +960,79 @@ $("commande").textContent = 'curl http://' + location.host + '/api/message -d "t
 // page /wifi, par laquelle on lui donne le réseau de la maison.
 // « Continuer ainsi » le referme jusqu'à la prochaine ouverture de la page.
 let bandeauWifiFerme = false;
-function afficherWifi(w) { $("wifi").hidden = !w.point_acces || bandeauWifiFerme; }
+// Peint le code QR du réseau de la carte dans une image. La carte en donne les cases
+// (« 1 » = noire), ligne après ligne ; on les dessine en noir sur blanc, avec la marge
+// blanche de quatre cases que les lecteurs de codes attendent autour. Une IMAGE plutôt
+// qu'un dessin direct : un téléphone propose de lire le code d'une image par appui long.
+let codeDessine = "";
+function dessinerCode(cases, cote) {
+  if (cases === codeDessine) return;
+  codeDessine = cases;
+  const marge = 4, pas = 8;
+  const toileCode = document.createElement("canvas");
+  toileCode.width = toileCode.height = (cote + 2 * marge) * pas;
+  const encre = toileCode.getContext("2d");
+  encre.fillStyle = "#FFFFFF";
+  encre.fillRect(0, 0, toileCode.width, toileCode.height);
+  encre.fillStyle = "#000000";
+  for (let y = 0; y < cote; y++) {
+    for (let x = 0; x < cote; x++) {
+      if (cases[y * cote + x] === "1") encre.fillRect((x + marge) * pas, (y + marge) * pas, pas, pas);
+    }
+  }
+  $("reseau-code").src = toileCode.toDataURL();
+}
+
+// Le bandeau « sans Wi-Fi » ne concerne que la carte qui n'a QUE son propre réseau : elle
+// peut aussi l'avoir créé en plus de celui de la maison, à la demande de cette page.
+function afficherWifi(w) {
+  $("wifi").hidden = !w.point_acces || w.connecte || bandeauWifiFerme;
+  poser("reseau-carte", w.point_acces);
+  // Sans autre réseau, celui de la carte est le seul moyen de la joindre : il ne se coupe pas.
+  $("reseau-carte").disabled = w.point_acces && !w.connecte;
+  $("reseau-aide").textContent = !w.point_acces
+    ? "La carte reste aussi sur le Wi-Fi de la maison. Son réseau disparaît au redémarrage."
+    : w.connecte ? "Réseau créé, en plus du Wi-Fi de la maison. Il disparaît au redémarrage."
+    : "La carte n'a pas d'autre réseau : celui-ci reste en place.";
+  const acces = w.point_acces && w.cote > 0;
+  $("reseau-acces").hidden = !acces;
+  if (acces) {
+    dessinerCode(w.code, w.cote);
+    $("reseau-nom").textContent = w.carte;
+    $("reseau-passe").textContent = w.mot_de_passe;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// La carte elle-même : son réseau, son redémarrage, son arrêt
+// ---------------------------------------------------------------------------
+async function demanderCarte(champs) {
+  try {
+    return (await fetch("/api/carte", { method: "POST", body: new URLSearchParams(champs) })).ok;
+  } catch (erreur) {
+    return false;
+  }
+}
+
+$("reseau-carte").onchange = async (e) => {
+  await demanderCarte({ action: "reseau", actif: e.target.checked ? 1 : 0 });
+  e.target.blur();              // la carte reprend la main sur l'interrupteur
+  setTimeout(lireWifi, 2500);   // le temps qu'elle crée ou supprime son réseau
+};
+
+// Les deux boutons demandent confirmation : un appui de travers ne doit pas éteindre la carte.
+$("redemarrer").onclick = async () => {
+  if (!confirm("Redémarrer la carte ?")) return;
+  const fait = await demanderCarte({ action: "redemarrer" });
+  $("alimentation-etat").textContent = fait ? "La carte redémarre : la page la retrouvera dans une vingtaine de secondes."
+                                           : "La carte n'a pas répondu.";
+};
+$("arreter").onclick = async () => {
+  if (!confirm("Arrêter la carte ? Pour la rallumer, il faudra la débrancher puis la rebrancher.")) return;
+  const fait = await demanderCarte({ action: "arreter" });
+  $("alimentation-etat").textContent = fait ? "La carte s'arrête. Pour la rallumer : la débrancher puis la rebrancher."
+                                           : "La carte n'a pas répondu.";
+};
 $("wifi-fermer").onclick = () => { bandeauWifiFerme = true; $("wifi").hidden = true; };
 
 async function lireWifi() {

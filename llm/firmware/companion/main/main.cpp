@@ -35,6 +35,10 @@
 #include "esp_random.h"        // esp_random() : le générateur de nombres aléatoires de la puce
 #include "esp_mac.h"           // esp_efuse_mac_get_default() : l'identifiant matériel de la carte
 #include "esp_timer.h"         // esp_timer_get_time()
+#include "esp_sleep.h"         // esp_deep_sleep_start() : le sommeil profond, pour l'arrêt
+#include "esp_system.h"        // esp_restart() : redémarrer la carte
+#include "esp_wifi.h"          // esp_wifi_stop() : couper la radio avant l'arrêt
+#include "driver/gpio.h"       // gpio_hold_en() : figer une broche pendant le sommeil profond
 #include "mdns.h"              // mDNS : donner à la carte un nom en « .local » sur le réseau
 #include "freertos/FreeRTOS.h" // FreeRTOS : le mini système d'exploitation
 #include "freertos/queue.h"    // files : xQueueCreate, xQueueSend, xQueueReceive
@@ -46,6 +50,7 @@
 
 #include "AgentRuntime.h"      // Composant "agents" : la boucle « appel d'outil → résultat »
 #include "CompanionScreen.h"   // Composant "ui" (dossier components/ui)
+#include "QrMatrix.h"          // Composant "ui" : un code QR en grille de cases, pour la page web
 #include "ITool.h"             // Composant "agents" : l'interface des outils, et les faux outils
 #include "MarkerFormatter.h"   // Composant "agents" : remplace <TEMP> par « 22 degrés »
 #include "LlmEngine.h"         // Composant "llm" (dossier components/llm)
@@ -421,6 +426,14 @@ static std::string nomCarte;
 // le Wi-Fi de la maison. Dès que la carte est connectée quelque part, son réseau disparaît.
 // ---------------------------------------------------------------------------
 static bool pointAccesActif = false;   // tâche principale seulement
+// true : le réseau de la carte a été demandé par la page web, et reste en place même si
+// la carte est connectée ailleurs. Oublié au redémarrage. Tâche principale seulement.
+static bool pointAccesForce = false;
+// Ce que la page web vient de demander pour ce réseau : 1 le créer, 0 le supprimer,
+// -1 rien. Écrit par la tâche du serveur web, repris par la tâche principale.
+static std::atomic<int> pointAccesDemande{-1};
+// La page web a demandé un redémarrage (1) ou un arrêt (2) ; 0 = rien.
+static std::atomic<int> alimentationDemandee{0};
 
 // Le mot de passe de ce réseau : dix caractères tirés au hasard à la première création,
 // gardés en mémoire permanente, différents sur chaque carte. Il s'affiche à l'écran (en
@@ -539,6 +552,7 @@ public:
     uint32_t TraceNumber() override;
     void Trace(companion::web::WebTrace& trace) override;
     bool Ask(const std::string& intent) override;
+    void Board(companion::web::WebBoardAction action) override;
     void Reminders(std::vector<companion::web::WebReminder>& reminders) override;
     bool SetReminder(int index, const companion::web::WebReminder& reminder) override;
 
@@ -1263,9 +1277,10 @@ static companion::ui::WeatherSceneSpec ScenePour(const companion::wifi::Weather&
 static companion::ui::CompanionScreen::WebAccess AccesWeb()
 {
     companion::ui::CompanionScreen::WebAccess acces;
-    if (reseau.IsConnected())
+    if (reseau.IsConnected() && !pointAccesForce)
     {
-        // Sur le Wi-Fi de la maison : le code QR est l'adresse de la page.
+        // Sur le Wi-Fi de la maison : le code QR est l'adresse de la page. (Si le réseau de
+        // la carte a été demandé en plus, c'est lui que l'on montre : on l'a créé pour ça.)
         acces.address = reseau.IpAddress();
         acces.detail = nomReseauPret ? "ou " + NomCarte() + ".local" : "";
     }
@@ -1514,6 +1529,21 @@ bool SourceWeb::Ask(const std::string& intent)
     }
 
     return false;   // intention inconnue
+}
+
+// Tâche du SERVEUR WEB : la page demande un redémarrage, un arrêt, ou le réseau de la
+// carte. On note seulement la demande : la tâche principale l'exécutera dans la seconde,
+// ce qui laisse à la réponse le temps de partir vers la page.
+void SourceWeb::Board(companion::web::WebBoardAction action)
+{
+    using companion::web::WebBoardAction;
+    switch (action)
+    {
+    case WebBoardAction::Restart: alimentationDemandee.store(1); break;
+    case WebBoardAction::Shutdown: alimentationDemandee.store(2); break;
+    case WebBoardAction::AccessPointOn: pointAccesDemande.store(1); break;
+    case WebBoardAction::AccessPointOff: pointAccesDemande.store(0); break;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2952,8 +2982,29 @@ static void RepondreAlarme(bool reporter)
 // connexion demandée par la page ; nullptr = ne pas y toucher.
 static void PublierWifiWeb(const char* essai = nullptr)
 {
+    // Le code QR du réseau de la carte, pour la page web : le même texte que celui de
+    // l'écran. Il n'est recalculé que si ce texte change (nom de la carte, réseau créé
+    // ou supprimé), pas à chaque seconde.
+    static std::string texteCode;
+    static std::string casesCode;
+    static int coteCode = 0;
+    const std::string voulu = pointAccesActif
+        ? "WIFI:T:WPA;S:" + NomCarte() + ";P:" + motDePassePointAcces + ";;" : "";
+    if (voulu != texteCode)
+    {
+        texteCode = voulu;
+        casesCode = voulu.empty() ? "" : companion::ui::QrMatrix(voulu, coteCode);
+        if (casesCode.empty())
+        {
+            coteCode = 0;
+        }
+    }
+
     std::lock_guard<std::mutex> verrou(verrouEtat);
     etatWifiWeb.accessPoint = pointAccesActif;
+    etatWifiWeb.accessPointPassword = pointAccesActif ? motDePassePointAcces : "";
+    etatWifiWeb.qrCells = casesCode;
+    etatWifiWeb.qrSize = coteCode;
     etatWifiWeb.connected = reseau.IsConnected();
     etatWifiWeb.network = etatWifiWeb.connected ? reseau.Ssid() : "";
     etatWifiWeb.address = reseau.IpAddress();
@@ -3015,11 +3066,18 @@ static void DemarrerPointAcces()
 
     pointAccesActif = true;
 
+    // La carte crée son réseau faute d'en avoir un, ou bien en plus du sien parce que la
+    // page web l'a demandé. Dans ce second cas Internet est toujours là.
+    const bool sansInternet = !reseau.IsConnected();
+
     // Sans Internet, deux tuiles n'ont rien à montrer : elles sont grisées, plutôt que de
     // répondre « il me faut le Wi-Fi » à chaque appui. Le reste de la carte marche comme
     // d'habitude, et sa page web se consulte par le réseau qu'elle vient de créer.
-    ecran.SetTileEnabled(kTuileMeteo, false);
-    ecran.SetTileEnabled(kTuilePrevisions, false);
+    if (sansInternet)
+    {
+        ecran.SetTileEnabled(kTuileMeteo, false);
+        ecran.SetTileEnabled(kTuilePrevisions, false);
+    }
 
     // La page web, qui ne tournait pas encore si la carte n'a jamais été connectée.
     if (!serveurWeb.Running())
@@ -3038,7 +3096,9 @@ static void DemarrerPointAcces()
     tuileAffichee = kAucuneTuile;
     ecran.ShowCaption("");
     ecran.SetSelectedTile(tuileAffichee);
-    ecran.ShowPhrase("Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour ma page web : R\xC3\xA9glages, puis Page web.");
+    ecran.ShowPhrase(sansInternet
+        ? "Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour ma page web : R\xC3\xA9glages, puis Page web."
+        : "J'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour le rejoindre : R\xC3\xA9glages, puis Page web.");
     printf("POINT_ACCES|cree|%s\n", nom.c_str());
 }
 
@@ -3133,9 +3193,34 @@ static void SuivrePointAcces()
     static int secondesConnecte = 0;
     static int secondesVu = 0;
     static bool refuse = false;   // la puce a refusé une fois : inutile d'insister chaque seconde
+
+    // La page web peut aussi demander ce réseau alors que la carte est connectée : il
+    // reste alors en place jusqu'à ce qu'elle demande de le supprimer, ou jusqu'au
+    // redémarrage. Sans connexion, la demande de suppression est sans effet : ce réseau
+    // est le seul moyen de joindre la carte, elle le recréerait aussitôt.
+    const int voulu = pointAccesDemande.exchange(-1);   // exchange : lit la valeur et la remplace
+    if (voulu == 1)
+    {
+        pointAccesForce = true;
+        if (!pointAccesActif)
+        {
+            DemarrerPointAcces();
+            pointAccesForce = pointAccesActif;   // refusé par la puce : la demande tombe
+        }
+        printf("POINT_ACCES|demande par la page web|%s\n", pointAccesActif ? "en place" : "refuse");
+    }
+    else if (voulu == 0)
+    {
+        pointAccesForce = false;
+        if (pointAccesActif && reseau.IsConnected())
+        {
+            ArreterPointAcces();
+        }
+    }
+
     if (reseau.IsConnected())
     {
-        if (pointAccesActif)
+        if (pointAccesActif && !pointAccesForce)
         {
             secondesConnecte++;
             secondesVu = resultatVu.load() ? secondesVu + 1 : 0;
@@ -3584,6 +3669,41 @@ static void SuivreRappels()
         sonRappelDu = true;
         DeposerDemande(kDemandeMessageArrive);
     }
+}
+
+// Tâche principale, chaque seconde : la page web a-t-elle demandé un redémarrage ou un
+// arrêt ? La carte l'annonce à l'écran, attend un instant (la réponse à la page doit
+// avoir le temps de partir), puis s'exécute. Cette fonction ne rend alors jamais la main.
+static void SuivreAlimentation()
+{
+    const int demande = alimentationDemandee.exchange(0);
+    if (demande == 0)
+    {
+        return;
+    }
+
+    const bool arret = demande == 2;
+    printf("CARTE|%s|demande par la page web\n", arret ? "arret" : "redemarrage");
+    sons.Stop();
+    ecran.ShowPhrase(arret ? "Je m'\xC3\xA9teins. \xC3\x80 bient\xC3\xB4t !" : "Je red\xC3\xA9marre...");
+    vTaskDelay(pdMS_TO_TICKS(1500));
+
+    if (!arret)
+    {
+        esp_restart();
+    }
+
+    // L'arrêt est un « sommeil profond » sans aucune cause de réveil : le processeur est
+    // coupé, il ne consomme presque plus rien, et rien ne le réveillera. La carte ne
+    // repart que si on lui coupe puis lui rend le courant, ou par son bouton RST.
+    // Avant de dormir : l'écran est éteint, et la broche de son rétroéclairage est figée
+    // dans cet état (sans cela elle serait relâchée pendant le sommeil, et l'écran
+    // pourrait se rallumer) ; la radio Wi-Fi est coupée.
+    bsp_display_brightness_set(0);
+    gpio_hold_en(BSP_LCD_BACKLIGHT);
+    esp_wifi_stop();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    esp_deep_sleep_start();
 }
 
 // Tâche LVGL : on a touché « Vu ». Comme pour une tuile, on dépose une demande.
@@ -5344,6 +5464,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
         SuivreMessages();
         SuivreRappels();
 
+        // Un redémarrage ou un arrêt demandé par la page web.
+        SuivreAlimentation();
+
         // La mémoire de la carte : relevée pour la page web, écrite dans les logs.
         SuivreMemoire();
 
@@ -5359,6 +5482,10 @@ static void TacheLlm(void* /*parametre inutilise*/)
 extern "C" void app_main(void)
 {
     ESP_LOGI(TAG, "Bonjour depuis l'ESP32-P4 !");
+
+    // Avant un arrêt demandé par la page web, la broche du rétroéclairage est figée, éteinte.
+    // On la libère ici, au cas où elle le serait restée : sans cela l'écran resterait noir.
+    gpio_hold_dis(BSP_LCD_BACKLIGHT);
 
     esp_chip_info_t info;
     esp_chip_info(&info);

@@ -15,6 +15,7 @@
 
 idf_component_register(
     SRCS "CompanionScreen.cpp"
+         "QrMatrix.cpp"
          "WeatherScene.cpp"
          "display_start.c"
          "lvgl_memory.c"

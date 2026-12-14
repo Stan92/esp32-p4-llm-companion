@@ -80,13 +80,30 @@ namespace companion::web {
     // Où en est le Wi-Fi de la carte, pour la section « Wi-Fi » de la page.
     struct WebWifi
     {
-        bool accessPoint = false;   // la carte a créé son propre réseau (elle n'en a pas d'autre)
+        bool accessPoint = false;   // la carte a créé son propre réseau
         bool connected = false;     // elle est connectée à un réseau
         std::string network;        // le nom de ce réseau
         std::string address;        // l'adresse de la carte sur ce réseau
+        // Seulement quand la carte a créé son réseau : de quoi le rejoindre. Le mot de passe,
+        // et le code QR que les téléphones savent lire (« WIFI:T:WPA;S:nom;P:… »), donné en
+        // grille de qrSize × qrSize cases, « 1 » pour une case noire. La page les montre :
+        // quiconque peut l'ouvrir est déjà sur l'un des deux réseaux de la carte.
+        // CE MOT DE PASSE NE DOIT JAMAIS ÊTRE ÉCRIT DANS UN LOG.
+        std::string accessPointPassword;
+        std::string qrCells;
+        int qrSize = 0;
         std::string attempt;        // la dernière tentative demandée par la page, sous la forme
                                     // d'un mot que la page sait lire : « en cours », « connecte »,
                                     // « mot_de_passe », « introuvable », « echec » ; vide = aucune
+    };
+
+    // Ce que la page peut demander à la carte elle-même.
+    enum class WebBoardAction
+    {
+        Restart,          // redémarrer
+        Shutdown,         // s'arrêter : elle ne repart qu'en étant débranchée puis rebranchée
+        AccessPointOn,    // créer son propre réseau Wi-Fi, en plus de celui où elle est connectée
+        AccessPointOff,   // le supprimer
     };
 
     // Un réseau à portée de la carte, proposé par la page.
@@ -266,6 +283,10 @@ namespace companion::web {
         // le texte est trop long.
         virtual void Reminders(std::vector<WebReminder>& reminders) = 0;
         virtual bool SetReminder(int index, const WebReminder& reminder) = 0;
+
+        // Redémarrer la carte, l'arrêter, créer ou supprimer son propre réseau. La demande
+        // est seulement notée : la carte l'exécute dans la seconde, après avoir répondu.
+        virtual void Board(WebBoardAction action) = 0;
     };
 
     class WebServer

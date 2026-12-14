@@ -488,7 +488,9 @@ namespace companion::web {
                    ",\"point_acces\":" + (wifi.accessPoint ? "true" : "false") +
                    ",\"connecte\":" + (wifi.connected ? "true" : "false") +
                    ",\"reseau\":" + JsonText(wifi.network) + ",\"adresse\":" + JsonText(wifi.address) +
-                   ",\"essai\":" + JsonText(wifi.attempt) + "}";
+                   ",\"essai\":" + JsonText(wifi.attempt) +
+                   ",\"mot_de_passe\":" + JsonText(wifi.accessPointPassword) +
+                   ",\"cote\":" + std::to_string(wifi.qrSize) + ",\"code\":" + JsonText(wifi.qrCells) + "}";
         }
 
         // La réponse de /api/wifi, lue ou écrite.
@@ -771,6 +773,47 @@ namespace companion::web {
             }
 
             return SendReminders(request, source, "ok");
+        }
+
+        // -------------------------------------------------------------------
+        // La carte elle-même : redémarrage, arrêt, réseau de la carte
+        // -------------------------------------------------------------------
+        // « /api/carte », en écriture : « action=redemarrer », « action=arreter »,
+        // « action=reseau&actif=1 » (ou 0). Toute autre demande est refusée.
+        esp_err_t OnBoardWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            constexpr size_t kMaxBody = 128;
+            std::string body(kMaxBody, '\0');
+            if (!ReadBody(request, body.data(), kMaxBody))
+            {
+                return ESP_FAIL;
+            }
+
+            std::string action;
+            FormValue(body.c_str(), "action", action, 32);
+            int enabled = -1;
+            ReadNumber(body.c_str(), "actif", 0, 1, enabled);
+
+            if (action == "redemarrer")
+            {
+                source->Board(WebBoardAction::Restart);
+            }
+            else if (action == "arreter")
+            {
+                source->Board(WebBoardAction::Shutdown);
+            }
+            else if (action == "reseau" && enabled >= 0)
+            {
+                source->Board(enabled == 1 ? WebBoardAction::AccessPointOn : WebBoardAction::AccessPointOff);
+            }
+            else
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendJson(request, "{\"resultat\":\"refuse\"}");
+            }
+
+            return SendJson(request, "{\"resultat\":\"ok\"}");
         }
 
         // -------------------------------------------------------------------
@@ -1178,6 +1221,7 @@ namespace companion::web {
             {"/api/sante", HTTP_GET, OnHealth},
             {"/api/rappels", HTTP_GET, OnRemindersRead},
             {"/api/rappels", HTTP_POST, OnReminderWrite},
+            {"/api/carte", HTTP_POST, OnBoardWrite},
         };
         for (const Route& route : routes)
         {
