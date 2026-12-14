@@ -115,6 +115,8 @@ namespace companion::ui {
     constexpr uint32_t kConfettiColors[] = {0xFFC857, 0x7CC4F0, 0x5BD08A, 0xFF8A7A, 0xC9A0F5};
     constexpr uint32_t kColorSweat = 0x7CC4F0;     // le bleu clair de la goutte de sueur
     constexpr int kHatFaceShift = 16;              // le visage descend d'autant sous le bonnet
+    constexpr int kCelebrateMs = 4500;             // durée des confettis d'une fête
+    constexpr int kCelebrateLaughMs = 2500;        // durée du rire qui l'accompagne
     constexpr int kSweatFall = 22;                 // course de la goutte de sueur, en points
 
         // ---- L'écran de visée ----
@@ -689,6 +691,11 @@ namespace companion::ui {
             }
         }
 
+        if (celebrateMs_ > 0)
+        {
+            celebrateMs_ -= milliseconds;   // la fête s'éteint toute seule
+        }
+
         const bool visible = FaceVisible();
         ShowSleepMarks(visible && ShownFace() == Face::Sleepy);
         UpdateFaceExtras();
@@ -902,7 +909,7 @@ namespace companion::ui {
         }
 
         // Les confettis : chacun tombe à sa vitesse et repart d'en haut, sans fin.
-        const bool confettiWanted = visible && decor_ == FaceDecor::Confetti;
+        const bool confettiWanted = visible && (decor_ == FaceDecor::Confetti || celebrateMs_ > 0);
         if (confettiWanted != confettiOn_)
         {
             confettiOn_ = confettiWanted;
@@ -924,6 +931,23 @@ namespace companion::ui {
                 }
             }
         }
+    }
+
+    void CompanionScreen::Celebrate()
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        celebrateMs_ = kCelebrateMs;
+        React(Face::Laughing, kCelebrateLaughMs);
+        if (FaceVisible())
+        {
+            Bounce();
+        }
+        UpdateFaceExtras();
     }
 
     void CompanionScreen::SetMood(Mood mood)
@@ -1327,7 +1351,32 @@ namespace companion::ui {
 
         // lv_label_set_text recopie le texte : la std::string peut disparaître ensuite.
         lv_label_set_text(phraseLabel_, text.c_str());
-        FadeIn(phraseLabel_);
+        if (drafting_)
+        {
+            drafting_ = false;   // la phrase s'est écrite sous les yeux : pas de fondu
+        }
+        else
+        {
+            FadeIn(phraseLabel_);
+        }
+    }
+
+    void CompanionScreen::ShowPhraseDraft(const std::string& text)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        if (!drafting_)
+        {
+            // Premier morceau : un fondu de la phrase précédente a pu rester en route.
+            drafting_ = true;
+            lv_anim_delete(phraseLabel_, AnimateTextOpacity);
+            lv_obj_set_style_text_opa(phraseLabel_, LV_OPA_COVER, 0);
+        }
+        lv_label_set_text(phraseLabel_, text.c_str());
     }
 
     void CompanionScreen::ShowCaption(const std::string& text)

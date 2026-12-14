@@ -60,6 +60,10 @@ namespace companion::tools {
         // Pomodoros allés au bout depuis le démarrage de la carte.
         int Completed() const { return completed_; }
 
+        // Remet le compteur à une valeur connue : celle d'avant un redémarrage (retenue par
+        // l'appelant), ou zéro quand la journée change. Ne touche pas au Pomodoro en cours.
+        void Restore(int completed) { completed_ = completed > 0 ? completed : 0; }
+
         // À appeler régulièrement. Rend true UNE seule fois, quand le Pomodoro arrive au bout.
         bool Poll();
 

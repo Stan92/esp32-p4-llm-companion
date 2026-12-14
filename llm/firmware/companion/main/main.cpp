@@ -35,6 +35,10 @@
 #include "esp_random.h"        // esp_random() : le générateur de nombres aléatoires de la puce
 #include "esp_mac.h"           // esp_efuse_mac_get_default() : l'identifiant matériel de la carte
 #include "esp_timer.h"         // esp_timer_get_time()
+#include "esp_sleep.h"         // esp_deep_sleep_start() : le sommeil profond, pour l'arrêt
+#include "esp_system.h"        // esp_restart() : redémarrer la carte
+#include "esp_wifi.h"          // esp_wifi_stop() : couper la radio avant l'arrêt
+#include "driver/gpio.h"       // gpio_hold_en() : figer une broche pendant le sommeil profond
 #include "mdns.h"              // mDNS : donner à la carte un nom en « .local » sur le réseau
 #include "freertos/FreeRTOS.h" // FreeRTOS : le mini système d'exploitation
 #include "freertos/queue.h"    // files : xQueueCreate, xQueueSend, xQueueReceive
@@ -46,6 +50,7 @@
 
 #include "AgentRuntime.h"      // Composant "agents" : la boucle « appel d'outil → résultat »
 #include "CompanionScreen.h"   // Composant "ui" (dossier components/ui)
+#include "QrMatrix.h"          // Composant "ui" : un code QR en grille de cases, pour la page web
 #include "ITool.h"             // Composant "agents" : l'interface des outils, et les faux outils
 #include "MarkerFormatter.h"   // Composant "agents" : remplace <TEMP> par « 22 degrés »
 #include "LlmEngine.h"         // Composant "llm" (dossier components/llm)
@@ -60,9 +65,11 @@
 #include "MotionSensor.h"       // Composant "sensors" : le détecteur de mouvement infrarouge
 #include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
-#include "AlarmClock.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
+#include "AlarmClock.h"
+#include "NightRange.h"         // Composant "tools" : le réveil (quand sonner, quand se taire)
 #include "Drawing.h"            // Composant "tools" : la lecture d'un dessin envoyé par la page web
 #include "MessageQueue.h"       // Composant "tools" : la file des messages reçus par la page web
+#include "ReminderList.h"       // Composant "tools" : les rappels à heure fixe
 #include "EnvironmentHistory.h" // Composant "sensors" : les mesures des dernières 24 heures
 #include "EnvironmentService.h" // Composant "sensors" : le capteur BME680, mesuré régulièrement
 #include "HistoryStore.h"       // Composant "sensors" : le journal des mesures gardé en flash
@@ -419,6 +426,14 @@ static std::string nomCarte;
 // le Wi-Fi de la maison. Dès que la carte est connectée quelque part, son réseau disparaît.
 // ---------------------------------------------------------------------------
 static bool pointAccesActif = false;   // tâche principale seulement
+// true : le réseau de la carte a été demandé par la page web, et reste en place même si
+// la carte est connectée ailleurs. Oublié au redémarrage. Tâche principale seulement.
+static bool pointAccesForce = false;
+// Ce que la page web vient de demander pour ce réseau : 1 le créer, 0 le supprimer,
+// -1 rien. Écrit par la tâche du serveur web, repris par la tâche principale.
+static std::atomic<int> pointAccesDemande{-1};
+// La page web a demandé un redémarrage (1) ou un arrêt (2) ; 0 = rien.
+static std::atomic<int> alimentationDemandee{0};
 
 // Le mot de passe de ce réseau : dix caractères tirés au hasard à la première création,
 // gardés en mémoire permanente, différents sur chaque carte. Il s'affiche à l'écran (en
@@ -537,6 +552,9 @@ public:
     uint32_t TraceNumber() override;
     void Trace(companion::web::WebTrace& trace) override;
     bool Ask(const std::string& intent) override;
+    void Board(companion::web::WebBoardAction action) override;
+    void Reminders(std::vector<companion::web::WebReminder>& reminders) override;
+    bool SetReminder(int index, const companion::web::WebReminder& reminder) override;
 
     // La recherche des réseaux se fait ici même, dans la tâche du serveur web : elle
     // dure deux à trois secondes, que la tâche principale n'a pas à attendre.
@@ -1202,6 +1220,15 @@ static std::string Legende()
     }
 
     std::string texte = kTuiles[tuileAffichee].label;
+    if (tuileAffichee == kTuilePomodoro && pomodoro.Completed() > 0)
+    {
+        // « Pomodoro · 3 terminés aujourd'hui » : le compteur de la journée.
+        const int termines = pomodoro.Completed();
+        texte += " \xC2\xB7 " + std::to_string(termines) +
+                 (termines > 1 ? " termin\xC3\xA9s aujourd'hui" : " termin\xC3\xA9 aujourd'hui");
+        return texte;
+    }
+
     const int age = meteo.AgeSeconds();
     if (tuileAffichee != kTuileMeteo || age < 0)
     {
@@ -1250,9 +1277,10 @@ static companion::ui::WeatherSceneSpec ScenePour(const companion::wifi::Weather&
 static companion::ui::CompanionScreen::WebAccess AccesWeb()
 {
     companion::ui::CompanionScreen::WebAccess acces;
-    if (reseau.IsConnected())
+    if (reseau.IsConnected() && !pointAccesForce)
     {
-        // Sur le Wi-Fi de la maison : le code QR est l'adresse de la page.
+        // Sur le Wi-Fi de la maison : le code QR est l'adresse de la page. (Si le réseau de
+        // la carte a été demandé en plus, c'est lui que l'on montre : on l'a créé pour ça.)
         acces.address = reseau.IpAddress();
         acces.detail = nomReseauPret ? "ou " + NomCarte() + ".local" : "";
     }
@@ -1503,9 +1531,58 @@ bool SourceWeb::Ask(const std::string& intent)
     return false;   // intention inconnue
 }
 
+// Tâche du SERVEUR WEB : la page demande un redémarrage, un arrêt, ou le réseau de la
+// carte. On note seulement la demande : la tâche principale l'exécutera dans la seconde,
+// ce qui laisse à la réponse le temps de partir vers la page.
+void SourceWeb::Board(companion::web::WebBoardAction action)
+{
+    using companion::web::WebBoardAction;
+    switch (action)
+    {
+    case WebBoardAction::Restart: alimentationDemandee.store(1); break;
+    case WebBoardAction::Shutdown: alimentationDemandee.store(2); break;
+    case WebBoardAction::AccessPointOn: pointAccesDemande.store(1); break;
+    case WebBoardAction::AccessPointOff: pointAccesDemande.store(0); break;
+    }
+}
+
 // ---------------------------------------------------------------------------
 //   discret : true pour une demande que personne n'a faite (rafraîchissement de la météo).
 //             L'écran ne passe pas en « réflexion », et en cas d'échec rien ne change.
+// La phrase au fil de l'eau : pendant que le modèle écrit sa phrase, l'agent en donne le
+// brouillon après chaque token, et cet objet le pose à l'écran. On voit ainsi la phrase
+// s'écrire, lettre après lettre, au lieu de la voir arriver d'un bloc.
+// À false : la phrase n'apparaît qu'une fois terminée (pour comparer les vitesses).
+static constexpr bool kPhraseAuFilDeLEau = true;
+
+class BrouillonEcran : public companion::agents::IPhraseListener
+{
+public:
+    // Le modèle écrit un token toutes les 15 millisecondes environ, bien plus vite que
+    // l'écran ne se redessine (une trentaine d'images par seconde). Poser chaque brouillon
+    // ferait attendre le modèle pour des images que personne ne verrait : on n'en pose
+    // qu'un toutes les 50 millisecondes. La phrase complète, elle, est posée à la fin par
+    // TraiterDemande, quoi qu'il arrive.
+    static constexpr int64_t kEcartUs = 50 * 1000;
+
+    void OnPhraseDraft(const std::string& text) override
+    {
+        const int64_t maintenant = esp_timer_get_time();
+        if (maintenant - dernierUs < kEcartUs)
+        {
+            return;
+        }
+
+        dernierUs = maintenant;
+        ecran.ShowPhraseDraft(text);
+        count++;
+    }
+
+    int count = 0;           // nombre de brouillons posés à l'écran pour la demande en cours
+    int64_t dernierUs = 0;   // instant du dernier brouillon posé
+};
+static BrouillonEcran brouillonEcran;
+
 static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::string& demande, int64_t instantDepot,
                            bool discret = false)
 {
@@ -1522,7 +1599,11 @@ static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::st
     const uint64_t graine = static_cast<uint64_t>(debut) | 1;
     const int echecsMeteoAvant = meteo.Failures();
     const int echecsCapteurAvant = ambiance.Failures();
+    // Une demande discrète ne montre rien avant d'avoir réussi : pas de brouillon pour elle.
+    brouillonEcran.count = 0;
+    agent.SetPhraseListener(kPhraseAuFilDeLEau && !discret ? &brouillonEcran : nullptr);
     const AgentAnswer reponse = LancerAgent(agent, demande, graine);
+    agent.SetPhraseListener(nullptr);
 
     // En cas d'échec (appel impossible, phrase refusée, réponse coupée) : phrase de secours.
     // Cas particulier : la météo a manqué pendant cette demande. On le dit clairement,
@@ -1575,6 +1656,10 @@ static void TraiterDemande(LlmEngine& moteur, AgentRuntime& agent, const std::st
     printf("TUILE|%s|%s|%d outil(s), %d appels au modele|attente %.0f ms|calcul %.0f ms|total %.0f ms\n",
            reponse.transcript.c_str(), finale.c_str(), reponse.toolCalls, moteur.LastStats().modelCalls,
            (debut - instantDepot) / 1000.0, (fin - debut) / 1000.0, (fin - instantDepot) / 1000.0);
+    if (brouillonEcran.count > 0)
+    {
+        printf("BROUILLON|%d morceaux affiches pendant l'ecriture\n", brouillonEcran.count);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1927,6 +2012,32 @@ static companion::ui::CompanionScreen::Settings reglages;   // les réglages en 
 static bool humeurVisage = true;
 static companion::ui::Mood humeurMontree = companion::ui::Mood::None;
 static companion::ui::FaceDecor decorMontre = companion::ui::FaceDecor::None;
+
+// La plage de nuit : entre ces deux heures (en minutes depuis minuit), la carte se tait.
+//   - pas d'alerte spontanée (air, baromètre, fenêtre ouverte), pas de bonjour ;
+//   - pas de son à l'arrivée d'un message (il s'affiche quand même) ;
+//   - l'écran s'éteint après une minute sans demande, et un mouvement ne le rallume pas.
+// Le réveil, lui, sonne toujours, et tout ce que l'on demande en touchant l'écran marche
+// comme le jour. Réglages de la page web (clés « night_on », « night_from », « night_to »).
+static bool nuitActive = true;
+static int nuitDebut = 23 * 60;
+static int nuitFin = 7 * 60;
+static constexpr int kExtinctionNuitSecondes = 60;
+
+static bool HeureLocale(int64_t& secondes);   // écrite plus bas, avec le réveil
+
+// Fait-il nuit, au sens de ce réglage ? Jamais tant que la carte ne connaît pas l'heure.
+static bool EstLaNuit()
+{
+    int64_t locale = 0;
+    if (!nuitActive || !HeureLocale(locale))
+    {
+        return false;
+    }
+
+    const int minute = static_cast<int>(locale % 86400) / 60;
+    return companion::tools::InNightRange(minute, nuitDebut, nuitFin);
+}
 static bool reglagesOuverts = false;                        // true : le panneau est à l'écran
 
 // Le délai avant l'horloge de veille, en secondes ; 0 = jamais. (30 s pendant l'essai du capteur.)
@@ -1984,6 +2095,18 @@ static void ChargerReglages()
         if (nvs_get_i32(memoire, "set_mood", &valeur) == ESP_OK)
         {
             humeurVisage = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "night_on", &valeur) == ESP_OK)
+        {
+            nuitActive = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "night_from", &valeur) == ESP_OK)
+        {
+            nuitDebut = std::clamp<int>(valeur, 0, companion::tools::kMinutesPerDay - 1);
+        }
+        if (nvs_get_i32(memoire, "night_to", &valeur) == ESP_OK)
+        {
+            nuitFin = std::clamp<int>(valeur, 0, companion::tools::kMinutesPerDay - 1);
         }
 
         nvs_close(memoire);
@@ -2100,8 +2223,18 @@ static void SuivreSommeilEcran()
 
     // Le temps écoulé depuis le dernier signe de vie : une demande, ou un mouvement si le
     // réglage « Réveil au mouvement » est en service. C'est lui que l'on compare aux délais.
+    // La nuit, un mouvement ne compte pas : on ne rallume pas l'écran de quelqu'un qui se
+    // retourne dans son lit.
+    const bool nuit = EstLaNuit();
+    static bool nuitAnnoncee = false;
+    if (nuit != nuitAnnoncee)
+    {
+        nuitAnnoncee = nuit;
+        printf("NUIT|%s\n", nuit ? "debut" : "fin");
+    }
+
     int inactivite = secondesSansDemande;
-    if (reglages.wakeOnMotion && dernierMouvementUs >= 0)
+    if (reglages.wakeOnMotion && dernierMouvementUs >= 0 && !nuit)
     {
         inactivite = std::min(inactivite, static_cast<int>((maintenant - dernierMouvementUs) / 1000000));
     }
@@ -2135,6 +2268,13 @@ static void SuivreSommeilEcran()
         {
             voulu = NiveauEcran::Attenue;
         }
+    }
+
+    // La nuit, l'écran s'éteint vite, quels que soient les délais des réglages (et même si
+    // la veille automatique est coupée).
+    if (nuit && !pomodoro.Running() && !kEssaiCaptures && inactivite >= kExtinctionNuitSecondes)
+    {
+        voulu = NiveauEcran::Eteint;
     }
 
     if (voulu == niveauEcran)
@@ -2601,6 +2741,9 @@ static void PublierReglagesWeb()
     copie.greetings = reglages.greetings;
     copie.quotes = reglages.quotes;
     copie.faceMood = humeurVisage;
+    copie.nightEnabled = nuitActive;
+    copie.nightFrom = nuitDebut;
+    copie.nightTo = nuitFin;
     copie.alarmEnabled = alarme.Settings().enabled;
     copie.alarmHour = alarme.Settings().hour;
     copie.alarmMinute = alarme.Settings().minute;
@@ -2839,8 +2982,29 @@ static void RepondreAlarme(bool reporter)
 // connexion demandée par la page ; nullptr = ne pas y toucher.
 static void PublierWifiWeb(const char* essai = nullptr)
 {
+    // Le code QR du réseau de la carte, pour la page web : le même texte que celui de
+    // l'écran. Il n'est recalculé que si ce texte change (nom de la carte, réseau créé
+    // ou supprimé), pas à chaque seconde.
+    static std::string texteCode;
+    static std::string casesCode;
+    static int coteCode = 0;
+    const std::string voulu = pointAccesActif
+        ? "WIFI:T:WPA;S:" + NomCarte() + ";P:" + motDePassePointAcces + ";;" : "";
+    if (voulu != texteCode)
+    {
+        texteCode = voulu;
+        casesCode = voulu.empty() ? "" : companion::ui::QrMatrix(voulu, coteCode);
+        if (casesCode.empty())
+        {
+            coteCode = 0;
+        }
+    }
+
     std::lock_guard<std::mutex> verrou(verrouEtat);
     etatWifiWeb.accessPoint = pointAccesActif;
+    etatWifiWeb.accessPointPassword = pointAccesActif ? motDePassePointAcces : "";
+    etatWifiWeb.qrCells = casesCode;
+    etatWifiWeb.qrSize = coteCode;
     etatWifiWeb.connected = reseau.IsConnected();
     etatWifiWeb.network = etatWifiWeb.connected ? reseau.Ssid() : "";
     etatWifiWeb.address = reseau.IpAddress();
@@ -2902,11 +3066,18 @@ static void DemarrerPointAcces()
 
     pointAccesActif = true;
 
+    // La carte crée son réseau faute d'en avoir un, ou bien en plus du sien parce que la
+    // page web l'a demandé. Dans ce second cas Internet est toujours là.
+    const bool sansInternet = !reseau.IsConnected();
+
     // Sans Internet, deux tuiles n'ont rien à montrer : elles sont grisées, plutôt que de
     // répondre « il me faut le Wi-Fi » à chaque appui. Le reste de la carte marche comme
     // d'habitude, et sa page web se consulte par le réseau qu'elle vient de créer.
-    ecran.SetTileEnabled(kTuileMeteo, false);
-    ecran.SetTileEnabled(kTuilePrevisions, false);
+    if (sansInternet)
+    {
+        ecran.SetTileEnabled(kTuileMeteo, false);
+        ecran.SetTileEnabled(kTuilePrevisions, false);
+    }
 
     // La page web, qui ne tournait pas encore si la carte n'a jamais été connectée.
     if (!serveurWeb.Running())
@@ -2925,7 +3096,9 @@ static void DemarrerPointAcces()
     tuileAffichee = kAucuneTuile;
     ecran.ShowCaption("");
     ecran.SetSelectedTile(tuileAffichee);
-    ecran.ShowPhrase("Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour ma page web : R\xC3\xA9glages, puis Page web.");
+    ecran.ShowPhrase(sansInternet
+        ? "Pas de Wi-Fi : j'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour ma page web : R\xC3\xA9glages, puis Page web."
+        : "J'ai cr\xC3\xA9\xC3\xA9 mon r\xC3\xA9seau. Pour le rejoindre : R\xC3\xA9glages, puis Page web.");
     printf("POINT_ACCES|cree|%s\n", nom.c_str());
 }
 
@@ -3020,9 +3193,34 @@ static void SuivrePointAcces()
     static int secondesConnecte = 0;
     static int secondesVu = 0;
     static bool refuse = false;   // la puce a refusé une fois : inutile d'insister chaque seconde
+
+    // La page web peut aussi demander ce réseau alors que la carte est connectée : il
+    // reste alors en place jusqu'à ce qu'elle demande de le supprimer, ou jusqu'au
+    // redémarrage. Sans connexion, la demande de suppression est sans effet : ce réseau
+    // est le seul moyen de joindre la carte, elle le recréerait aussitôt.
+    const int voulu = pointAccesDemande.exchange(-1);   // exchange : lit la valeur et la remplace
+    if (voulu == 1)
+    {
+        pointAccesForce = true;
+        if (!pointAccesActif)
+        {
+            DemarrerPointAcces();
+            pointAccesForce = pointAccesActif;   // refusé par la puce : la demande tombe
+        }
+        printf("POINT_ACCES|demande par la page web|%s\n", pointAccesActif ? "en place" : "refuse");
+    }
+    else if (voulu == 0)
+    {
+        pointAccesForce = false;
+        if (pointAccesActif && reseau.IsConnected())
+        {
+            ArreterPointAcces();
+        }
+    }
+
     if (reseau.IsConnected())
     {
-        if (pointAccesActif)
+        if (pointAccesActif && !pointAccesForce)
         {
             secondesConnecte++;
             secondesVu = resultatVu.load() ? secondesVu + 1 : 0;
@@ -3321,6 +3519,193 @@ companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text,
     return resultat == AddResult::Added ? WebMessageResult::Added : WebMessageResult::Replaced;
 }
 
+// ---------------------------------------------------------------------------
+// Les rappels à heure fixe
+// ---------------------------------------------------------------------------
+// Trois rappels, réglés depuis la page web (heure, jours, texte court). À l'heure dite, le
+// texte entre dans la file des messages comme un mot : il s'affiche dans la bulle, avec le
+// son d'arrivée, et reste jusqu'à ce qu'on touche « Vu ». Un rappel sonne même pendant la
+// plage de nuit : son heure a été choisie exprès.
+//
+// La liste est lue par la tâche principale (chaque seconde) et écrite par la tâche du
+// serveur web : d'où le verrou. Elle est gardée en mémoire permanente (clé « reminders »).
+// Sans heure connue (pas de Wi-Fi), aucun rappel ne sonne.
+static std::mutex verrouRappels;
+static companion::tools::ReminderList rappels;
+static constexpr size_t kRappelCaracteres = 60;   // longueur maximale du texte d'un rappel
+static bool sonRappelDu = false;                  // le prochain message affiché est un rappel
+
+static void ChargerRappels()
+{
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READONLY, &memoire) != ESP_OK)
+    {
+        return;   // rien n'a encore été enregistré
+    }
+
+    // Premier appel avec nullptr : NVS rend la taille du texte ; second appel : le texte.
+    size_t taille = 0;
+    if (nvs_get_str(memoire, "reminders", nullptr, &taille) == ESP_OK && taille > 1)
+    {
+        std::string texte(taille, '\0');
+        if (nvs_get_str(memoire, "reminders", texte.data(), &taille) == ESP_OK)
+        {
+            texte.resize(taille - 1);   // sans le zéro final que NVS compte
+            std::lock_guard<std::mutex> verrou(verrouRappels);
+            rappels.Deserialize(texte);
+        }
+    }
+    nvs_close(memoire);
+
+    int actifs = 0;
+    for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+    {
+        actifs += rappels.At(i).enabled ? 1 : 0;
+    }
+    printf("RAPPEL|charges|%d en service\n", actifs);
+}
+
+// Tâche du SERVEUR WEB : la page lit la liste.
+void SourceWeb::Reminders(std::vector<companion::web::WebReminder>& reminders)
+{
+    std::lock_guard<std::mutex> verrou(verrouRappels);
+    reminders.clear();
+    for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+    {
+        const companion::tools::Reminder& rappel = rappels.At(i);
+        companion::web::WebReminder copie;
+        copie.enabled = rappel.enabled;
+        copie.hour = rappel.hour;
+        copie.minute = rappel.minute;
+        copie.days = rappel.days;
+        copie.text = rappel.text;
+        reminders.push_back(copie);
+    }
+}
+
+// Tâche du SERVEUR WEB : la page remplace un rappel. Le texte est nettoyé des caractères
+// que l'écran ne sait pas dessiner, puis la liste est enregistrée.
+bool SourceWeb::SetReminder(int index, const companion::web::WebReminder& reminder)
+{
+    companion::tools::Reminder rappel;
+    rappel.enabled = reminder.enabled;
+    rappel.hour = reminder.hour;
+    rappel.minute = reminder.minute;
+    rappel.days = static_cast<uint8_t>(reminder.days);
+    rappel.text = companion::ui::CompanionScreen::Printable(reminder.text);
+    if (NombreCaracteres(rappel.text) > kRappelCaracteres)
+    {
+        return false;
+    }
+
+    std::string aGarder;
+    {
+        std::lock_guard<std::mutex> verrou(verrouRappels);
+        if (!rappels.Set(index, rappel))
+        {
+            return false;
+        }
+        aGarder = rappels.Serialize();
+    }
+
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_str(memoire, "reminders", aGarder.c_str());
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+    printf("RAPPEL|regle|numero %d|%s|%02d:%02d|jours %d\n", index + 1, rappel.enabled ? "en service" : "coupe",
+           rappel.hour, rappel.minute, rappel.days);
+    return true;
+}
+
+// Tâche principale, chaque seconde : les rappels dus entrent dans la file des messages.
+static void SuivreRappels()
+{
+    int64_t locale = 0;
+    if (!HeureLocale(locale))
+    {
+        return;
+    }
+
+    // Les textes des rappels dus sont copiés sous le verrou, puis traités sans lui.
+    std::vector<std::string> dus;
+    {
+        std::lock_guard<std::mutex> verrou(verrouRappels);
+        const int masque = rappels.Update(locale);
+        for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+        {
+            if (masque & (1 << i))
+            {
+                dus.push_back(rappels.At(i).text);
+                printf("RAPPEL|sonne|numero %d\n", i + 1);
+            }
+        }
+    }
+
+    for (const std::string& texte : dus)
+    {
+        companion::tools::Message message;
+        message.kind = companion::tools::MessageKind::Note;
+        message.text = "Rappel : " + texte;
+        message.time = horloge.FormatTime(meteo.UtcOffsetSeconds());
+
+        companion::tools::AddResult resultat;
+        std::string aGarder;
+        {
+            std::lock_guard<std::mutex> verrou(verrouMessages);
+            resultat = messages.Add(message);
+            aGarder = messages.Serialize();
+        }
+
+        if (resultat == companion::tools::AddResult::Full)
+        {
+            printf("RAPPEL|perdu|la file des messages est pleine\n");
+            continue;
+        }
+
+        EnregistrerMessages(aGarder);
+        sonRappelDu = true;
+        DeposerDemande(kDemandeMessageArrive);
+    }
+}
+
+// Tâche principale, chaque seconde : la page web a-t-elle demandé un redémarrage ou un
+// arrêt ? La carte l'annonce à l'écran, attend un instant (la réponse à la page doit
+// avoir le temps de partir), puis s'exécute. Cette fonction ne rend alors jamais la main.
+static void SuivreAlimentation()
+{
+    const int demande = alimentationDemandee.exchange(0);
+    if (demande == 0)
+    {
+        return;
+    }
+
+    const bool arret = demande == 2;
+    printf("CARTE|%s|demande par la page web\n", arret ? "arret" : "redemarrage");
+    sons.Stop();
+    ecran.ShowPhrase(arret ? "Je m'\xC3\xA9teins. \xC3\x80 bient\xC3\xB4t !" : "Je red\xC3\xA9marre...");
+    vTaskDelay(pdMS_TO_TICKS(1500));
+
+    if (!arret)
+    {
+        esp_restart();
+    }
+
+    // L'arrêt est un « sommeil profond » sans aucune cause de réveil : le processeur est
+    // coupé, il ne consomme presque plus rien, et rien ne le réveillera. La carte ne
+    // repart que si on lui coupe puis lui rend le courant, ou par son bouton RST.
+    // Avant de dormir : l'écran est éteint, et la broche de son rétroéclairage est figée
+    // dans cet état (sans cela elle serait relâchée pendant le sommeil, et l'écran
+    // pourrait se rallumer) ; la radio Wi-Fi est coupée.
+    bsp_display_brightness_set(0);
+    gpio_hold_en(BSP_LCD_BACKLIGHT);
+    esp_wifi_stop();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    esp_deep_sleep_start();
+}
+
 // Tâche LVGL : on a touché « Vu ». Comme pour une tuile, on dépose une demande.
 static bool SurMessageVu(int /*numero*/)
 {
@@ -3582,7 +3967,7 @@ static void Saluer(LlmEngine& moteur, AgentRuntime& agent)
     // est occupée, on ne saluera qu'à la prochaine arrivée.
     arriveeVue = false;
     int64_t locale = 0;
-    if (!reglages.greetings || !HeureLocale(locale) || !reseau.IsConnected())
+    if (!reglages.greetings || !HeureLocale(locale) || !reseau.IsConnected() || EstLaNuit())
     {
         return;
     }
@@ -3688,6 +4073,25 @@ static void AppliquerChangementWeb()
         EnregistrerAlarme();
     }
 
+    // La plage de nuit.
+    if (voulu.nightEnabled != nuitActive || voulu.nightFrom != nuitDebut || voulu.nightTo != nuitFin)
+    {
+        nuitActive = voulu.nightEnabled;
+        nuitDebut = voulu.nightFrom;
+        nuitFin = voulu.nightTo;
+        nvs_handle_t memoire;
+        if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+        {
+            nvs_set_i32(memoire, "night_on", nuitActive ? 1 : 0);
+            nvs_set_i32(memoire, "night_from", nuitDebut);
+            nvs_set_i32(memoire, "night_to", nuitFin);
+            nvs_commit(memoire);
+            nvs_close(memoire);
+        }
+        printf("NUIT|reglage|%d|de %02d:%02d a %02d:%02d\n", nuitActive ? 1 : 0, nuitDebut / 60, nuitDebut % 60,
+               nuitFin / 60, nuitFin % 60);
+    }
+
     // L'humeur du visage : appliquée au passage suivant de SuivreHumeur, en moins d'une seconde.
     if (voulu.faceMood != humeurVisage)
     {
@@ -3761,6 +4165,76 @@ static void ActualiserEtatWeb()
     etatWeb = etat;
 }
 
+// ---------------------------------------------------------------------------
+// Le compteur de Pomodoros de la journée
+// ---------------------------------------------------------------------------
+// Le service compte les Pomodoros terminés depuis le démarrage. Pour que le compteur soit
+// celui de la JOURNÉE, on retient en mémoire permanente le nombre atteint et le jour
+// (clés « pomo_n » et « pomo_day », le jour étant le nombre de jours depuis 1970, à l'heure
+// locale) :
+//   - après un redémarrage le même jour, le compteur reprend où il en était ;
+//   - quand la date change, il repart de zéro.
+// Sans heure connue (pas de Wi-Fi), rien n'est retenu : le compteur vaut depuis le démarrage.
+static int32_t jourDesPomodoros = -1;   // le jour en cours ; -1 tant que l'heure est inconnue
+
+static void RetenirPomodoros()
+{
+    int64_t locale = 0;
+    if (!HeureLocale(locale))
+    {
+        return;
+    }
+
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_set_i32(memoire, "pomo_day", static_cast<int32_t>(locale / 86400));
+        nvs_set_i32(memoire, "pomo_n", pomodoro.Completed());
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+    printf("POMODORO|retenu|%d termine(s) aujourd'hui\n", pomodoro.Completed());
+}
+
+// Appelée chaque seconde.
+static void SuivreJourPomodoros()
+{
+    int64_t locale = 0;
+    if (!HeureLocale(locale))
+    {
+        return;
+    }
+
+    const int32_t jour = static_cast<int32_t>(locale / 86400);
+    if (jourDesPomodoros < 0)
+    {
+        // L'heure vient d'arriver : si des Pomodoros ont été retenus aujourd'hui, avant un
+        // redémarrage, ils s'ajoutent à ceux terminés depuis.
+        jourDesPomodoros = jour;
+        nvs_handle_t memoire;
+        if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+        {
+            int32_t jourRetenu = -1;
+            int32_t nombre = 0;
+            nvs_get_i32(memoire, "pomo_day", &jourRetenu);
+            nvs_get_i32(memoire, "pomo_n", &nombre);
+            nvs_close(memoire);
+            if (jourRetenu == jour && nombre > 0)
+            {
+                pomodoro.Restore(pomodoro.Completed() + nombre);
+                printf("POMODORO|repris|%d termine(s) aujourd'hui\n", pomodoro.Completed());
+            }
+        }
+    }
+    else if (jour != jourDesPomodoros)
+    {
+        // Minuit est passé : une nouvelle journée commence.
+        jourDesPomodoros = jour;
+        pomodoro.Restore(0);
+        printf("POMODORO|nouvelle journee\n");
+    }
+}
+
 static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
 {
     // Avant tout : les réglages venus de la page web, le panneau du réveil s'il est ouvert,
@@ -3803,18 +4277,28 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             rappelFenetreEnAttente = evenement == WindowEvent::Reminder;
         }
 
+        // La nuit, une alerte due est notée dans les logs et perdue : la politique d'alerte
+        // la tient pour donnée, elle ne reviendra qu'après son délai habituel.
+        const bool nuit = EstLaNuit();
         bool alerteDonnee = true;
         if (alertes.Update(derniereMesure.temperature, derniereMesure.humidity, derniereMesure.air, secondes))
         {
             printf("ALERTE|%s|%d degres|%d %%|cov=%s\n", companion::sensors::ToLogWord(alertes.LastAlert()),
                    derniereMesure.temperature, derniereMesure.humidity,
                    companion::sensors::ToCorpusWord(derniereMesure.air));
-            sons.Play(companion::audio::Sound::AirAlert);   // deux notes douces pour attirer l'œil
-            QuitterVeille();
-            secondesSansDemande = 0;   // la phrase reste une minute à l'écran avant le retour de l'horloge
-            tuileAffichee = kTuileAir;
-            demandeAffichee = "<intent=air_conseil>";
-            TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            if (nuit)
+            {
+                printf("ALERTE|tue|plage de nuit\n");
+            }
+            else
+            {
+                sons.Play(companion::audio::Sound::AirAlert);   // deux notes douces pour attirer l'œil
+                QuitterVeille();
+                secondesSansDemande = 0;   // la phrase reste une minute à l'écran avant le retour de l'horloge
+                tuileAffichee = kTuileAir;
+                demandeAffichee = "<intent=air_conseil>";
+                TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            }
         }
         else if (alerteBarometre.Update(ambiance.Barometer(), secondes))
         {
@@ -3826,12 +4310,19 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
             ambiance.Barometer().ObservedChange(variation);
             printf("ALERTE|barometre|%.1f hPa|%.1f hPa en %d min\n", ambiance.Barometer().CurrentHpa(), variation,
                    ambiance.Barometer().SpanMinutes());
-            sons.Play(companion::audio::Sound::AirAlert);
-            QuitterVeille();
-            secondesSansDemande = 0;
-            tuileAffichee = kTuilePrevisions;
-            demandeAffichee = "<intent=barometre>";
-            TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            if (nuit)
+            {
+                printf("ALERTE|tue|plage de nuit\n");
+            }
+            else
+            {
+                sons.Play(companion::audio::Sound::AirAlert);
+                QuitterVeille();
+                secondesSansDemande = 0;
+                tuileAffichee = kTuilePrevisions;
+                demandeAffichee = "<intent=barometre>";
+                TraiterDemande(moteur, agent, demandeAffichee, esp_timer_get_time());
+            }
         }
         else
         {
@@ -3844,7 +4335,11 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
         if (rappelFenetreEnAttente && !alerteDonnee)
         {
             rappelFenetreEnAttente = false;
-            if (fenetre.IsOpen())
+            if (fenetre.IsOpen() && nuit)
+            {
+                printf("FENETRE|rappel tu|plage de nuit\n");
+            }
+            else if (fenetre.IsOpen())
             {
                 AfficherRappelFenetre(moteur, agent);
             }
@@ -3860,7 +4355,15 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
         sons.Play(companion::audio::Sound::PomodoroDone);   // le son part tout de suite, la phrase suit
         tuileAffichee = kTuilePomodoro;
         TraiterDemande(moteur, agent, "<intent=pomodoro_stop;raison=fin>", esp_timer_get_time());
+
+        // La carte est fière de toi : le visage rit et tressaute sous une pluie de confettis.
+        // Le compteur du jour, que l'outil vient d'augmenter, est gardé en mémoire permanente.
+        ecran.Celebrate();
+        RetenirPomodoros();
     }
+
+    // 1 bis. Le compteur de Pomodoros est celui de la journée : voir SuivreJourPomodoros.
+    SuivreJourPomodoros();
 
     // 2. La tuile du Pomodoro : le temps restant et la barre de progression.
     //    "static" : ces variables gardent leur valeur d'un appel à l'autre (≈ un champ privé).
@@ -4177,7 +4680,13 @@ static void Traiter(LlmEngine& moteur, AgentRuntime& agent, const Demande& deman
     {
         // Un message vient d'arriver : une petite mélodie, et il passe à l'écran s'il est
         // en tête de file. (Toute demande sort aussi la carte de la veille et rallume l'écran.)
-        sons.Play(companion::audio::Sound::Message);
+        // La nuit, il arrive en silence : l'écran le montre une minute, puis se rendort.
+        // Un rappel, lui, sonne à toute heure : c'est son rôle.
+        if (!EstLaNuit() || sonRappelDu)
+        {
+            sons.Play(companion::audio::Sound::Message);
+        }
+        sonRappelDu = false;
         AfficherMessage();
         return;
     }
@@ -4405,6 +4914,18 @@ static void EssayerOutils(LlmEngine& moteur, AgentRuntime& agent)
     demander(kTuilePomodoro);       // … interrompu : la même tuile l'arrête
 
     printf("OUTIL|fin de l'essai|%d pomodoro(s) termine(s)\n", pomodoro.Completed());
+
+    // L'essai ne laisse pas de faux Pomodoros au compteur de la journée : ce qu'il a fait
+    // retenir en mémoire permanente est effacé, et le compteur repart de zéro.
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        nvs_erase_key(memoire, "pomo_day");
+        nvs_erase_key(memoire, "pomo_n");
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+    pomodoro.Restore(0);
 }
 
 // ---------------------------------------------------------------------------
@@ -4941,6 +5462,10 @@ static void TacheLlm(void* /*parametre inutilise*/)
 
         // Un message à montrer, que les demandes n'auraient pas déjà mis à l'écran.
         SuivreMessages();
+        SuivreRappels();
+
+        // Un redémarrage ou un arrêt demandé par la page web.
+        SuivreAlimentation();
 
         // La mémoire de la carte : relevée pour la page web, écrite dans les logs.
         SuivreMemoire();
@@ -4957,6 +5482,10 @@ static void TacheLlm(void* /*parametre inutilise*/)
 extern "C" void app_main(void)
 {
     ESP_LOGI(TAG, "Bonjour depuis l'ESP32-P4 !");
+
+    // Avant un arrêt demandé par la page web, la broche du rétroéclairage est figée, éteinte.
+    // On la libère ici, au cas où elle le serait restée : sans cela l'écran resterait noir.
+    gpio_hold_dis(BSP_LCD_BACKLIGHT);
 
     esp_chip_info_t info;
     esp_chip_info(&info);
@@ -4992,6 +5521,7 @@ extern "C" void app_main(void)
     ChargerSalutations();     // le jour du dernier bonjour et du dernier bonsoir
     citations.Load();         // les citations gardées du dernier jour connecté
     ChargerMessages();        // les messages reçus et pas encore lus
+    ChargerRappels();         // les rappels à heure fixe
     ChargerNomCarte();        // le nom choisi depuis la page web, s'il y en a un
     ChargerAlarme();          // le réveil
     PublierReglagesWeb();     // la page web pourra les lire

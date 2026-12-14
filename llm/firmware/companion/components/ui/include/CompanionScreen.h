@@ -131,6 +131,11 @@ namespace companion::ui {
         //               true la laisse en place (la phrase est une réponse de météo).
         void ShowPhrase(const std::string& text, bool keepScene = false);
 
+        // Affiche le début d'une phrase pendant que le modèle l'écrit : tout de suite, sans
+        // fondu, sans toucher au visage ni à la scène. ShowPhrase viendra poser la phrase
+        // définitive (sans fondu non plus : elle est déjà sous les yeux).
+        void ShowPhraseDraft(const std::string& text);
+
         // Remplace le visage par la scène météo animée (ciel, soleil ou lune, nuages, pluie...).
         // Elle reste jusqu'à la prochaine phrase affichée sans « keepScene ». Pendant un calcul
         // le visage qui réfléchit reprend sa place, puis la scène revient. Elle se met en
@@ -154,6 +159,10 @@ namespace companion::ui {
         // L'humeur du visage au repos, et le décor du jour. Sans effet visible tant que le
         // visage n'est pas à l'écran.
         void SetMood(Mood mood);
+
+        // Une petite fête de quelques secondes : le visage rit, tressaute, et des confettis
+        // tombent. Sans effet si le visage n'est pas à l'écran.
+        void Celebrate();
         void SetFaceDecor(FaceDecor decor);
 
         // ---- La barre d'état ----
@@ -634,6 +643,7 @@ namespace companion::ui {
         Mood mood_ = Mood::None;
         FaceDecor decor_ = FaceDecor::None;
         int moodMs_ = 4000;                    // temps avant le prochain geste d'humeur
+        int celebrateMs_ = 0;                  // temps de fête restant (confettis)
         lv_obj_t* sweat_ = nullptr;            // la goutte de sueur
         bool sweatOn_ = false;
         lv_obj_t* hatParts_[3] = {};           // le bonnet : la calotte, le bord, le pompon
@@ -642,6 +652,7 @@ namespace companion::ui {
         bool confettiOn_ = false;
         void CreateFaceExtras(lv_obj_t* parent);
         void UpdateFaceExtras();
+        bool drafting_ = false;   // la phrase à l'écran est un brouillon en cours d'écriture
         int FaceShift() const;   // de combien le visage descend pour faire place au décor
         void Shiver();
 

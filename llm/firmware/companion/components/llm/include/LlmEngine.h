@@ -122,6 +122,18 @@ namespace companion::llm {
         virtual void Accept(int token) = 0;
     };
 
+    // Quelqu'un qui veut lire le texte pendant qu'il s'écrit. Le moteur l'appelle après
+    // chaque token, avec tout le texte écrit depuis le début du tour de génération en cours.
+    // (≈ un IProgress<string> en C#, ou un abonné à un événement.)
+    // Attention : un token peut être la MOITIÉ d'un caractère accentué (un octet d'UTF-8 sur
+    // deux) ; le texte reçu peut donc finir par un caractère incomplet.
+    class ITextListener
+    {
+    public:
+        virtual ~ITextListener() = default;
+        virtual void OnStepText(std::string_view text) = 0;
+    };
+
     class LlmEngine
     {
     public:
@@ -175,6 +187,10 @@ namespace companion::llm {
         // contrainte : ce qu'il croyait, pas ce que le tirage en a fait.
         void SetTrace(std::vector<TokenTrace>* trace) { trace_ = trace; }
 
+        // Branche un lecteur du texte en cours d'écriture pendant les sessions (voir
+        // ITextListener), ou le débranche avec nullptr. Le moteur n'en devient pas propriétaire.
+        void SetTextListener(ITextListener* listener) { textListener_ = listener; }
+
         // Le vocabulaire, pour qui doit connaître le texte ou le numéro d'un token (la grammaire).
         const BpeTokenizer& Tokenizer() const { return tokenizer_; }
 
@@ -209,6 +225,7 @@ namespace companion::llm {
 
         // ---- Le relevé ---------------------------------------------------------------
         std::vector<TokenTrace>* trace_ = nullptr;
+        ITextListener* textListener_ = nullptr;
         std::vector<float> traceScratch_;   // copie des scores, pour calculer les probabilités sans y toucher
         int sessionStep_ = 0;               // tours de génération déjà faits dans cette session
         size_t modelBytes_ = 0;

@@ -277,16 +277,17 @@ namespace companion::web {
             std::string hint;
             source->Settings(settings, hint);
 
-            char numbers[320];
+            char numbers[400];
             snprintf(numbers, sizeof(numbers),
                      "\"volume\":%d,\"luminosite\":%d,\"horloge\":%d,\"veille\":%s,\"extinction\":%d,"
                      "\"mouvement\":%s,\"accueil\":%s,\"citations\":%s,\"reveil\":%s,\"heure\":%d,\"minute\":%d,"
-                     "\"jours\":%d,\"humeur\":%s",
+                     "\"jours\":%d,\"humeur\":%s,\"nuit\":%s,\"nuit_debut\":%d,\"nuit_fin\":%d",
                      settings.volume, settings.brightness, settings.idleSeconds, settings.autoStandby ? "true" : "false",
                      settings.offSeconds, settings.wakeOnMotion ? "true" : "false",
                      settings.greetings ? "true" : "false", settings.quotes ? "true" : "false",
                      settings.alarmEnabled ? "true" : "false", settings.alarmHour, settings.alarmMinute,
-                     settings.alarmDays, settings.faceMood ? "true" : "false");
+                     settings.alarmDays, settings.faceMood ? "true" : "false",
+                     settings.nightEnabled ? "true" : "false", settings.nightFrom, settings.nightTo);
             return "{\"nom\":" + JsonText(settings.name) + ",\"prochaine\":" + JsonText(hint) + "," + numbers + "}";
         }
 
@@ -373,6 +374,12 @@ namespace companion::web {
             {
                 settings.faceMood = flag != 0;
             }
+            if (ReadNumber(body, "nuit", 0, 1, flag))
+            {
+                settings.nightEnabled = flag != 0;
+            }
+            ReadNumber(body, "nuit_debut", 0, 1439, settings.nightFrom);
+            ReadNumber(body, "nuit_fin", 0, 1439, settings.nightTo);
             if (ReadNumber(body, "citations", 0, 1, flag))
             {
                 settings.quotes = flag != 0;
@@ -481,7 +488,9 @@ namespace companion::web {
                    ",\"point_acces\":" + (wifi.accessPoint ? "true" : "false") +
                    ",\"connecte\":" + (wifi.connected ? "true" : "false") +
                    ",\"reseau\":" + JsonText(wifi.network) + ",\"adresse\":" + JsonText(wifi.address) +
-                   ",\"essai\":" + JsonText(wifi.attempt) + "}";
+                   ",\"essai\":" + JsonText(wifi.attempt) +
+                   ",\"mot_de_passe\":" + JsonText(wifi.accessPointPassword) +
+                   ",\"cote\":" + std::to_string(wifi.qrSize) + ",\"code\":" + JsonText(wifi.qrCells) + "}";
         }
 
         // La réponse de /api/wifi, lue ou écrite.
@@ -693,6 +702,118 @@ namespace companion::web {
             }
 
             return SendMessages(request, source, result);
+        }
+
+        // -------------------------------------------------------------------
+        // Les rappels à heure fixe
+        // -------------------------------------------------------------------
+        // La liste en JSON : {"resultat":"ok","rappels":[{"actif":true,"heure":8,…},…]}.
+        esp_err_t SendReminders(httpd_req_t* request, IWebSource* source, const char* result)
+        {
+            std::vector<WebReminder> reminders;
+            source->Reminders(reminders);
+
+            std::string json = std::string("{\"resultat\":\"") + result + "\",\"rappels\":[";
+            for (size_t i = 0; i < reminders.size(); i++)
+            {
+                const WebReminder& reminder = reminders[i];
+                char numbers[96];
+                snprintf(numbers, sizeof(numbers), "{\"actif\":%s,\"heure\":%d,\"minute\":%d,\"jours\":%d,\"texte\":",
+                         reminder.enabled ? "true" : "false", reminder.hour, reminder.minute, reminder.days);
+                json += (i > 0 ? "," : "") + std::string(numbers) + JsonText(reminder.text) + "}";
+            }
+
+            return SendJson(request, json + "]}");
+        }
+
+        // « /api/rappels », en lecture.
+        esp_err_t OnRemindersRead(httpd_req_t* request)
+        {
+            return SendReminders(request, static_cast<IWebSource*>(request->user_ctx), "ok");
+        }
+
+        // « /api/rappels », en écriture : « n=0&actif=1&heure=8&minute=0&jours=127&texte=… ».
+        // Les champs absents gardent la valeur que le rappel avait déjà.
+        esp_err_t OnReminderWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            constexpr size_t kMaxBody = 1024;
+            std::string body(kMaxBody, '\0');
+            if (!ReadBody(request, body.data(), kMaxBody))
+            {
+                return ESP_FAIL;
+            }
+
+            std::vector<WebReminder> reminders;
+            source->Reminders(reminders);
+            int index = -1;
+            // ReadNumber ramène la valeur dans ses bornes : on les prend larges, pour refuser nous-mêmes
+            // un numéro qui n'existe pas au lieu de le ramener au dernier rappel.
+            if (!ReadNumber(body.c_str(), "n", 0, 99, index) || index >= static_cast<int>(reminders.size()))
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendReminders(request, source, "refuse");
+            }
+
+            WebReminder reminder = reminders[static_cast<size_t>(index)];
+            int flag = 0;
+            if (ReadNumber(body.c_str(), "actif", 0, 1, flag))
+            {
+                reminder.enabled = flag != 0;
+            }
+            ReadNumber(body.c_str(), "heure", 0, 23, reminder.hour);
+            ReadNumber(body.c_str(), "minute", 0, 59, reminder.minute);
+            ReadNumber(body.c_str(), "jours", 0, 127, reminder.days);
+            FormValue(body.c_str(), "texte", reminder.text, 800);
+
+            if (!source->SetReminder(index, reminder))
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendReminders(request, source, "refuse");
+            }
+
+            return SendReminders(request, source, "ok");
+        }
+
+        // -------------------------------------------------------------------
+        // La carte elle-même : redémarrage, arrêt, réseau de la carte
+        // -------------------------------------------------------------------
+        // « /api/carte », en écriture : « action=redemarrer », « action=arreter »,
+        // « action=reseau&actif=1 » (ou 0). Toute autre demande est refusée.
+        esp_err_t OnBoardWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            constexpr size_t kMaxBody = 128;
+            std::string body(kMaxBody, '\0');
+            if (!ReadBody(request, body.data(), kMaxBody))
+            {
+                return ESP_FAIL;
+            }
+
+            std::string action;
+            FormValue(body.c_str(), "action", action, 32);
+            int enabled = -1;
+            ReadNumber(body.c_str(), "actif", 0, 1, enabled);
+
+            if (action == "redemarrer")
+            {
+                source->Board(WebBoardAction::Restart);
+            }
+            else if (action == "arreter")
+            {
+                source->Board(WebBoardAction::Shutdown);
+            }
+            else if (action == "reseau" && enabled >= 0)
+            {
+                source->Board(enabled == 1 ? WebBoardAction::AccessPointOn : WebBoardAction::AccessPointOff);
+            }
+            else
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+                return SendJson(request, "{\"resultat\":\"refuse\"}");
+            }
+
+            return SendJson(request, "{\"resultat\":\"ok\"}");
         }
 
         // -------------------------------------------------------------------
@@ -1098,6 +1219,9 @@ namespace companion::web {
             {"/api/capot", HTTP_GET, OnTraceRead},
             {"/api/capot", HTTP_POST, OnTraceWrite},
             {"/api/sante", HTTP_GET, OnHealth},
+            {"/api/rappels", HTTP_GET, OnRemindersRead},
+            {"/api/rappels", HTTP_POST, OnReminderWrite},
+            {"/api/carte", HTTP_POST, OnBoardWrite},
         };
         for (const Route& route : routes)
         {
