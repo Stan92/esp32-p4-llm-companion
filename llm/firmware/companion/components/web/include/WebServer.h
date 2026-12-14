@@ -109,6 +109,7 @@ namespace companion::web {
         bool wakeOnMotion = true;    // le détecteur de mouvement rallume l'écran
         bool greetings = true;       // la carte dit bonjour le matin et bonsoir le soir
         bool quotes = true;          // une citation sous l'horloge de veille
+        bool faceMood = true;        // le visage suit la pièce et la date (goutte de sueur, bonnet…)
         bool alarmEnabled = false;   // le réveil
         int alarmHour = 7;           // 0 à 23
         int alarmMinute = 0;         // 0 à 59
