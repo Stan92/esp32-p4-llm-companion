@@ -642,6 +642,7 @@ namespace companion::ui {
         bool confettiOn_ = false;
         void CreateFaceExtras(lv_obj_t* parent);
         void UpdateFaceExtras();
+        int FaceShift() const;   // de combien le visage descend pour faire place au décor
         void Shiver();
 
         // La scène météo, qui prend la place du visage pour une réponse de météo.

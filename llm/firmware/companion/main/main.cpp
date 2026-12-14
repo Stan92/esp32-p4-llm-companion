@@ -4604,7 +4604,7 @@ static void CapturerVisages()
         int attenteMs;
     };
     static const Etape kEtapes[] = {
-        {"visage-bonnet", "D\xC3\xA9" "cor : le bonnet.", Face::Serene, Mood::None, FaceDecor::WinterHat, 1200},
+        {"visage-bonnet", "On respire bien ici : 24 degr\xC3\xA9s et 29 % d'humidit\xC3\xA9.", Face::Serene, Mood::None, FaceDecor::WinterHat, 1200},
         {"visage-lunettes", "D\xC3\xA9" "cor : les lunettes de soleil.", Face::Serene, Mood::None, FaceDecor::Sunglasses, 1200},
         {"visage-confettis", "D\xC3\xA9" "cor : les confettis.", Face::Joyful, Mood::None, FaceDecor::Confetti, 3000},
         {"visage-chaud", "Humeur : il fait chaud.", Face::Serene, Mood::Hot, FaceDecor::None, 600},

@@ -114,6 +114,7 @@ namespace companion::ui {
     constexpr uint32_t kColorLens = 0x05080B;      // les verres des lunettes de soleil
     constexpr uint32_t kConfettiColors[] = {0xFFC857, 0x7CC4F0, 0x5BD08A, 0xFF8A7A, 0xC9A0F5};
     constexpr uint32_t kColorSweat = 0x7CC4F0;     // le bleu clair de la goutte de sueur
+    constexpr int kHatFaceShift = 16;              // le visage descend d'autant sous le bonnet
     constexpr int kSweatFall = 22;                 // course de la goutte de sueur, en points
 
         // ---- L'écran de visée ----
@@ -520,7 +521,7 @@ namespace companion::ui {
         // La zone libre va du bas du visage (ou de la scène météo, plus haute) jusqu'à
         // 34 points du bas de la carte, où se trouve la légende. LV_ALIGN_CENTER place le
         // centre du libellé au centre de la carte, puis on le décale vers le milieu de la zone.
-        const int zoneTop = sceneWanted_ ? WeatherScene::kHeight : kFaceBottom;
+        const int zoneTop = sceneWanted_ ? WeatherScene::kHeight : kFaceBottom + FaceShift();
         const int zoneMiddle = (zoneTop + (kCardHeight - 34)) / 2;
         lv_obj_align(phraseLabel_, LV_ALIGN_CENTER, 0, zoneMiddle - kCardHeight / 2);
     }
@@ -806,15 +807,15 @@ namespace companion::ui {
         // Le bonnet, au-dessus des yeux. L'ordre de création est l'ordre d'empilement : le
         // bord blanc recouvre le bas de la calotte.
         hatParts_[0] = CreateBox(parent, kColorHat, 16);
-        lv_obj_set_size(hatParts_[0], 78, 26);
-        lv_obj_set_pos(hatParts_[0], kFaceCenterX - 39, 0);
-        hatParts_[1] = CreateBox(parent, kColorText, 5);
-        lv_obj_set_size(hatParts_[1], 94, 10);
-        lv_obj_set_pos(hatParts_[1], kFaceCenterX - 47, 15);
-        // Le pompon retombe sur le côté, à cheval sur le bord.
+        lv_obj_set_size(hatParts_[0], 78, 40);
+        lv_obj_set_pos(hatParts_[0], kFaceCenterX - 39, 2);
+        hatParts_[1] = CreateBox(parent, kColorText, 6);
+        lv_obj_set_size(hatParts_[1], 96, 12);
+        lv_obj_set_pos(hatParts_[1], kFaceCenterX - 48, 27);
+        // Le pompon retombe sur le côté, juste au-dessus du bord.
         hatParts_[2] = CreateBox(parent, kColorText, LV_RADIUS_CIRCLE);
-        lv_obj_set_size(hatParts_[2], 16, 16);
-        lv_obj_set_pos(hatParts_[2], kFaceCenterX + 38, 6);
+        lv_obj_set_size(hatParts_[2], 18, 18);
+        lv_obj_set_pos(hatParts_[2], kFaceCenterX + 36, 10);
 
         // Les lunettes de soleil, par-dessus les yeux.
         for (int i = 0; i < 2; i++)
@@ -861,6 +862,9 @@ namespace companion::ui {
         const bool drawn = !scene_.Visible() && !lv_obj_has_flag(eyeLeft_, LV_OBJ_FLAG_HIDDEN);
         const bool visible = drawn && FaceVisible();
         const Face shown = ShownFace();
+
+        // La goutte suit le visage quand il descend sous le bonnet.
+        lv_obj_set_y(sweat_, kEyeCenterY - 24 + FaceShift());
 
         // Le bonnet reste tant que le visage est dessiné, quelle que soit l'expression.
         for (lv_obj_t* part : hatParts_)
@@ -949,8 +953,22 @@ namespace companion::ui {
         if (decor != decor_)
         {
             decor_ = decor;
+
+            // Le bonnet fait descendre le visage, donc aussi la phrase : on redessine le
+            // visage à sa nouvelle hauteur et on replace la phrase dans la zone restante.
+            if (!busy_ && !scene_.Visible())
+            {
+                ApplyFace(ShownFace());
+            }
             UpdateFaceExtras();
+            PlacePhrase();
         }
+    }
+
+    // Le bonnet a besoin de place au-dessus des yeux : tout le visage descend un peu.
+    int CompanionScreen::FaceShift() const
+    {
+        return decor_ == FaceDecor::WinterHat ? kHatFaceShift : 0;
     }
 
     // Les animations ci-dessous passent « this » à LVGL comme objet animé : la fonction
@@ -984,7 +1002,7 @@ namespace companion::ui {
         auto* screen = static_cast<CompanionScreen*>(self);
         for (lv_obj_t* part : {screen->eyeLeft_, screen->eyeRight_, screen->mouthArc_, screen->mouthLine_})
         {
-            lv_obj_set_style_translate_y(part, offset, 0);
+            lv_obj_set_style_translate_y(part, offset + screen->FaceShift(), 0);
         }
     }
 
@@ -1167,7 +1185,7 @@ namespace companion::ui {
         lv_anim_delete(this, AnimateBounce);
         for (lv_obj_t* part : {eyeLeft_, eyeRight_, mouthArc_, mouthLine_})
         {
-            lv_obj_set_style_translate_y(part, 0, 0);
+            lv_obj_set_style_translate_y(part, FaceShift(), 0);
         }
 
         // Chaque expression se résume à cinq réglages : la taille des yeux, leur hauteur,
