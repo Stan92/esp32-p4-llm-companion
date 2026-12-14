@@ -8,6 +8,10 @@ Le projet couvre toute la chaîne : tokenizer, transformer, entraînement, quant
 
 <p align="center"><img src="images/carte.jpg" width="380" alt="La carte en fonctionnement, avec le capteur BME680"></p>
 
+Le compagnon en une minute (la page web est celle de la carte ; les écrans de la carte sont redessinés d'après le code) :
+
+https://github.com/user-attachments/assets/6579555d-be71-4948-ace4-9fac95914cb6
+
 ## En chiffres
 
 | | |

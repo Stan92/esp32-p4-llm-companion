@@ -10,6 +10,10 @@ The project covers the whole chain: tokenizer, transformer, training, int8 quant
 
 <p align="center"><img src="images/carte.jpg" width="380" alt="The board running, with the BME680 sensor"></p>
 
+The companion in one minute (the web page is the one served by the board; the board's screens are redrawn from the code):
+
+https://github.com/user-attachments/assets/dbb0bcad-27e9-4c2b-a5ce-ec17072c014d
+
 ## In numbers
 
 | | |
