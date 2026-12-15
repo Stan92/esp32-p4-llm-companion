@@ -39,6 +39,8 @@
 #include "esp_system.h"        // esp_restart() : redémarrer la carte
 #include "esp_wifi.h"          // esp_wifi_stop() : couper la radio avant l'arrêt
 #include "driver/gpio.h"       // gpio_hold_en() : figer une broche pendant le sommeil profond
+#include "esp_rom_gpio.h"      // esp_rom_gpio_connect_out_signal() : rendre une broche au pilotage direct
+#include "soc/gpio_sig_map.h"  // SIG_GPIO_OUT_IDX : le « signal » du pilotage direct
 #include "mdns.h"              // mDNS : donner à la carte un nom en « .local » sur le réseau
 #include "freertos/FreeRTOS.h" // FreeRTOS : le mini système d'exploitation
 #include "freertos/queue.h"    // files : xQueueCreate, xQueueSend, xQueueReceive
@@ -2016,7 +2018,8 @@ static companion::ui::FaceDecor decorMontre = companion::ui::FaceDecor::None;
 // La plage de nuit : entre ces deux heures (en minutes depuis minuit), la carte se tait.
 //   - pas d'alerte spontanée (air, baromètre, fenêtre ouverte), pas de bonjour ;
 //   - pas de son à l'arrivée d'un message (il s'affiche quand même) ;
-//   - l'écran s'éteint après une minute sans demande, et un mouvement ne le rallume pas.
+//   - l'écran s'éteint après une minute sans signe de vie. Le détecteur de mouvement, lui,
+//     marche comme le jour : s'approcher rallume l'écran.
 // Le réveil, lui, sonne toujours, et tout ce que l'on demande en touchant l'écran marche
 // comme le jour. Réglages de la page web (clés « night_on », « night_from », « night_to »).
 static bool nuitActive = true;
@@ -2223,8 +2226,7 @@ static void SuivreSommeilEcran()
 
     // Le temps écoulé depuis le dernier signe de vie : une demande, ou un mouvement si le
     // réglage « Réveil au mouvement » est en service. C'est lui que l'on compare aux délais.
-    // La nuit, un mouvement ne compte pas : on ne rallume pas l'écran de quelqu'un qui se
-    // retourne dans son lit.
+    // Le détecteur compte de jour comme de nuit.
     const bool nuit = EstLaNuit();
     static bool nuitAnnoncee = false;
     if (nuit != nuitAnnoncee)
@@ -2234,7 +2236,7 @@ static void SuivreSommeilEcran()
     }
 
     int inactivite = secondesSansDemande;
-    if (reglages.wakeOnMotion && dernierMouvementUs >= 0 && !nuit)
+    if (reglages.wakeOnMotion && dernierMouvementUs >= 0)
     {
         inactivite = std::min(inactivite, static_cast<int>((maintenant - dernierMouvementUs) / 1000000));
     }
@@ -3699,8 +3701,22 @@ static void SuivreAlimentation()
     // Avant de dormir : l'écran est éteint, et la broche de son rétroéclairage est figée
     // dans cet état (sans cela elle serait relâchée pendant le sommeil, et l'écran
     // pourrait se rallumer) ; la radio Wi-Fi est coupée.
+    //
+    // Le rétroéclairage est commandé par des impulsions très rapides (5 000 par seconde) :
+    // la luminosité est la part du temps où la broche est à l'état haut. Demander 0 % ne
+    // prend effet qu'à l'impulsion suivante ; figer la broche tout de suite pouvait donc
+    // la saisir encore à l'état haut, et laisser l'écran éclairé pendant tout l'arrêt.
+    // On attend donc que le 0 % soit en place, puis on retire la broche au générateur
+    // d'impulsions pour la tenir nous-mêmes à l'état bas, et alors seulement on la fige.
     bsp_display_brightness_set(0);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    gpio_set_direction(BSP_LCD_BACKLIGHT, GPIO_MODE_INPUT_OUTPUT);   // en sortie, et relisible
+    gpio_set_level(BSP_LCD_BACKLIGHT, 0);
+    esp_rom_gpio_connect_out_signal(BSP_LCD_BACKLIGHT, SIG_GPIO_OUT_IDX, false, false);
+    vTaskDelay(pdMS_TO_TICKS(10));
     gpio_hold_en(BSP_LCD_BACKLIGHT);
+    // L'état réel de la broche, relu une fois figée : 0 = écran éteint.
+    printf("CARTE|retroeclairage fige|niveau %d\n", gpio_get_level(BSP_LCD_BACKLIGHT));
     esp_wifi_stop();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     esp_deep_sleep_start();
