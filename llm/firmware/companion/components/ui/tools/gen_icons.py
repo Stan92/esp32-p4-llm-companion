@@ -245,6 +245,14 @@ def person(c):
     c.line(8.5, 20.5, 12, 14.5, 15.5, 20.5)
 
 
+def flip(c):
+    # Deux flèches tête-bêche : l'écran retourné, tête en bas.
+    c.line(8, 19, 8, 5)
+    c.line(4.5, 8.5, 8, 5, 11.5, 8.5)
+    c.line(16, 5, 16, 19)
+    c.line(12.5, 15.5, 16, 19, 19.5, 15.5)
+
+
 def chevron(c):
     # Une pointe vers la droite : « toucher pour passer à la valeur suivante ».
     c.line(9, 5, 16, 12, 9, 19)
@@ -324,6 +332,7 @@ ICONS = [
     ('Person', person, 18),
     ('Quote', quote, 18),
     ('Smile', smile, 18),
+    ('Flip', flip, 18),
     ('Chevron', chevron, 12),
     # Le panneau des prévisions : le temps de chaque jour, dans l'ordre des six mots
     # de météo (soleil, nuages, pluie, neige, orage, brouillard), puis le baromètre.

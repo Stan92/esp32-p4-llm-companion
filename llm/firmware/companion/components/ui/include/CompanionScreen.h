@@ -347,6 +347,7 @@ namespace companion::ui {
             bool wakeOnMotion = true;  // le détecteur de mouvement rallume l'écran et le garde allumé
             bool quotes = true;        // une citation sous l'horloge de veille
             bool greetings = true;     // la carte dit bonjour le matin et bonsoir le soir
+            bool flipped = false;      // l'écran est retourné de 180 degrés (carte posée tête en bas)
         };
 
         // ---- Le réveil ----
@@ -482,6 +483,11 @@ namespace companion::ui {
 
         // Règle la luminosité de l'écran, de 10 à 100 (au démarrage, avec la valeur gardée).
         void SetBrightness(int percent);
+
+        // Retourne l'écran de 180 degrés (true) ou le remet dans le sens d'origine (false) :
+        // l'image, le tactile et l'image de la caméra dans l'écran de visée. Tout l'écran
+        // est redessiné aussitôt. Sans effet si le sens demandé est déjà le bon.
+        void SetFlipped(bool flipped);
 
         // ---- L'économie d'écran ----
         //
@@ -796,6 +802,7 @@ namespace companion::ui {
         lv_obj_t* settingsList_ = nullptr;      // la liste des lignes, qui défile sous le doigt
         lv_obj_t* quotesSwitch_ = nullptr;      // l'interrupteur « Citations »
         lv_obj_t* greetingsSwitch_ = nullptr;   // l'interrupteur « Bonjour et bonsoir »
+        lv_obj_t* flipSwitch_ = nullptr;        // l'interrupteur « Écran retourné »
         lv_obj_t* volumeSlider_ = nullptr;
         lv_obj_t* volumeValue_ = nullptr;
         lv_obj_t* brightnessSlider_ = nullptr;
@@ -816,6 +823,8 @@ namespace companion::ui {
         std::atomic<bool> settingWakeOnMotion_{true};
         std::atomic<bool> settingQuotes_{true};
         std::atomic<bool> settingGreetings_{true};
+        std::atomic<bool> settingFlipped_{false};
+        std::atomic<bool> flipped_{false};      // le sens dans lequel l'écran est réellement
         ValueHandler volumeHandler_ = nullptr;
         TileHandler settingsHandler_ = nullptr;
         int settingsIndex_ = 0;
@@ -828,6 +837,7 @@ namespace companion::ui {
         static void OnMotionSwitchChanged(lv_event_t* event);
         static void OnQuotesSwitchChanged(lv_event_t* event);
         static void OnGreetingsSwitchChanged(lv_event_t* event);
+        static void OnFlipSwitchChanged(lv_event_t* event);
         static void OnSettingsCloseClicked(lv_event_t* event);
         void CreateSettings();
 

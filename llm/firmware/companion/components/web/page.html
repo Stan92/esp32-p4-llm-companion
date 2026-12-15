@@ -316,6 +316,7 @@
     <div class="bloc discret" id="nom-message" hidden></div>
     <div class="ligne"><label for="volume">Volume</label><span class="curseur"><input type="range" id="volume" min="0" max="100"><span class="discret" id="volume-texte"></span></span></div>
     <div class="ligne"><label for="luminosite">Luminosité</label><span class="curseur"><input type="range" id="luminosite" min="10" max="100"><span class="discret" id="luminosite-texte"></span></span></div>
+    <div class="ligne"><label for="retourne">Écran retourné</label><input type="checkbox" class="bascule" id="retourne"></div>
     <div class="ligne"><label for="horloge">Horloge de veille</label>
       <select id="horloge"><option value="60">1 min</option><option value="300">5 min</option><option value="900">15 min</option><option value="0">Jamais</option></select></div>
     <div class="ligne"><label for="veille">Veille automatique</label><input type="checkbox" class="bascule" id="veille"></div>
@@ -608,6 +609,7 @@ function afficherReglages(r) {
   poser("extinction", r.extinction);
   $("extinction").disabled = !r.veille;   // sans veille automatique, ce délai ne sert à rien
   poser("mouvement", r.mouvement);
+  poser("retourne", r.retourne);
   poser("accueil", r.accueil);
   poser("citations", r.citations);
   poser("humeur", r.humeur);
@@ -739,6 +741,7 @@ $("veille").onchange = (e) => envoyer({ veille: e.target.checked ? 1 : 0 });
 $("horloge").onchange = (e) => envoyer({ horloge: e.target.value });
 $("extinction").onchange = (e) => envoyer({ extinction: e.target.value });
 $("mouvement").onchange = (e) => envoyer({ mouvement: e.target.checked ? 1 : 0 });
+$("retourne").onchange = (e) => envoyer({ retourne: e.target.checked ? 1 : 0 });
 $("accueil").onchange = (e) => envoyer({ accueil: e.target.checked ? 1 : 0 });
 $("citations").onchange = (e) => envoyer({ citations: e.target.checked ? 1 : 0 });
 $("humeur").onchange = (e) => envoyer({ humeur: e.target.checked ? 1 : 0 });

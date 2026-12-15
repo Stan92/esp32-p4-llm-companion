@@ -2004,7 +2004,8 @@ static void AfficherVeille()
 // choix et on les garde en mémoire permanente (NVS, espace "companion") :
 //   set_vol (0 à 100), set_bri (10 à 100), set_idle (secondes ; 0 = jamais),
 //   set_auto (1 = veille automatique de l'écran), set_off (secondes ; 0 = jamais éteint),
-//   set_move (1 = le détecteur de mouvement rallume l'écran).
+//   set_move (1 = le détecteur de mouvement rallume l'écran),
+//   set_flip (1 = l'écran est retourné de 180 degrés).
 // ---------------------------------------------------------------------------
 static companion::ui::CompanionScreen::Settings reglages;   // les réglages en vigueur
 
@@ -2054,6 +2055,16 @@ static void AppliquerReglages()
 {
     sons.SetVolume(reglages.volume);
     ecran.SetBrightness(reglages.brightness);
+
+    // Le sens de l'écran. Une ligne de log à chaque changement réel (et une au démarrage
+    // si l'écran est retourné).
+    static bool retourne = false;
+    ecran.SetFlipped(reglages.flipped);
+    if (reglages.flipped != retourne)
+    {
+        retourne = reglages.flipped;
+        printf("ECRAN|sens|%s\n", retourne ? "retourne" : "normal");
+    }
 }
 
 // Au démarrage : relit les réglages gardés. Une clé jamais écrite laisse la valeur par défaut.
@@ -2086,6 +2097,10 @@ static void ChargerReglages()
         if (nvs_get_i32(memoire, "set_move", &valeur) == ESP_OK)
         {
             reglages.wakeOnMotion = valeur != 0;
+        }
+        if (nvs_get_i32(memoire, "set_flip", &valeur) == ESP_OK)
+        {
+            reglages.flipped = valeur != 0;
         }
         if (nvs_get_i32(memoire, "set_quote", &valeur) == ESP_OK)
         {
@@ -2150,6 +2165,7 @@ static void EnregistrerReglages()
         nvs_set_i32(memoire, "set_auto", reglages.autoStandby ? 1 : 0);
         nvs_set_i32(memoire, "set_off", reglages.offSeconds);
         nvs_set_i32(memoire, "set_move", reglages.wakeOnMotion ? 1 : 0);
+        nvs_set_i32(memoire, "set_flip", reglages.flipped ? 1 : 0);
         nvs_set_i32(memoire, "set_quote", reglages.quotes ? 1 : 0);
         nvs_set_i32(memoire, "set_greet", reglages.greetings ? 1 : 0);
         nvs_commit(memoire);
@@ -2187,7 +2203,8 @@ static void FermerReglages()
     const bool change = choisis.volume != reglages.volume || choisis.brightness != reglages.brightness ||
                         choisis.idleSeconds != reglages.idleSeconds || choisis.autoStandby != reglages.autoStandby ||
                         choisis.offSeconds != reglages.offSeconds || choisis.wakeOnMotion != reglages.wakeOnMotion ||
-                        choisis.quotes != reglages.quotes || choisis.greetings != reglages.greetings;
+                        choisis.quotes != reglages.quotes || choisis.greetings != reglages.greetings ||
+                        choisis.flipped != reglages.flipped;
     reglages = choisis;
     AppliquerReglages();
     if (!change)
@@ -2740,6 +2757,7 @@ static void PublierReglagesWeb()
     copie.autoStandby = reglages.autoStandby;
     copie.offSeconds = reglages.offSeconds;
     copie.wakeOnMotion = reglages.wakeOnMotion;
+    copie.flipped = reglages.flipped;
     copie.greetings = reglages.greetings;
     copie.quotes = reglages.quotes;
     copie.faceMood = humeurVisage;
@@ -4057,7 +4075,7 @@ static void AppliquerChangementWeb()
                                  voulu.idleSeconds != reglages.idleSeconds || voulu.autoStandby != reglages.autoStandby ||
                                  voulu.offSeconds != reglages.offSeconds ||
                                  voulu.wakeOnMotion != reglages.wakeOnMotion || voulu.quotes != reglages.quotes ||
-                                 voulu.greetings != reglages.greetings;
+                                 voulu.greetings != reglages.greetings || voulu.flipped != reglages.flipped;
     if (reglagesChanges)
     {
         const bool volumeChange = voulu.volume != reglages.volume;
@@ -4069,6 +4087,7 @@ static void AppliquerChangementWeb()
         reglages.wakeOnMotion = voulu.wakeOnMotion;
         reglages.quotes = voulu.quotes;
         reglages.greetings = voulu.greetings;
+        reglages.flipped = voulu.flipped;
         AppliquerReglages();
         EnregistrerReglages();
         if (volumeChange)
