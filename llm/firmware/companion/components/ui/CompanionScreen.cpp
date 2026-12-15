@@ -147,7 +147,7 @@ namespace companion::ui {
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
         lv_image_dsc_t iconWifi = {};
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
-        lv_image_dsc_t iconSettings[9] = {};  // les lignes des réglages
+        lv_image_dsc_t iconSettings[10] = {};  // les lignes des réglages
         lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
         lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
         lv_image_dsc_t iconBarometer = {};
@@ -356,6 +356,7 @@ namespace companion::ui {
         DescribeIcon(iconSettings[6], icons::kPerson, icons::kPersonSize);
         DescribeIcon(iconSettings[7], icons::kQuote, icons::kQuoteSize);
         DescribeIcon(iconSettings[8], icons::kSmile, icons::kSmileSize);
+        DescribeIcon(iconSettings[9], icons::kFlip, icons::kFlipSize);
         DescribeIcon(iconThermometer, icons::kThermometer, icons::kThermometerSize);
         DescribeIcon(iconDroplet, icons::kDroplet, icons::kDropletSize);
         DescribeIcon(iconTail, icons::kTail, icons::kTailSize);
@@ -1760,16 +1761,23 @@ namespace companion::ui {
 
         // Recopie du carré central, en convertissant chaque gris (8 bits) en RGB565 :
         // le même niveau sur les trois couleurs, réduit à 5, 6 et 5 bits.
+        //
+        // Écran retourné : la caméra, fixée au boîtier, est elle aussi tête en bas, et son
+        // image arriverait à l'envers. On la remet à l'endroit en rangeant les points dans
+        // l'ordre inverse (le premier devient le dernier : c'est un demi-tour).
         const int left = (width - kViewSize) / 2;
         const int top = (height - kViewSize) / 2;
+        const bool flipped = flipped_;
         for (int y = 0; y < kViewSize; y++)
         {
             const uint8_t* source = gray + static_cast<size_t>(top + y) * width + left;
-            uint16_t* destination = viewfinderPixels_ + static_cast<size_t>(y) * kViewSize;
+            const int row = flipped ? kViewSize - 1 - y : y;
+            uint16_t* destination = viewfinderPixels_ + static_cast<size_t>(row) * kViewSize;
             for (int x = 0; x < kViewSize; x++)
             {
                 const uint16_t g = source[x];
-                destination[x] = static_cast<uint16_t>(((g >> 3) << 11) | ((g >> 2) << 5) | (g >> 3));
+                destination[flipped ? kViewSize - 1 - x : x] =
+                    static_cast<uint16_t>(((g >> 3) << 11) | ((g >> 2) << 5) | (g >> 3));
             }
         }
 
@@ -2899,7 +2907,7 @@ namespace companion::ui {
         constexpr int kSettingsControlHeight = 36;   // hauteur d'un bouton de durée
         constexpr int kSettingsDurationWidth = 84;   // sa largeur : de quoi écrire « Jamais » et la pointe
         constexpr int kSettingsKnob = 18;            // diamètre du bouton rond d'un curseur
-        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 7 * kSettingsValueRow + 8;   // + 8 filets
+        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 8 * kSettingsValueRow + 9;   // + 9 filets
         // Le haut de la ligne « Page web », la dernière : sous huit lignes et huit filets.
         constexpr int kSettingsWebRowY = kSettingsCardHeight - kSettingsValueRow;
 
@@ -3170,7 +3178,16 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 9 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
+        // Ligne 9 : l'écran retourné, pour une carte posée tête en bas (prises vers le haut,
+        // par exemple). Le changement se fait à la fermeture du panneau, pas sous le doigt.
+        CreateChip(card, y, kSettingsValueRow, iconSettings[9]);
+        CreateRowLabel(card, y, "\xC3\x89" "cran retourn\xC3\xA9");
+        flipSwitch_ = CreateSwitch(card, kContentWidth - kSettingsPad - 48, y + (kSettingsValueRow - 28) / 2);
+        lv_obj_add_event_cb(flipSwitch_, OnFlipSwitchChanged, LV_EVENT_VALUE_CHANGED, this);
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
+
+        // Ligne 10 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
         // ligne répond au doigt et ouvre le panneau du code QR.
         CreateChip(card, y, kSettingsValueRow, iconSettings[5]);
         CreateRowLabel(card, y, "Page web");
@@ -3247,6 +3264,7 @@ namespace companion::ui {
         // Les deux interrupteurs indépendants : les citations, le bonjour et le bonsoir.
         lv_obj_set_state(quotesSwitch_, LV_STATE_CHECKED, settingQuotes_);
         lv_obj_set_state(greetingsSwitch_, LV_STATE_CHECKED, settingGreetings_);
+        lv_obj_set_state(flipSwitch_, LV_STATE_CHECKED, settingFlipped_);
 
         // La page web : son adresse, ou « Sans Wi-Fi » (la ligne ne répond alors plus au doigt).
         const bool online = !web_.address.empty();
@@ -3427,6 +3445,12 @@ namespace companion::ui {
         screen->settingGreetings_ = lv_obj_has_state(screen->greetingsSwitch_, LV_STATE_CHECKED);
     }
 
+    void CompanionScreen::OnFlipSwitchChanged(lv_event_t* event)
+    {
+        auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
+        screen->settingFlipped_ = lv_obj_has_state(screen->flipSwitch_, LV_STATE_CHECKED);
+    }
+
     void CompanionScreen::OnSettingsCloseClicked(lv_event_t* event)
     {
         auto* screen = static_cast<CompanionScreen*>(lv_event_get_user_data(event));
@@ -3468,6 +3492,7 @@ namespace companion::ui {
         settingWakeOnMotion_ = settings.wakeOnMotion;
         settingQuotes_ = settings.quotes;
         settingGreetings_ = settings.greetings;
+        settingFlipped_ = settings.flipped;
         lv_slider_set_value(volumeSlider_, settingVolume_, LV_ANIM_OFF);
         lv_slider_set_value(brightnessSlider_, settingBrightness_, LV_ANIM_OFF);
         RefreshSettings();
@@ -3494,6 +3519,7 @@ namespace companion::ui {
         settings.wakeOnMotion = settingWakeOnMotion_;
         settings.quotes = settingQuotes_;
         settings.greetings = settingGreetings_;
+        settings.flipped = settingFlipped_;
         return settings;
     }
 
@@ -4361,6 +4387,29 @@ constexpr uint32_t kDrawingColors[6] = {kColorText, kColorAccent, kColorSelected
         lv_obj_set_hidden(message_, true);
         StopDrawing();
         UpdateScene();   // la scène météo reprend
+    }
+
+    void CompanionScreen::SetFlipped(bool flipped)
+    {
+        if (!started_ || flipped == flipped_)
+        {
+            return;
+        }
+
+        // Verrou pris : LVGL ne dessine pas et ne lit pas le tactile pendant le changement.
+        DisplayLock lock;
+        if (!companion_display_set_flipped(flipped))
+        {
+            ESP_LOGE(TAG, "Le sens de l'ecran n'a pas pu etre change");
+            return;
+        }
+
+        flipped_ = flipped;
+
+        // La dalle garde l'ancienne image, rangée dans l'ancien sens : on demande à LVGL
+        // de tout redessiner, l'écran et ce qui est posé par-dessus.
+        lv_obj_invalidate(lv_screen_active());
+        lv_obj_invalidate(lv_layer_top());
     }
 
     void CompanionScreen::SetBrightness(int percent)

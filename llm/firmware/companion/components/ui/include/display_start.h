@@ -14,6 +14,10 @@ extern "C" {
 // Le rétroéclairage reste éteint : voir bsp_display_brightness_set.
 lv_display_t *companion_display_start(void);
 
+// Retourne l'image et le tactile de 180 degrés (true), ou les remet dans le sens d'origine
+// (false). À appeler verrou de LVGL pris ; ce qui est déjà à l'écran n'est pas redessiné.
+bool companion_display_set_flipped(bool flipped);
+
 #ifdef __cplusplus
 }
 #endif

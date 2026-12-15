@@ -52,7 +52,7 @@ It is not a general-purpose assistant: it only knows the twelve intents it was t
 | Forecast | The code draws 24 hours and 3 days; one line gives the pressure measured by the sensor and its trend over three hours; the model comments on the forecast or on the barometer (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | The model starts or stops a [Pomodoro](https://en.wikipedia.org/wiki/Pomodoro_Technique) (`start_pomodoro`, `stop_pomodoro`); the tile shows the time left |
 | Charts | Temperature, humidity, gas and pressure over the last 24 hours |
-| Settings | A list that scrolls under the finger: volume, brightness, idle-clock delay, quotes, automatic screen standby, wake on motion, good morning and good evening, address of the web page and its QR code |
+| Settings | A list that scrolls under the finger: volume, brightness, idle-clock delay, quotes, automatic screen standby, wake on motion, good morning and good evening, screen flipped by 180 degrees (for a board standing upside down), address of the web page and its QR code |
 
 On top of that: an idle clock (digital or analog, with the date, the room's temperature and humidity, and a quote), a screen that dims and then turns off when unused (a touch wakes it, or a movement if the motion detector is connected), short sounds, and Wi-Fi setup by showing the camera the sharing QR code from a phone.
 

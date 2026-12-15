@@ -50,7 +50,7 @@ Ce n'est pas un assistant généraliste : il ne connaît que les douze intention
 | Prévisions | Le code dessine 24 heures et 3 jours ; une ligne donne la pression mesurée par le capteur et sa tendance sur trois heures ; le modèle commente les prévisions ou le baromètre (`get_forecast`, `get_rain`, `get_pressure`) |
 | Pomodoro | Le modèle lance ou arrête un [Pomodoro](https://fr.wikipedia.org/wiki/Technique_Pomodoro) (`start_pomodoro`, `stop_pomodoro`) ; la tuile affiche le temps restant |
 | Courbes | Température, humidité, gaz et pression des dernières 24 heures |
-| Réglages | Une liste qui défile sous le doigt : volume, luminosité, délai de l'horloge de veille, citations, veille automatique de l'écran, réveil au mouvement, bonjour et bonsoir, adresse de la page web et son code QR |
+| Réglages | Une liste qui défile sous le doigt : volume, luminosité, délai de l'horloge de veille, citations, veille automatique de l'écran, réveil au mouvement, bonjour et bonsoir, écran retourné de 180 degrés (pour une carte posée tête en bas), adresse de la page web et son code QR |
 
 S'y ajoutent une horloge de veille (numérique ou analogique, avec la date, l'ambiance de la pièce et une citation), un écran qui s'atténue puis s'éteint quand on ne s'en sert pas (un toucher le rallume, ou un mouvement si le détecteur est branché), de courts sons, et la connexion au Wi-Fi en montrant à la caméra le code QR de partage d'un téléphone.
 

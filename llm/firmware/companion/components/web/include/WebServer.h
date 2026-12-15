@@ -124,6 +124,7 @@ namespace companion::web {
         bool autoStandby = true;     // veille automatique de l'écran
         int offSeconds = 15 * 60;    // délai avant l'extinction de l'écran ; 0 = jamais
         bool wakeOnMotion = true;    // le détecteur de mouvement rallume l'écran
+        bool flipped = false;        // l'écran est retourné de 180 degrés
         bool greetings = true;       // la carte dit bonjour le matin et bonsoir le soir
         bool quotes = true;          // une citation sous l'horloge de veille
         bool faceMood = true;        // le visage suit la pièce et la date (goutte de sueur, bonnet…)
