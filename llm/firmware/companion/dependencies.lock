@@ -480,6 +480,7 @@ dependencies:
       type: idf
     version: 6.1.1
   kiwibi:
+    component_hash: a4cacdbc8d2fb28af334eecdf7a0cc08aec74c115c334b8899c9f794deaaf9c0
     dependencies:
     - name: idf
       version: '>=5.3'
@@ -488,9 +489,10 @@ dependencies:
     - name: espressif/cjson
       version: ^1.7
     source:
-      path: ../../../../esp32-dev/kiwibi-esp-idf/kiwibi
-      type: local
-    version: 0.1.0
+      git: https://github.com/Stan92/kiwibi-esp-idf.git
+      path: kiwibi
+      type: git
+    version: a9b57d735a47339737131e7dc80505f71c237c97
   lvgl/lvgl:
     component_hash: 7d82410747bbfb319531449749e940f440f8414f041f9eaba13f0d1dd7f58cdd
     dependencies:
@@ -568,6 +570,6 @@ direct_dependencies:
 - idf
 - kiwibi
 - waveshare/esp32_p4_wifi6_touch_lcd_3_5
-manifest_hash: ce789f17c02edb42942c3b84a7a8cc39e4b2007503e37e8c89646aa09d177812
+manifest_hash: d58a7a0af3a52579a799482bb49e0e4f6b99c54c46f0e334ad496ca02db33a9f
 target: esp32p4
 version: 3.0.0
