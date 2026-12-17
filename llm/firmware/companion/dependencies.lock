@@ -13,6 +13,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 4.2.3
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
   espressif/cmake_utilities:
     component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
     dependencies:
@@ -384,6 +394,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.15.1
+  espressif/mqtt:
+    component_hash: ffe3c2866ca7c7db72b93ce6103026036ad21f6fa6efe03ae68d054f2cc4e18d
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.2.0
   espressif/qoi:
     component_hash: a6ba68ee51fabb676458c70b5203e4322b00eabaceecbc969bde360e41d4e304
     dependencies:
@@ -459,6 +479,20 @@ dependencies:
     source:
       type: idf
     version: 6.1.1
+  kiwibi:
+    component_hash: a4cacdbc8d2fb28af334eecdf7a0cc08aec74c115c334b8899c9f794deaaf9c0
+    dependencies:
+    - name: idf
+      version: '>=5.3'
+    - name: espressif/mqtt
+      version: ^1.0
+    - name: espressif/cjson
+      version: ^1.7
+    source:
+      git: https://github.com/Stan92/kiwibi-esp-idf.git
+      path: kiwibi
+      type: git
+    version: a9b57d735a47339737131e7dc80505f71c237c97
   lvgl/lvgl:
     component_hash: 7d82410747bbfb319531449749e940f440f8414f041f9eaba13f0d1dd7f58cdd
     dependencies:
@@ -534,7 +568,8 @@ direct_dependencies:
 - espressif/mdns
 - espressif/quirc
 - idf
+- kiwibi
 - waveshare/esp32_p4_wifi6_touch_lcd_3_5
-manifest_hash: 8a3e470a6261644fe64af394983f776db7009fa5568781f9dc590af5af1233c7
+manifest_hash: d58a7a0af3a52579a799482bb49e0e4f6b99c54c46f0e334ad496ca02db33a9f
 target: esp32p4
 version: 3.0.0

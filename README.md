@@ -68,6 +68,8 @@ Une **plage de nuit** (de 23 h à 7 h par défaut, réglable depuis la page web)
 
 La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, un mot à laisser sur l'écran, le journal des mesures à télécharger en CSV, le réveil, les réglages et la mémoire vive de la carte. Elle se met à jour toute seule : la carte lui pousse ce qui change par un canal permanent (websocket), en une seconde environ. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures, changer les réglages et envoyer un message.
 
+La carte peut aussi être reliée à **Kiwibi**, un service pour suivre et commander ses appareils à distance (mesures, messages, dessins, réglages), grâce au composant [kiwibi-esp-idf](https://github.com/Stan92/kiwibi-esp-idf). C'est **facultatif** : sans le code de connexion à saisir dans la page web, la carte ne contacte pas ce service et tout le reste marche. Le serveur Kiwibi n'est pas encore public.
+
 On peut **laisser un mot** sur la carte depuis cette page (120 caractères au plus) : deux notes l'annoncent, l'écran se rallume et le montre dans une bulle, jusqu'à ce qu'on touche « Vu ». Un programme peut faire de même, pour annoncer la fin d'un travail long, avec une pastille verte, rouge ou bleue selon `etat` (`ok`, `echec`, `info`) :
 
 ```

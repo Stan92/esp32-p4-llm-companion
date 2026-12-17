@@ -19,3 +19,8 @@ dependencies:
   espressif/esp_hosted: '>=2.12,<3.0'
   espressif/quirc: '*'
   espressif/mdns: '*'
+  # La liaison avec Kiwibi, facultative à l'usage.
+  kiwibi:
+    git: https://github.com/Stan92/kiwibi-esp-idf.git
+    path: kiwibi
+    version: v0.1.0

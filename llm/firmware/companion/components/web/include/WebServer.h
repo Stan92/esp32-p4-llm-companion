@@ -285,6 +285,13 @@ namespace companion::web {
         virtual void Reminders(std::vector<WebReminder>& reminders) = 0;
         virtual bool SetReminder(int index, const WebReminder& reminder) = 0;
 
+        // La liaison avec Kiwibi, le service qui permet de suivre la carte et de lui écrire
+        // de partout : "configured" = un code a été donné, "connected" = la liaison marche.
+        virtual void Kiwibi(bool& configured, bool& connected) = 0;
+        // Donne à la carte son code de connexion ; vide pour l'oublier. false : code
+        // incorrect. LE CODE CONTIENT UNE CLÉ : il n'est jamais relu ni écrit dans un log.
+        virtual bool ConnectKiwibi(const std::string& code) = 0;
+
         // Redémarrer la carte, l'arrêter, créer ou supprimer son propre réseau. La demande
         // est seulement notée : la carte l'exécute dans la seconde, après avoir répondu.
         virtual void Board(WebBoardAction action) = 0;
