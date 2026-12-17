@@ -21,4 +21,4 @@ dependencies:
   espressif/mdns: '*'
   # La liaison avec Kiwibi. En attendant sa publication : le dossier du projet voisin.
   kiwibi:
-    path: ../../../../../esp32-dev/kiwibi/clients/esp-idf/kiwibi
+    path: ../../../../../esp32-dev/kiwibi-esp-idf/kiwibi
