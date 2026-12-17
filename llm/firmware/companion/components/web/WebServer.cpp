@@ -822,6 +822,44 @@ namespace companion::web {
         }
 
         // -------------------------------------------------------------------
+        // La liaison avec Kiwibi
+        // -------------------------------------------------------------------
+        esp_err_t SendKiwibi(httpd_req_t* request, IWebSource* source)
+        {
+            bool configured = false;
+            bool connected = false;
+            source->Kiwibi(configured, connected);
+            return SendJson(request, std::string("{\"regle\":") + (configured ? "true" : "false") +
+                                         ",\"relie\":" + (connected ? "true" : "false") + "}");
+        }
+
+        // « /api/kiwibi », en lecture : où en est la liaison. Le code n'est jamais rendu.
+        esp_err_t OnKiwibiRead(httpd_req_t* request)
+        {
+            return SendKiwibi(request, static_cast<IWebSource*>(request->user_ctx));
+        }
+
+        // « /api/kiwibi », en écriture : « code=… », ou un code vide pour couper la liaison.
+        esp_err_t OnKiwibiWrite(httpd_req_t* request)
+        {
+            auto* source = static_cast<IWebSource*>(request->user_ctx);
+            constexpr size_t kMaxBody = 4400;   // le code contient un certificat
+            std::string body(kMaxBody, '\0');
+            if (!ReadBody(request, body.data(), kMaxBody))
+            {
+                return ESP_FAIL;
+            }
+
+            std::string code;
+            FormValue(body.c_str(), "code", code, kMaxBody);
+            if (!source->ConnectKiwibi(code))
+            {
+                httpd_resp_set_status(request, "400 Bad Request");
+            }
+            return SendKiwibi(request, source);
+        }
+
+        // -------------------------------------------------------------------
         // « Sous le capot » : le relevé de la dernière réponse du modèle
         // -------------------------------------------------------------------
         // Un nombre à une décimale, écrit à la suite d'un texte JSON.
@@ -1188,7 +1226,7 @@ namespace companion::web {
         // pour ses requêtes : six laissent deux ou trois pages vivre ensemble.
         config.max_open_sockets = 6;
         config.lru_purge_enable = true;    // connexions toutes prises : la plus ancienne cède sa place
-        config.max_uri_handlers = 24;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
+        config.max_uri_handlers = 28;      // le nombre d'adresses que le serveur accepte d'enregistrer (8 d'origine)
 
         httpd_handle_t server = nullptr;
         if (httpd_start(&server, &config) != ESP_OK)
@@ -1227,6 +1265,8 @@ namespace companion::web {
             {"/api/rappels", HTTP_GET, OnRemindersRead},
             {"/api/rappels", HTTP_POST, OnReminderWrite},
             {"/api/carte", HTTP_POST, OnBoardWrite},
+            {"/api/kiwibi", HTTP_GET, OnKiwibiRead},
+            {"/api/kiwibi", HTTP_POST, OnKiwibiWrite},
         };
         for (const Route& route : routes)
         {

@@ -45,6 +45,7 @@
 #include "freertos/FreeRTOS.h" // FreeRTOS : le mini système d'exploitation
 #include "freertos/queue.h"    // files : xQueueCreate, xQueueSend, xQueueReceive
 #include "freertos/task.h"     // tâches et vTaskDelay()
+#include "esp_app_desc.h"      // esp_app_get_description : la version du programme
 #include "nvs.h"               // nvs_open, nvs_get_u8, nvs_set_u8 : lire et écrire une valeur
 #include "nvs_flash.h"        // nvs_flash_init() : la mémoire permanente clé → valeur
 #include "bsp/esp-bsp.h"       // bsp_i2c_get_handle() : le bus I2C de la carte
@@ -65,6 +66,7 @@
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
 #include "MotionSensor.h"       // Composant "sensors" : le détecteur de mouvement infrarouge
+#include "kiwibi/Client.h"     // Composant "kiwibi" : la liaison chiffrée avec le service Kiwibi
 #include "WebServer.h"          // Composant "web" : la page web de la carte
 #include "CaptiveDns.h"         // Composant "web" : le serveur de noms du réseau créé par la carte
 #include "AlarmClock.h"
@@ -555,6 +557,8 @@ public:
     void Trace(companion::web::WebTrace& trace) override;
     bool Ask(const std::string& intent) override;
     void Board(companion::web::WebBoardAction action) override;
+    void Kiwibi(bool& configured, bool& connected) override;
+    bool ConnectKiwibi(const std::string& code) override;
     void Reminders(std::vector<companion::web::WebReminder>& reminders) override;
     bool SetReminder(int index, const companion::web::WebReminder& reminder) override;
 
@@ -1303,6 +1307,8 @@ static companion::ui::CompanionScreen::WebAccess AccesWeb()
     return acces;
 }
 
+static void DemarrerKiwibi();   // écrite plus loin, avec les messages
+
 static void ApresConnexion()
 {
     // La page web : le serveur démarre à la première connexion et reste ensuite en place,
@@ -1329,6 +1335,8 @@ static void ApresConnexion()
         nomReseauPret = nomme;
         printf("WEB|demarre|%s|nom en .local %s\n", nom.c_str(), nomme ? "oui" : "non");
     }
+
+    DemarrerKiwibi();
 
     horloge.Start();
     companion::wifi::Weather ignoree;
@@ -1724,6 +1732,8 @@ static void ChargerHistorique()
     printf("HISTORIQUE|%d mesure(s) relue(s)\n", nombre);
 }
 
+static void EnvoyerMesures(const companion::sensors::Environment& mesure);   // écrite plus loin
+
 static void SuivreCapteur()
 {
     if (!ambiance.Tick())
@@ -1741,6 +1751,7 @@ static void SuivreCapteur()
     derniereMesure = mesure;
     nouvelleMesure = true;
     mesureConnue = true;
+    EnvoyerMesures(mesure);
 
     // L'historique des courbes : une mesure toutes les 5 minutes (toutes les 10 secondes
     // pendant l'essai, pour voir une courbe sans attendre). La première attend une minute
@@ -3540,6 +3551,424 @@ companion::web::WebMessageResult SourceWeb::PostMessage(const std::string& text,
 }
 
 // ---------------------------------------------------------------------------
+// La liaison avec Kiwibi
+// ---------------------------------------------------------------------------
+// Kiwibi est le service qui permet de suivre la carte et de lui écrire de partout. La
+// carte y envoie ses mesures et ses réglages, et en reçoit des ordres : afficher un message,
+// changer un réglage, redémarrer… C'est facultatif : sans code de connexion, la carte ne
+// contacte pas Kiwibi et fait tout le reste.
+// Tout passe par le composant « kiwibi », en chiffré ; ici, on relie seulement ses ordres
+// à ce que la carte sait déjà faire.
+//
+// Le code de connexion est collé dans la page web, une seule fois. Il contient une clé :
+// il est gardé en mémoire permanente (clé « kiwibi ») et n'est jamais écrit dans un log.
+static constexpr int kMesuresKiwibiSecondes = 60;
+static kiwibi::Client liaison;                       // à la tâche principale, sauf IsConnected
+static std::mutex verrouKiwibi;                      // protège les deux lignes suivantes
+static std::optional<std::string> codeKiwibiRecu;    // donné par la page, pas encore appliqué
+static bool kiwibiRegle = false;
+
+// Une donnée d'un ordre ; vide si elle n'y est pas.
+static std::string ChampKiwibi(const kiwibi::Fields& data, const char* nom)
+{
+    const auto champ = data.find(nom);
+    return champ == data.end() ? std::string() : champ->second;
+}
+
+// Les trois écritures de Kiwibi, dans les deux sens : « on » / « off », l'heure « 07:30 »
+// (en minutes depuis minuit) et les jours « 135 » (lundi, mercredi, vendredi ; un bit par
+// jour dans la carte, bit 0 = lundi).
+static std::string EcrireBascule(bool valeur) { return valeur ? "on" : "off"; }
+
+static std::string EcrireHeure(int minutes)
+{
+    char texte[16];
+    snprintf(texte, sizeof(texte), "%02d:%02d", minutes / 60, minutes % 60);
+    return texte;
+}
+
+static bool LireHeure(const std::string& texte, int& minutes)
+{
+    int heure = 0;
+    int minute = 0;
+    if (sscanf(texte.c_str(), "%2d:%2d", &heure, &minute) != 2 || heure < 0 || heure > 23 || minute < 0 || minute > 59)
+    {
+        return false;
+    }
+    minutes = heure * 60 + minute;
+    return true;
+}
+
+static std::string EcrireJours(int jours)
+{
+    std::string texte;
+    for (int i = 0; i < 7; i++)
+    {
+        if (jours & (1 << i))
+        {
+            texte += static_cast<char>('1' + i);
+        }
+    }
+    return texte;
+}
+
+static int LireJours(const std::string& texte)
+{
+    int jours = 0;
+    for (const char c : texte)
+    {
+        if (c >= '1' && c <= '7')
+        {
+            jours |= 1 << (c - '1');
+        }
+    }
+    return jours;
+}
+
+// Un réglage fait d'un seul nombre, ou d'une seule bascule : son nom dans Kiwibi, sa place
+// dans les réglages de la carte et, pour un nombre, ses limites.
+using Reglages = companion::web::WebSettings;
+struct NombreKiwibi { const char* nom; int Reglages::*place; int min; int max; };
+struct BasculeKiwibi { const char* nom; bool Reglages::*place; };
+static constexpr NombreKiwibi kNombresKiwibi[] = {
+    {"volume", &Reglages::volume, 0, 100},
+    {"brightness", &Reglages::brightness, 10, 100},
+    {"idle_clock", &Reglages::idleSeconds, 0, 24 * 3600},
+    {"screen_off", &Reglages::offSeconds, 0, 24 * 3600},
+};
+static constexpr BasculeKiwibi kBasculesKiwibi[] = {
+    {"auto_standby", &Reglages::autoStandby}, {"motion_wake", &Reglages::wakeOnMotion},
+    {"flip_screen", &Reglages::flipped},      {"greetings", &Reglages::greetings},
+    {"quotes", &Reglages::quotes},            {"face_mood", &Reglages::faceMood},
+};
+
+// Change un réglage par le même chemin que la page web : la tâche principale l'appliquera.
+// "changer" rend false si la valeur reçue est incorrecte.
+template <typename F>
+static kiwibi::Result ChangerReglageKiwibi(F changer)
+{
+    Reglages reglages;
+    std::string inutile;
+    sourceWeb.Settings(reglages, inutile);
+    if (!changer(reglages))
+    {
+        return kiwibi::Refused("valeur incorrecte");
+    }
+    sourceWeb.Change(reglages);
+    return kiwibi::Done();
+}
+
+static void DeclarerReglagesKiwibi()
+{
+    for (const NombreKiwibi& nombre : kNombresKiwibi)
+    {
+        liaison.OnOrder(nombre.nom, [&nombre](const kiwibi::Fields& data) {
+            return ChangerReglageKiwibi([&](Reglages& reglages) {
+                const std::string texte = ChampKiwibi(data, "value");
+                char* fin = nullptr;
+                const long valeur = strtol(texte.c_str(), &fin, 10);
+                if (texte.empty() || *fin != '\0' || valeur < nombre.min || valeur > nombre.max)
+                {
+                    return false;
+                }
+                reglages.*nombre.place = static_cast<int>(valeur);
+                return true;
+            });
+        });
+    }
+    for (const BasculeKiwibi& bascule : kBasculesKiwibi)
+    {
+        liaison.OnOrder(bascule.nom, [&bascule](const kiwibi::Fields& data) {
+            return ChangerReglageKiwibi([&](Reglages& reglages) {
+                reglages.*bascule.place = ChampKiwibi(data, "value") == "on";
+                return true;
+            });
+        });
+    }
+    liaison.OnOrder("night", [](const kiwibi::Fields& data) {
+        return ChangerReglageKiwibi([&](Reglages& reglages) {
+            reglages.nightEnabled = ChampKiwibi(data, "enabled") == "on";
+            return LireHeure(ChampKiwibi(data, "from"), reglages.nightFrom) && LireHeure(ChampKiwibi(data, "to"), reglages.nightTo);
+        });
+    });
+    liaison.OnOrder("alarm", [](const kiwibi::Fields& data) {
+        return ChangerReglageKiwibi([&](Reglages& reglages) {
+            int minutes = 0;
+            if (!LireHeure(ChampKiwibi(data, "time"), minutes))
+            {
+                return false;
+            }
+            reglages.alarmEnabled = ChampKiwibi(data, "enabled") == "on";
+            reglages.alarmHour = minutes / 60;
+            reglages.alarmMinute = minutes % 60;
+            reglages.alarmDays = LireJours(ChampKiwibi(data, "days"));
+            return true;
+        });
+    });
+    for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+    {
+        liaison.OnOrder("reminder_" + std::to_string(i + 1), [i](const kiwibi::Fields& data) {
+            int minutes = 0;
+            if (!LireHeure(ChampKiwibi(data, "time"), minutes))
+            {
+                return kiwibi::Refused("heure incorrecte");
+            }
+            companion::web::WebReminder rappel;
+            rappel.enabled = ChampKiwibi(data, "enabled") == "on";
+            rappel.hour = minutes / 60;
+            rappel.minute = minutes % 60;
+            rappel.days = LireJours(ChampKiwibi(data, "days"));
+            rappel.text = ChampKiwibi(data, "text");
+            return sourceWeb.SetReminder(i, rappel) ? kiwibi::Done() : kiwibi::Refused("texte trop long");
+        });
+    }
+}
+
+// Les réglages en vigueur, tels que Kiwibi les montre : il voit donc aussi ceux que l'on
+// change sur l'écran ou dans la page web. SetState n'envoie rien si rien n'a changé.
+static void AnnoncerReglagesKiwibi()
+{
+    Reglages reglages;
+    std::string inutile;
+    sourceWeb.Settings(reglages, inutile);
+
+    kiwibi::Fields etat;
+    for (const NombreKiwibi& nombre : kNombresKiwibi)
+    {
+        etat[nombre.nom] = std::to_string(reglages.*nombre.place);
+    }
+    for (const BasculeKiwibi& bascule : kBasculesKiwibi)
+    {
+        etat[bascule.nom] = EcrireBascule(reglages.*bascule.place);
+    }
+    etat["night_enabled"] = EcrireBascule(reglages.nightEnabled);
+    etat["night_from"] = EcrireHeure(reglages.nightFrom);
+    etat["night_to"] = EcrireHeure(reglages.nightTo);
+    etat["alarm_enabled"] = EcrireBascule(reglages.alarmEnabled);
+    etat["alarm_time"] = EcrireHeure(reglages.alarmHour * 60 + reglages.alarmMinute);
+    etat["alarm_days"] = EcrireJours(reglages.alarmDays);
+
+    std::vector<companion::web::WebReminder> liste;
+    sourceWeb.Reminders(liste);
+    for (size_t i = 0; i < liste.size(); i++)
+    {
+        const std::string nom = "reminder_" + std::to_string(i + 1);
+        etat[nom + "_enabled"] = EcrireBascule(liste[i].enabled);
+        etat[nom + "_time"] = EcrireHeure(liste[i].hour * 60 + liste[i].minute);
+        etat[nom + "_days"] = EcrireJours(liste[i].days);
+        etat[nom + "_text"] = liste[i].text;
+    }
+    liaison.SetState(etat);
+}
+
+// Ce que la carte remarque : un mouvement après cinq minutes de calme, une fenêtre ouverte,
+// un air chargé (une fois par heure au plus, car il peut hésiter entre deux niveaux).
+static void SignalerEvenementsKiwibi()
+{
+    static constexpr int64_t kCalmeUs = 5 * 60 * 1000000LL;
+    static constexpr int64_t kEntreDeuxAirsUs = 60 * 60 * 1000000LL;
+    static int64_t mouvementVu = -1;
+    static int64_t airSignale = -1;
+    static bool fenetreVue = false;
+
+    if (dernierMouvementUs >= 0 && dernierMouvementUs != mouvementVu)
+    {
+        if (mouvementVu < 0 || dernierMouvementUs - mouvementVu >= kCalmeUs)
+        {
+            liaison.Report("motion");
+        }
+        mouvementVu = dernierMouvementUs;
+    }
+
+    if (fenetre.IsOpen() != fenetreVue)
+    {
+        fenetreVue = !fenetreVue;
+        if (fenetreVue)
+        {
+            liaison.Report("window_open");
+        }
+    }
+
+    const int64_t maintenant = esp_timer_get_time();
+    if (mesureConnue && !ambiance.IsWarmingUp() && derniereMesure.air == companion::sensors::AirLevel::High &&
+        (airSignale < 0 || maintenant - airSignale >= kEntreDeuxAirsUs))
+    {
+        airSignale = maintenant;
+        liaison.Report("air_poor");
+    }
+}
+
+// Dépose un mot ou un dessin dans la file des messages, et dit ce que la carte en a fait.
+static kiwibi::Result DeposerMessageKiwibi(const std::string& texte, const std::string& dessin, const char* tropLong)
+{
+    int enAttente = 0;
+    using companion::web::WebMessageResult;
+    switch (sourceWeb.PostMessage(texte, "", "", dessin, enAttente))
+    {
+    case WebMessageResult::Added:
+    case WebMessageResult::Replaced: return kiwibi::Done();
+    case WebMessageResult::Full: return kiwibi::Refused("la carte a déjà cinq messages non lus");
+    case WebMessageResult::TooLong: return kiwibi::Refused(tropLong);
+    default: return kiwibi::Refused("message vide ou illisible");
+    }
+}
+
+// Un ordre « notify » : le même chemin qu'un mot écrit dans la page web de la carte.
+static kiwibi::Result AfficherMessageKiwibi(const kiwibi::Fields& data)
+{
+    const std::string titre = ChampKiwibi(data, "title");
+    const std::string texte = titre.empty() ? ChampKiwibi(data, "text") : titre + " : " + ChampKiwibi(data, "text");
+
+    return DeposerMessageKiwibi(texte, "", "120 caractères au plus, titre compris");
+}
+
+// Un ordre « drawing » : des traits, au format de la page web (voir Drawing.h), et une légende.
+static kiwibi::Result AfficherDessinKiwibi(const kiwibi::Fields& data)
+{
+    const std::string dessin = ChampKiwibi(data, "drawing");
+    return dessin.empty() ? kiwibi::Refused("dessin vide")
+                          : DeposerMessageKiwibi(ChampKiwibi(data, "caption"), dessin, "légende : 60 caractères au plus");
+}
+
+static void DemarrerKiwibi()
+{
+    static bool ordresDeclares = false;
+    if (!ordresDeclares)
+    {
+        ordresDeclares = true;
+        liaison.OnOrder("notify", AfficherMessageKiwibi);
+        liaison.OnOrder("drawing", AfficherDessinKiwibi);
+        liaison.OnOrder("reboot", [](const kiwibi::Fields&) {
+            sourceWeb.Board(companion::web::WebBoardAction::Restart);   // dans la seconde, après la réponse
+            return kiwibi::Done();
+        });
+        liaison.OnOrder("shutdown", [](const kiwibi::Fields&) {
+            sourceWeb.Board(companion::web::WebBoardAction::Shutdown);
+            return kiwibi::Done();
+        });
+        // La réponse s'affiche sur l'écran de la carte.
+        liaison.OnOrder("ask", [](const kiwibi::Fields& data) {
+            return sourceWeb.Ask(ChampKiwibi(data, "question")) ? kiwibi::Done() : kiwibi::Refused("la carte est occupée");
+        });
+        DeclarerReglagesKiwibi();
+
+        // Le code gardé en mémoire permanente, relu une seule fois.
+        nvs_handle_t memoire;
+        if (nvs_open("companion", NVS_READONLY, &memoire) == ESP_OK)
+        {
+            size_t taille = 0;
+            if (nvs_get_str(memoire, "kiwibi", nullptr, &taille) == ESP_OK && taille > 1)
+            {
+                std::string code(taille, '\0');
+                nvs_get_str(memoire, "kiwibi", code.data(), &taille);
+                code.resize(taille - 1);   // sans le zéro final
+                const bool lance = liaison.Start(code, esp_app_get_description()->version);
+                std::lock_guard<std::mutex> verrou(verrouKiwibi);
+                kiwibiRegle = lance;
+            }
+            nvs_close(memoire);
+        }
+    }
+}
+
+// Une fois par seconde : annonce ce qui a changé, et applique le code que la page web vient
+// de donner.
+static void SuivreKiwibi()
+{
+    bool regle = false;
+    {
+        std::lock_guard<std::mutex> verrou(verrouKiwibi);
+        regle = kiwibiRegle;
+    }
+    if (regle)
+    {
+        AnnoncerReglagesKiwibi();
+        SignalerEvenementsKiwibi();
+    }
+
+    std::string code;
+    {
+        std::lock_guard<std::mutex> verrou(verrouKiwibi);
+        if (!codeKiwibiRecu || !reseau.IsConnected())
+        {
+            return;
+        }
+        code = std::move(*codeKiwibiRecu);
+        codeKiwibiRecu.reset();
+    }
+
+    nvs_handle_t memoire;
+    if (nvs_open("companion", NVS_READWRITE, &memoire) == ESP_OK)
+    {
+        if (code.empty())
+        {
+            nvs_erase_key(memoire, "kiwibi");
+        }
+        else if (nvs_set_str(memoire, "kiwibi", code.c_str()) != ESP_OK)
+        {
+            printf("KIWIBI|code non garde : il faudra le redonner apres un redemarrage\n");
+        }
+        nvs_commit(memoire);
+        nvs_close(memoire);
+    }
+
+    if (code.empty())
+    {
+        liaison.Stop();
+    }
+    else
+    {
+        liaison.Start(code, esp_app_get_description()->version);
+    }
+    printf("KIWIBI|%s\n", code.empty() ? "oublie" : "code applique");
+}
+
+// Appelée à chaque mesure du capteur, toutes les dix secondes : une sur six est envoyée.
+static void EnvoyerMesures(const companion::sensors::Environment& mesure)
+{
+    static int64_t dernierEnvoi = 0;
+    const int64_t maintenant = esp_timer_get_time();
+    {
+        std::lock_guard<std::mutex> verrou(verrouKiwibi);
+        if (!kiwibiRegle || (dernierEnvoi != 0 && (maintenant - dernierEnvoi) / 1000000 < kMesuresKiwibiSecondes))
+        {
+            return;
+        }
+    }
+    dernierEnvoi = maintenant;
+
+    kiwibi::Values valeurs = {{"temperature", mesure.temperatureTenths / 10.0}, {"humidity", mesure.humidity}};
+    if (mesure.pressureHpa > 0.0f)
+    {
+        valeurs["pressure"] = std::round(mesure.pressureHpa * 10.0) / 10.0;
+    }
+    if (!ambiance.IsWarmingUp())   // avant, la valeur est trop basse
+    {
+        valeurs["gas_resistance"] = std::round(mesure.gasOhms);
+    }
+    liaison.Measure(valeurs);
+}
+
+void SourceWeb::Kiwibi(bool& configured, bool& connected)
+{
+    std::lock_guard<std::mutex> verrou(verrouKiwibi);
+    configured = kiwibiRegle;
+    connected = liaison.IsConnected();
+}
+
+bool SourceWeb::ConnectKiwibi(const std::string& code)
+{
+    if (!code.empty() && !kiwibi::ReadConnection(code))
+    {
+        return false;
+    }
+    std::lock_guard<std::mutex> verrou(verrouKiwibi);
+    codeKiwibiRecu = code;
+    kiwibiRegle = !code.empty();
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // Les rappels à heure fixe
 // ---------------------------------------------------------------------------
 // Trois rappels, réglés depuis la page web (heure, jours, texte court). À l'heure dite, le
@@ -3703,10 +4132,11 @@ static void SuivreAlimentation()
     }
 
     const bool arret = demande == 2;
-    printf("CARTE|%s|demande par la page web\n", arret ? "arret" : "redemarrage");
+    printf("CARTE|%s|demande par la page web ou par Kiwibi\n", arret ? "arret" : "redemarrage");
     sons.Stop();
     ecran.ShowPhrase(arret ? "Je m'\xC3\xA9teins. \xC3\x80 bient\xC3\xB4t !" : "Je red\xC3\xA9marre...");
     vTaskDelay(pdMS_TO_TICKS(1500));
+    liaison.Stop();   // Kiwibi la voit hors ligne tout de suite, au lieu de constater son silence
 
     if (!arret)
     {
@@ -4276,6 +4706,7 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
     // puis le réveil lui-même, qui reçoit l'heure.
     AppliquerChangementWeb();
     SuivrePointAcces();
+    SuivreKiwibi();
     SynchroniserAlarme();
     SuivreAlarme();
 

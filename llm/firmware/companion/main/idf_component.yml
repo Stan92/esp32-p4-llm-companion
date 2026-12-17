@@ -19,3 +19,6 @@ dependencies:
   espressif/esp_hosted: '>=2.12,<3.0'
   espressif/quirc: '*'
   espressif/mdns: '*'
+  # La liaison avec Kiwibi. En attendant sa publication : le dossier du projet voisin.
+  kiwibi:
+    path: ../../../../../esp32-dev/kiwibi/clients/esp-idf/kiwibi

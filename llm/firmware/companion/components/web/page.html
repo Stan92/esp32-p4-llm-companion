@@ -12,6 +12,7 @@
     /api/message   le nombre de messages en attente ; écrite pour laisser un mot ou un dessin
     /api/heure     écrite une fois, si la carte n'a pas l'heure
     /api/sante     la mémoire de la carte
+    /api/kiwibi    lue : où en est la liaison avec Kiwibi ; écrite : le code de connexion
     /api/carte     écrite pour redémarrer la carte, l'arrêter, créer ou supprimer son réseau
     /capot         une autre page (capot.html) : le travail du modèle, token par token
     /ws            le canal permanent (websocket)
@@ -102,7 +103,7 @@
   input, select, button { font: inherit; color: var(--texte); }
   /* 16 px au moins dans tout champ de saisie : en dessous, un iPhone agrandit la page
      quand on touche le champ, et elle se met alors à défiler en largeur. */
-  input[type=time], input[type=text], select { height: 36px; padding: 0 12px; border: 0; border-radius: 10px;
+  input[type=time], input[type=text], input[type=password], select { height: 36px; padding: 0 12px; border: 0; border-radius: 10px;
            background: var(--tuile); font-size: 16px; font-weight: 500; color-scheme: dark; }
   /* Sans son habillage d'origine, le champ de l'heure prend sur iPhone la largeur de son
      contenu au lieu d'une largeur imposée par le système. */
@@ -370,6 +371,16 @@
       <div class="ligne"><span>Réseau</span><b id="reseau-nom"></b></div>
       <div class="ligne"><span>Mot de passe</span><b id="reseau-passe" style="user-select: all; -webkit-user-select: all"></b></div>
       <span class="discret">Scanne ce code avec un autre téléphone. Sur celui-ci : appui long sur le code, ou copie du mot de passe.</span>
+    </div>
+  </div>
+
+  <h2>Kiwibi</h2>
+  <div class="carte journal">
+    <span class="discret" id="kiwibi-etat"></span>
+    <input type="password" id="kiwibi-code" autocomplete="off" aria-label="Code de connexion" placeholder="Code de connexion donné par Kiwibi">
+    <div class="choix-wifi">
+      <button class="petit" id="kiwibi-relier">Relier</button>
+      <button class="petit sobre" id="kiwibi-oublier" hidden>Oublier</button>
     </div>
   </div>
 
@@ -1036,6 +1047,38 @@ $("arreter").onclick = async () => {
   $("alimentation-etat").textContent = fait ? "La carte s'arrête. Pour la rallumer : la débrancher puis la rebrancher."
                                            : "La carte n'a pas répondu.";
 };
+
+// La liaison avec Kiwibi. Le code contient une clé : la carte ne le rend jamais.
+function afficherKiwibi(k) {
+  $("kiwibi-etat").textContent = !k.regle ? "Pour suivre la carte et lui écrire de partout : ajouter un appareil dans Kiwibi, puis coller ici son code."
+                               : k.relie ? "Reliée à Kiwibi." : "Code enregistré, liaison en cours…";
+  $("kiwibi-oublier").hidden = !k.regle;
+}
+async function lireKiwibi() {
+  try {
+    afficherKiwibi(await (await fetch("/api/kiwibi")).json());
+  } catch (erreur) {
+    // La pastille signale déjà une carte injoignable.
+  }
+}
+async function relierKiwibi(code) {
+  try {
+    const reponse = await fetch("/api/kiwibi", { method: "POST", body: new URLSearchParams({ code }) });
+    if (!reponse.ok) {
+      $("kiwibi-etat").textContent = "Ce code est incorrect ou incomplet : le recopier en entier.";
+      return;
+    }
+    $("kiwibi-code").value = "";
+    afficherKiwibi(await reponse.json());
+    setTimeout(lireKiwibi, 5000);   // le temps que la liaison s'établisse
+  } catch (erreur) {
+    $("kiwibi-etat").textContent = "La carte n'a pas répondu.";
+  }
+}
+$("kiwibi-relier").onclick = () => { if ($("kiwibi-code").value.trim()) relierKiwibi($("kiwibi-code").value); };
+$("kiwibi-oublier").onclick = () => { if (confirm("Couper la liaison avec Kiwibi ?")) relierKiwibi(""); };
+lireKiwibi();
+
 $("wifi-fermer").onclick = () => { bandeauWifiFerme = true; $("wifi").hidden = true; };
 
 async function lireWifi() {
