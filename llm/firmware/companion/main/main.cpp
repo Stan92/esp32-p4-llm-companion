@@ -3628,18 +3628,38 @@ static int LireJours(const std::string& texte)
 // Un réglage fait d'un seul nombre, ou d'une seule bascule : son nom dans Kiwibi, sa place
 // dans les réglages de la carte et, pour un nombre, ses limites.
 using Reglages = companion::web::WebSettings;
-struct NombreKiwibi { const char* nom; int Reglages::*place; int min; int max; };
-struct BasculeKiwibi { const char* nom; bool Reglages::*place; };
+// La carte décrit elle-même ses ordres à Kiwibi : leur nom, ce qu'ils attendent, et la carte
+// de la page où ils sont rangés. Kiwibi construit sa page d'après cette description.
+static kiwibi::OrderInfo DecrireReglage(const char* nom, kiwibi::Parameter parametre)
+{
+    return {nom, {std::move(parametre)}, "Réglages", "", 0, true};
+}
+
+struct NombreKiwibi { const char* nom; int Reglages::*place; int min; int max; kiwibi::OrderInfo (*decrire)(); };
+struct BasculeKiwibi { const char* nom; bool Reglages::*place; const char* titre; const char* court; };
 static constexpr NombreKiwibi kNombresKiwibi[] = {
-    {"volume", &Reglages::volume, 0, 100},
-    {"brightness", &Reglages::brightness, 10, 100},
-    {"idle_clock", &Reglages::idleSeconds, 0, 24 * 3600},
-    {"screen_off", &Reglages::offSeconds, 0, 24 * 3600},
+    {"volume", &Reglages::volume, 0, 100,
+     [] { return DecrireReglage("Volume", kiwibi::Number("value", 0, 100, "%").Named("Volume")); }},
+    {"brightness", &Reglages::brightness, 10, 100,
+     [] { return DecrireReglage("Luminosité de l'écran", kiwibi::Number("value", 10, 100, "%").Named("Luminosité")); }},
+    {"idle_clock", &Reglages::idleSeconds, 0, 24 * 3600,
+     [] {
+         return DecrireReglage("Horloge de veille après", kiwibi::Choose("value", {{"60", "1 min"}, {"300", "5 min"}, {"900", "15 min"}, {"0", "Jamais"}})
+                                                              .Named("Délai"));
+     }},
+    {"screen_off", &Reglages::offSeconds, 0, 24 * 3600,
+     [] {
+         return DecrireReglage("Écran éteint après", kiwibi::Choose("value", {{"300", "5 min"}, {"900", "15 min"}, {"3600", "1 h"}, {"0", "Jamais"}})
+                                                         .Named("Délai"));
+     }},
 };
 static constexpr BasculeKiwibi kBasculesKiwibi[] = {
-    {"auto_standby", &Reglages::autoStandby}, {"motion_wake", &Reglages::wakeOnMotion},
-    {"flip_screen", &Reglages::flipped},      {"greetings", &Reglages::greetings},
-    {"quotes", &Reglages::quotes},            {"face_mood", &Reglages::faceMood},
+    {"auto_standby", &Reglages::autoStandby, "Veille automatique de l'écran", "Veille automatique"},
+    {"motion_wake", &Reglages::wakeOnMotion, "Réveil de l'écran au mouvement", "Réveil au mouvement"},
+    {"flip_screen", &Reglages::flipped, "Écran retourné", "Écran retourné"},
+    {"greetings", &Reglages::greetings, "Bonjour et bonsoir", "Bonjour et bonsoir"},
+    {"quotes", &Reglages::quotes, "Citation sous l'horloge", "Citation"},
+    {"face_mood", &Reglages::faceMood, "Humeur du visage", "Humeur du visage"},
 };
 
 // Change un réglage par le même chemin que la page web : la tâche principale l'appliquera.
@@ -3662,7 +3682,7 @@ static void DeclarerReglagesKiwibi()
 {
     for (const NombreKiwibi& nombre : kNombresKiwibi)
     {
-        liaison.OnOrder(nombre.nom, [&nombre](const kiwibi::Fields& data) {
+        liaison.OnOrder(nombre.nom, nombre.decrire(), [&nombre](const kiwibi::Fields& data) {
             return ChangerReglageKiwibi([&](Reglages& reglages) {
                 const std::string texte = ChampKiwibi(data, "value");
                 char* fin = nullptr;
@@ -3678,20 +3698,27 @@ static void DeclarerReglagesKiwibi()
     }
     for (const BasculeKiwibi& bascule : kBasculesKiwibi)
     {
-        liaison.OnOrder(bascule.nom, [&bascule](const kiwibi::Fields& data) {
+        liaison.OnOrder(bascule.nom, DecrireReglage(bascule.titre, kiwibi::Switch("value").Named(bascule.court)), [&bascule](const kiwibi::Fields& data) {
             return ChangerReglageKiwibi([&](Reglages& reglages) {
                 reglages.*bascule.place = ChampKiwibi(data, "value") == "on";
                 return true;
             });
         });
     }
-    liaison.OnOrder("night", [](const kiwibi::Fields& data) {
+    const kiwibi::OrderInfo nuit{"Plage de nuit",
+                                 {kiwibi::Switch("enabled").Named("Active"), kiwibi::Time("from").Named("De"), kiwibi::Time("to").Named("À")},
+                                 "Réglages", "", 0, true};
+    liaison.OnOrder("night", nuit, [](const kiwibi::Fields& data) {
         return ChangerReglageKiwibi([&](Reglages& reglages) {
             reglages.nightEnabled = ChampKiwibi(data, "enabled") == "on";
             return LireHeure(ChampKiwibi(data, "from"), reglages.nightFrom) && LireHeure(ChampKiwibi(data, "to"), reglages.nightTo);
         });
     });
-    liaison.OnOrder("alarm", [](const kiwibi::Fields& data) {
+    const kiwibi::OrderInfo reveil{"Réveil",
+                                   {kiwibi::Switch("enabled").Named("Actif"), kiwibi::Time("time").Named("Heure"),
+                                    kiwibi::Days("days").Named("Jours").Optional()},
+                                   "Réveils", "", 0, true};
+    liaison.OnOrder("alarm", reveil, [](const kiwibi::Fields& data) {
         return ChangerReglageKiwibi([&](Reglages& reglages) {
             int minutes = 0;
             if (!LireHeure(ChampKiwibi(data, "time"), minutes))
@@ -3707,7 +3734,11 @@ static void DeclarerReglagesKiwibi()
     });
     for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
     {
-        liaison.OnOrder("reminder_" + std::to_string(i + 1), [i](const kiwibi::Fields& data) {
+        const kiwibi::OrderInfo rappel{"Rappel " + std::to_string(i + 1),
+                                       {kiwibi::Switch("enabled").Named("Actif"), kiwibi::Time("time").Named("Heure"),
+                                        kiwibi::Days("days").Named("Jours").Optional(), kiwibi::Text("text", 60).Named("Texte").Optional()},
+                                       "Rappels", "", 0, true};
+        liaison.OnOrder("reminder_" + std::to_string(i + 1), rappel, [i](const kiwibi::Fields& data) {
             int minutes = 0;
             if (!LireHeure(ChampKiwibi(data, "time"), minutes))
             {
@@ -3836,8 +3867,18 @@ static void DemarrerKiwibi()
     if (!ordresDeclares)
     {
         ordresDeclares = true;
-        liaison.OnOrder("notify", AfficherMessageKiwibi);
-        liaison.OnOrder("drawing", AfficherDessinKiwibi);
+        liaison.Describe("companion", "Compagnon");
+        // Un message ou un dessin attend la carte une heure, au lieu de trente secondes.
+        liaison.OnOrder("notify",
+                        {"Message",
+                         {kiwibi::Text("title", 60).Named("Titre du message").Optional(), kiwibi::Text("text", 500).Named("Message à afficher")},
+                         "Messages", "", 3600, true},
+                        AfficherMessageKiwibi);
+        liaison.OnOrder("drawing",
+                        {"Dessin", {kiwibi::Of("drawing", "drawing").Named("Dessin"), kiwibi::Text("caption", 60).Named("Légende").Optional()},
+                         "Messages", "", 3600, true},
+                        AfficherDessinKiwibi);
+        // « reboot », « shutdown » et « unlink » : ceux du vocabulaire commun de Kiwibi, sans description.
         liaison.OnOrder("reboot", [](const kiwibi::Fields&) {
             sourceWeb.Board(companion::web::WebBoardAction::Restart);   // dans la seconde, après la réponse
             return kiwibi::Done();
@@ -3854,7 +3895,14 @@ static void DemarrerKiwibi()
             return kiwibi::Done();
         });
         // La réponse s'affiche sur l'écran de la carte.
-        liaison.OnOrder("ask", [](const kiwibi::Fields& data) {
+        const kiwibi::OrderInfo question{
+            "Poser une question",
+            {kiwibi::Choose("question", {{"air_etat", "L'air de la pièce"}, {"air_conseil", "Un conseil pour l'air"}, {"aerer", "Faut-il aérer ?"},
+                                         {"meteo", "La météo"}, {"sortie", "Comment s'habiller ?"}, {"prevision", "Les prévisions"},
+                                         {"parapluie", "Un parapluie ?"}, {"barometre", "Le baromètre"}})
+                 .Named("Question")},
+            "Poser une question", "", 0, false};
+        liaison.OnOrder("ask", question, [](const kiwibi::Fields& data) {
             return sourceWeb.Ask(ChampKiwibi(data, "question")) ? kiwibi::Done() : kiwibi::Refused("la carte est occupée");
         });
         DeclarerReglagesKiwibi();

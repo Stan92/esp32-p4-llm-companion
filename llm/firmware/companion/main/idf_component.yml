@@ -23,4 +23,4 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.1.0
+    version: v0.3.0
