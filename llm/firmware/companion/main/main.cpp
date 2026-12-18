@@ -3846,6 +3846,13 @@ static void DemarrerKiwibi()
             sourceWeb.Board(companion::web::WebBoardAction::Shutdown);
             return kiwibi::Done();
         });
+        // Envoyé par Kiwibi quand on y délie la carte : elle oublie son code de connexion, comme
+        // si on l'avait effacé dans la page web. La liaison est coupée par la boucle, juste
+        // après cette réponse ; tout le reste continue de marcher.
+        liaison.OnOrder("unlink", [](const kiwibi::Fields&) {
+            sourceWeb.ConnectKiwibi("");
+            return kiwibi::Done();
+        });
         // La réponse s'affiche sur l'écran de la carte.
         liaison.OnOrder("ask", [](const kiwibi::Fields& data) {
             return sourceWeb.Ask(ChampKiwibi(data, "question")) ? kiwibi::Done() : kiwibi::Refused("la carte est occupée");
