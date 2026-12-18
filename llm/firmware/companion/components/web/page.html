@@ -1078,6 +1078,9 @@ async function relierKiwibi(code) {
 $("kiwibi-relier").onclick = () => { if ($("kiwibi-code").value.trim()) relierKiwibi($("kiwibi-code").value); };
 $("kiwibi-oublier").onclick = () => { if (confirm("Couper la liaison avec Kiwibi ?")) relierKiwibi(""); };
 lireKiwibi();
+// Relue toutes les dix secondes : la liaison peut changer sans cette page, par exemple quand
+// la carte est déliée depuis Kiwibi.
+setInterval(lireKiwibi, 10 * 1000);
 
 $("wifi-fermer").onclick = () => { bandeauWifiFerme = true; $("wifi").hidden = true; };
 
