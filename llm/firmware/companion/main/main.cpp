@@ -3630,36 +3630,40 @@ static int LireJours(const std::string& texte)
 using Reglages = companion::web::WebSettings;
 // La carte décrit elle-même ses ordres à Kiwibi : leur nom, ce qu'ils attendent, et la carte
 // de la page où ils sont rangés. Kiwibi construit sa page d'après cette description.
-static kiwibi::OrderInfo DecrireReglage(const char* nom, kiwibi::Parameter parametre)
+static kiwibi::OrderInfo DecrireReglage(const char* nom, kiwibi::Parameter parametre, const char* description)
 {
-    return {nom, {std::move(parametre)}, "Réglages", "", 0, true};
+    return {nom, {std::move(parametre)}, "Réglages", "", 0, true, description};
 }
 
 struct NombreKiwibi { const char* nom; int Reglages::*place; int min; int max; kiwibi::OrderInfo (*decrire)(); };
-struct BasculeKiwibi { const char* nom; bool Reglages::*place; const char* titre; const char* court; };
+struct BasculeKiwibi { const char* nom; bool Reglages::*place; const char* titre; const char* court; const char* description; };
 static constexpr NombreKiwibi kNombresKiwibi[] = {
     {"volume", &Reglages::volume, 0, 100,
-     [] { return DecrireReglage("Volume", kiwibi::Number("value", 0, 100, "%").Named("Volume")); }},
+     [] { return DecrireReglage("Volume", kiwibi::Number("value", 0, 100, "%").Named("Volume"),
+                                         "Volume du haut-parleur du compagnon, de 0 (muet) à 100 %."); }},
     {"brightness", &Reglages::brightness, 10, 100,
-     [] { return DecrireReglage("Luminosité de l'écran", kiwibi::Number("value", 10, 100, "%").Named("Luminosité")); }},
+     [] { return DecrireReglage("Luminosité de l'écran", kiwibi::Number("value", 10, 100, "%").Named("Luminosité"),
+                                         "Luminosité de l'écran, de 10 à 100 %."); }},
     {"idle_clock", &Reglages::idleSeconds, 0, 24 * 3600,
      [] {
          return DecrireReglage("Horloge de veille après", kiwibi::Choose("value", {{"60", "1 min"}, {"300", "5 min"}, {"900", "15 min"}, {"0", "Jamais"}})
-                                                              .Named("Délai"));
+                                                              .Named("Délai"),
+                                 "Délai sans activité avant que l'écran passe à l'horloge de veille.");
      }},
     {"screen_off", &Reglages::offSeconds, 0, 24 * 3600,
      [] {
          return DecrireReglage("Écran éteint après", kiwibi::Choose("value", {{"300", "5 min"}, {"900", "15 min"}, {"3600", "1 h"}, {"0", "Jamais"}})
-                                                         .Named("Délai"));
+                                                         .Named("Délai"),
+                                 "Délai sans activité avant que l'écran s'éteigne.");
      }},
 };
 static constexpr BasculeKiwibi kBasculesKiwibi[] = {
-    {"auto_standby", &Reglages::autoStandby, "Veille automatique de l'écran", "Veille automatique"},
-    {"motion_wake", &Reglages::wakeOnMotion, "Réveil de l'écran au mouvement", "Réveil au mouvement"},
-    {"flip_screen", &Reglages::flipped, "Écran retourné", "Écran retourné"},
-    {"greetings", &Reglages::greetings, "Bonjour et bonsoir", "Bonjour et bonsoir"},
-    {"quotes", &Reglages::quotes, "Citation sous l'horloge", "Citation"},
-    {"face_mood", &Reglages::faceMood, "Humeur du visage", "Humeur du visage"},
+    {"auto_standby", &Reglages::autoStandby, "Veille automatique de l'écran", "Veille automatique", "Met l'écran en veille tout seul, d'après les deux délais."},
+    {"motion_wake", &Reglages::wakeOnMotion, "Réveil de l'écran au mouvement", "Réveil au mouvement", "Rallume l'écran quand quelqu'un bouge devant le compagnon."},
+    {"flip_screen", &Reglages::flipped, "Écran retourné", "Écran retourné", "Retourne l'affichage, pour un compagnon posé dans l'autre sens."},
+    {"greetings", &Reglages::greetings, "Bonjour et bonsoir", "Bonjour et bonsoir", "Le compagnon salue le matin et le soir, sauf pendant la plage de nuit."},
+    {"quotes", &Reglages::quotes, "Citation sous l'horloge", "Citation", "Affiche une citation sous l'horloge de veille."},
+    {"face_mood", &Reglages::faceMood, "Humeur du visage", "Humeur du visage", "Le visage réagit à l'air, à la chaleur, au froid et à l'heure, avec un décor selon la date."},
 };
 
 // Change un réglage par le même chemin que la page web : la tâche principale l'appliquera.
@@ -3698,7 +3702,7 @@ static void DeclarerReglagesKiwibi()
     }
     for (const BasculeKiwibi& bascule : kBasculesKiwibi)
     {
-        liaison.OnOrder(bascule.nom, DecrireReglage(bascule.titre, kiwibi::Switch("value").Named(bascule.court)), [&bascule](const kiwibi::Fields& data) {
+        liaison.OnOrder(bascule.nom, DecrireReglage(bascule.titre, kiwibi::Switch("value").Named(bascule.court), bascule.description), [&bascule](const kiwibi::Fields& data) {
             return ChangerReglageKiwibi([&](Reglages& reglages) {
                 reglages.*bascule.place = ChampKiwibi(data, "value") == "on";
                 return true;
@@ -3707,7 +3711,8 @@ static void DeclarerReglagesKiwibi()
     }
     const kiwibi::OrderInfo nuit{"Plage de nuit",
                                  {kiwibi::Switch("enabled").Named("Active"), kiwibi::Time("from").Named("De"), kiwibi::Time("to").Named("À")},
-                                 "Réglages", "", 0, true};
+                                 "Réglages", "", 0, true,
+                                 "Pendant cette plage, les messages arrivent sans son et les alertes se taisent."};
     liaison.OnOrder("night", nuit, [](const kiwibi::Fields& data) {
         return ChangerReglageKiwibi([&](Reglages& reglages) {
             reglages.nightEnabled = ChampKiwibi(data, "enabled") == "on";
@@ -3715,9 +3720,10 @@ static void DeclarerReglagesKiwibi()
         });
     });
     const kiwibi::OrderInfo reveil{"Réveil",
-                                   {kiwibi::Switch("enabled").Named("Actif"), kiwibi::Time("time").Named("Heure"),
-                                    kiwibi::Days("days").Named("Jours").Optional()},
-                                   "Réveils", "", 0, true};
+                                   {kiwibi::Switch("enabled").Named("Actif"), kiwibi::Time("time").Named("Heure").Confidential(),
+                                    kiwibi::Days("days").Named("Jours").Optional().Confidential()},
+                                   "Réveils", "", 0, true,
+                                   "Fait sonner le compagnon à l'heure choisie, certains jours ou une seule fois."};
     liaison.OnOrder("alarm", reveil, [](const kiwibi::Fields& data) {
         return ChangerReglageKiwibi([&](Reglages& reglages) {
             int minutes = 0;
@@ -3735,9 +3741,11 @@ static void DeclarerReglagesKiwibi()
     for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
     {
         const kiwibi::OrderInfo rappel{"Rappel " + std::to_string(i + 1),
-                                       {kiwibi::Switch("enabled").Named("Actif"), kiwibi::Time("time").Named("Heure"),
-                                        kiwibi::Days("days").Named("Jours").Optional(), kiwibi::Text("text", 60).Named("Texte").Optional()},
-                                       "Rappels", "", 0, true};
+                                       {kiwibi::Switch("enabled").Named("Actif"), kiwibi::Time("time").Named("Heure").Confidential(),
+                                        kiwibi::Days("days").Named("Jours").Optional().Confidential(),
+                                        kiwibi::Text("text", 60).Named("Texte").Optional().Confidential()},
+                                       "Rappels", "", 0, true,
+                                       "Affiche ce texte à l'heure choisie, certains jours ou une seule fois, et sonne même la nuit."};
         liaison.OnOrder("reminder_" + std::to_string(i + 1), rappel, [i](const kiwibi::Fields& data) {
             int minutes = 0;
             if (!LireHeure(ChampKiwibi(data, "time"), minutes))
@@ -3868,15 +3876,28 @@ static void DemarrerKiwibi()
     {
         ordresDeclares = true;
         liaison.Describe("companion", "Compagnon");
+        // Des mesures et événements du vocabulaire commun : leur nom et leur unité restent ceux de Kiwibi,
+        // la carte n'ajoute que leur description et ce qui ne doit aller à aucun service d'IA.
+        liaison.DescribeMeasure({"temperature", "Température", "°C", 1, "Température de la pièce où se trouve le compagnon."});
+        liaison.DescribeMeasure({"humidity", "Humidité", "%", 0, "Humidité relative de l'air de la pièce."});
+        liaison.DescribeMeasure({"pressure", "Pression", "hPa", 0, "Pression de l'air ; une baisse rapide annonce souvent du mauvais temps."});
+        liaison.DescribeMeasure({"gas_resistance", "Résistance du capteur de gaz", "Ω", 0,
+                                 "Plus elle est haute, plus l'air est propre. Absente pendant que le capteur chauffe, au démarrage."});
+        liaison.DescribeEvent({"motion", "Mouvement", false, "Quelqu'un a bougé devant le compagnon.", true});
+        liaison.DescribeEvent({"window_open", "Fenêtre ouverte", false,
+                               "La température a perdu au moins 1 degré en 15 minutes : une fenêtre vient sans doute d'être ouverte."});
+        liaison.DescribeEvent({"air_poor", "Air à renouveler", true, "L'air de la pièce est chargé, il est temps d'aérer. Signalé une fois par heure au plus."});
         // Un message ou un dessin attend la carte une heure, au lieu de trente secondes.
         liaison.OnOrder("notify",
                         {"Message",
-                         {kiwibi::Text("title", 60).Named("Titre du message").Optional(), kiwibi::Text("text", 500).Named("Message à afficher")},
-                         "Messages", "", 3600, true},
+                         {kiwibi::Text("title", 60).Named("Titre du message").Optional().Confidential(),
+                          kiwibi::Text("text", 500).Named("Message à afficher").Confidential()},
+                         "Messages", "", 3600, true,
+                         "Affiche un message sur l'écran ; il attend une heure si le compagnon est hors ligne."},
                         AfficherMessageKiwibi);
         liaison.OnOrder("drawing",
-                        {"Dessin", {kiwibi::Of("drawing", "drawing").Named("Dessin"), kiwibi::Text("caption", 60).Named("Légende").Optional()},
-                         "Messages", "", 3600, true},
+                        {"Dessin", {kiwibi::Of("drawing", "drawing").Named("Dessin"), kiwibi::Text("caption", 60).Named("Légende").Optional().Confidential()},
+                         "Messages", "", 3600, true, "Affiche un dessin sur l'écran, avec sa légende si elle est donnée."},
                         AfficherDessinKiwibi);
         // « reboot », « shutdown » et « unlink » : ceux du vocabulaire commun de Kiwibi, sans description.
         liaison.OnOrder("reboot", [](const kiwibi::Fields&) {
@@ -3901,7 +3922,8 @@ static void DemarrerKiwibi()
                                          {"meteo", "La météo"}, {"sortie", "Comment s'habiller ?"}, {"prevision", "Les prévisions"},
                                          {"parapluie", "Un parapluie ?"}, {"barometre", "Le baromètre"}})
                  .Named("Question")},
-            "Poser une question", "", 0, false};
+            "Poser une question", "", 0, false,
+            "Le compagnon répond sur son écran, d'après ses capteurs ou la météo."};
         liaison.OnOrder("ask", question, [](const kiwibi::Fields& data) {
             return sourceWeb.Ask(ChampKiwibi(data, "question")) ? kiwibi::Done() : kiwibi::Refused("la carte est occupée");
         });
