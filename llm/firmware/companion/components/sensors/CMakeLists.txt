@@ -13,10 +13,12 @@
 #   PartitionStorage   : la partition de la flash où ce journal est écrit
 #   AirAlertPolicy     : décide quand la carte prévient d'elle-même (alerte d'aération)
 #   WindowWatch        : reconnaît une fenêtre restée ouverte à la chute de la température
+#   Axp2101            : la puce d'énergie de la carte (USB, batterie), en lecture seule
+#   PowerStatus        : ce que veulent dire les octets lus dans cette puce
 #   MotionSensor       : le détecteur de mouvement infrarouge (type AM312), sur une broche
 #
-# Le dossier host_test contient trois programmes d'essai (le journal, la pression et le
-# baromètre, la fenêtre ouverte) qui se compilent et se lancent sur PC ; ils ne font pas
+# Le dossier host_test contient quatre programmes d'essai (le journal, la pression et le
+# baromètre, la fenêtre ouverte, l'alimentation) qui se compilent et se lancent sur PC ; ils ne font pas
 # partie du firmware.
 #
 # REQUIRES :
@@ -38,6 +40,8 @@ idf_component_register(
          "PartitionStorage.cpp"
          "AirAlertPolicy.cpp"
          "WindowWatch.cpp"
+         "Axp2101.cpp"
+         "PowerStatus.cpp"
          "MotionSensor.cpp"
     INCLUDE_DIRS "include"
     REQUIRES esp_driver_i2c esp_driver_gpio esp_timer nvs_flash esp_partition

@@ -253,6 +253,14 @@ def flip(c):
     c.line(12.5, 15.5, 16, 19, 19.5, 15.5)
 
 
+def battery(c):
+    # Une batterie couchée : le boîtier, sa borne à droite, et deux barres de charge.
+    c.line(3, 7.5, 18, 7.5, 18, 16.5, 3, 16.5, 3, 7.5)
+    c.line(21.5, 10.5, 21.5, 13.5)
+    c.line(7, 11, 7, 13)
+    c.line(11, 11, 11, 13)
+
+
 def chevron(c):
     # Une pointe vers la droite : « toucher pour passer à la valeur suivante ».
     c.line(9, 5, 16, 12, 9, 19)
@@ -333,6 +341,7 @@ ICONS = [
     ('Quote', quote, 18),
     ('Smile', smile, 18),
     ('Flip', flip, 18),
+    ('Battery', battery, 18),
     ('Chevron', chevron, 12),
     # Le panneau des prévisions : le temps de chaque jour, dans l'ordre des six mots
     # de météo (soleil, nuages, pluie, neige, orage, brouillard), puis le baromètre.
