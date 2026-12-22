@@ -3878,6 +3878,8 @@ static void DemarrerKiwibi()
     {
         ordresDeclares = true;
         liaison.Describe("companion", "Compagnon");
+        // Son rôle principal, pour son icône dans Kiwibi : un écran (messages, dessins, rappels).
+        liaison.SetCategory(kiwibi::Category::Display);
         // Des mesures et événements du vocabulaire commun : leur nom et leur unité restent ceux de Kiwibi,
         // la carte n'ajoute que leur description et ce qui ne doit aller à aucun service d'IA.
         liaison.DescribeMeasure({"temperature", "Température", "°C", 1, "Température de la pièce où se trouve le compagnon."});
