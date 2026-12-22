@@ -65,6 +65,8 @@
 #include "SoundService.h"       // Composant "audio" : les sons du haut-parleur
 #include "AirAlertPolicy.h"     // Composant "sensors" : quand prévenir sans qu'on le demande
 #include "WindowWatch.h"        // Composant "sensors" : la fenêtre est-elle restée ouverte ?
+#include "Axp2101.h"            // Composant "sensors" : la puce d'énergie (USB, batterie)
+#include "PowerStatus.h"        // Composant "sensors" : ce que dit cette puce, en clair
 #include "MotionSensor.h"       // Composant "sensors" : le détecteur de mouvement infrarouge
 #include "kiwibi/Client.h"     // Composant "kiwibi" : la liaison chiffrée avec le service Kiwibi
 #include "WebServer.h"          // Composant "web" : la page web de la carte
@@ -3887,6 +3889,15 @@ static void DemarrerKiwibi()
         liaison.DescribeEvent({"window_open", "Fenêtre ouverte", false,
                                "La température a perdu au moins 1 degré en 15 minutes : une fenêtre vient sans doute d'être ouverte."});
         liaison.DescribeEvent({"air_poor", "Air à renouveler", true, "L'air de la pièce est chargé, il est temps d'aérer. Signalé une fois par heure au plus."});
+        // L'alimentation. « battery » et « battery_voltage » sont au vocabulaire commun ; les
+        // événements sont propres à la carte. Envoyés seulement si une batterie est branchée.
+        liaison.DescribeMeasure({"battery", "Batterie", "%", 0, "Niveau de la batterie du compagnon, calculé par sa puce d'énergie."});
+        liaison.DescribeMeasure({"battery_voltage", "Tension de la batterie", "V", 2, "Environ 4,2 V pleine et 3,3 V vide."});
+        liaison.DescribeEvent({"usb_on", "Branché sur l'USB", false,
+                               "Le compagnon reçoit du courant par sa prise USB : ordinateur, chargeur ou batterie externe."});
+        liaison.DescribeEvent({"usb_off", "Sur batterie", false, "Plus de courant par la prise USB : le compagnon vit sur sa batterie."});
+        liaison.DescribeEvent({"charge_on", "Charge commencée", false, "La batterie du compagnon commence à se charger."});
+        liaison.DescribeEvent({"charge_done", "Batterie chargée", false, "La charge de la batterie du compagnon est terminée."});
         // Un message ou un dessin attend la carte une heure, au lieu de trente secondes.
         liaison.OnOrder("notify",
                         {"Message",
@@ -3998,6 +4009,89 @@ static void SuivreKiwibi()
         liaison.Start(code, esp_app_get_description()->version);
     }
     printf("KIWIBI|%s\n", code.empty() ? "oublie" : "code applique");
+}
+
+// ---------------------------------------------------------------------------
+// L'alimentation : câble USB et batterie
+// ---------------------------------------------------------------------------
+// La puce d'énergie de la carte est lue toutes les cinq secondes. Son état va dans les
+// Réglages (ligne « Batterie ») et, si la carte est liée, à Kiwibi : le niveau toutes les
+// cinq minutes, et ce qui change (câble, charge) aussitôt. Sans batterie sur la prise BAT,
+// Kiwibi ne reçoit rien : il n'y a rien à dire.
+//
+// Dans le journal (log) : ENERGIE|usb|batterie|charge|niveau|tension, à chaque changement.
+static companion::sensors::Axp2101 puceEnergie;
+
+static void DemarrerEnergie(i2c_master_bus_handle_t bus)
+{
+    int courant = 0;
+    int tension = 0;
+    if (!puceEnergie.Init(bus) || !puceEnergie.ReadChargeSettings(courant, tension))
+    {
+        printf("ENERGIE|puce absente\n");
+        return;
+    }
+    printf("ENERGIE|puce prete|charge reglee a %d mA, %d mV\n", courant, tension);
+}
+
+static void SuivreEnergie()
+{
+    static constexpr int64_t kLectureUs = 5 * 1000000LL;
+    static constexpr int64_t kEnvoiUs = 5 * 60 * 1000000LL;
+    static int64_t derniereLecture = -kLectureUs;
+    static int64_t dernierEnvoi = -kEnvoiUs;
+    static std::string dernierTexte;
+    static bool dernierUsb = false;
+    static companion::sensors::PowerWatch guetteur;
+
+    const int64_t maintenant = esp_timer_get_time();
+    if (!puceEnergie.IsReady() || maintenant - derniereLecture < kLectureUs)
+    {
+        return;
+    }
+    derniereLecture = maintenant;
+
+    companion::sensors::PowerStatus etat;
+    if (!puceEnergie.Read(etat))
+    {
+        return;   // lecture manquée : la suivante est dans cinq secondes
+    }
+
+    const std::string texte = companion::sensors::PowerText(etat);
+    ecran.SetPowerText(texte);
+    if (texte != dernierTexte || etat.usb != dernierUsb)
+    {
+        dernierTexte = texte;
+        dernierUsb = etat.usb;
+        printf("ENERGIE|usb %d|batterie %d|charge %d|niveau %d|%d mV\n", etat.usb ? 1 : 0, etat.battery ? 1 : 0,
+               etat.charging ? 1 : 0, etat.percent, etat.millivolts);
+    }
+
+    {
+        std::lock_guard<std::mutex> verrou(verrouKiwibi);
+        if (!kiwibiRegle)
+        {
+            return;
+        }
+    }
+
+    using companion::sensors::PowerEvent;
+    for (const PowerEvent evenement : guetteur.Update(etat))
+    {
+        switch (evenement)
+        {
+            case PowerEvent::UsbOn:      liaison.Report("usb_on"); break;
+            case PowerEvent::UsbOff:     liaison.Report("usb_off"); break;
+            case PowerEvent::ChargeOn:   liaison.Report("charge_on"); break;
+            case PowerEvent::ChargeDone: liaison.Report("charge_done"); break;
+        }
+    }
+
+    if (etat.battery && maintenant - dernierEnvoi >= kEnvoiUs)
+    {
+        dernierEnvoi = maintenant;
+        liaison.Measure({{"battery", etat.percent}, {"battery_voltage", etat.millivolts / 1000.0}});
+    }
 }
 
 // Appelée à chaque mesure du capteur, toutes les dix secondes : une sur six est envoyée.
@@ -4784,6 +4878,7 @@ static void Surveiller(LlmEngine& moteur, AgentRuntime& agent)
     AppliquerChangementWeb();
     SuivrePointAcces();
     SuivreKiwibi();
+    SuivreEnergie();
     SynchroniserAlarme();
     SuivreAlarme();
 
@@ -5785,6 +5880,9 @@ static void TacheLlm(void* /*parametre inutilise*/)
     // Le capteur d'ambiance, sur le bus I2C de la carte (celui du tactile). S'il est absent,
     // la carte continue : la tuile Air le dira.
     capteurPresent = ambiance.Init(bsp_i2c_get_handle());
+
+    // La puce d'énergie, sur le même bus : câble USB et batterie.
+    DemarrerEnergie(bsp_i2c_get_handle());
 
     // Le détecteur de mouvement : la broche est préparée même s'il n'est pas branché.
     printf("MOUVEMENT|broche %d|%s\n", kBrocheMouvement, mouvement.Init(kBrocheMouvement) ? "prete" : "echec");

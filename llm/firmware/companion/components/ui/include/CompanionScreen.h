@@ -478,6 +478,10 @@ namespace companion::ui {
         // Les réglages tels que l'écran les montre en ce moment.
         Settings CurrentSettings() const;
 
+        // Le texte de la ligne « Batterie » des réglages : « 82 %, en charge », « Aucune »…
+        // Vide : la carte ne sait pas (puce d'énergie muette). Peut être appelée à tout moment.
+        void SetPowerText(const std::string& text);
+
         // Referme le panneau des réglages (sans effet s'il n'est pas affiché).
         void HideSettings();
 
@@ -842,6 +846,8 @@ namespace companion::ui {
         void CreateSettings();
 
         // ---- La ligne « Page web » des réglages et son panneau (le code QR) ----
+        lv_obj_t* powerValue_ = nullptr;        // la ligne « Batterie » : son texte, à droite
+        std::string powerText_;                 // ce texte, gardé même si le panneau n'existe pas encore
         lv_obj_t* webRow_ = nullptr;            // la zone qui capte le doigt sur la ligne
         lv_obj_t* webValue_ = nullptr;          // l'adresse écrite à droite de la ligne
         lv_obj_t* webPanel_ = nullptr;          // le panneau du code QR

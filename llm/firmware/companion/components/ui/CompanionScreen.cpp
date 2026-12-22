@@ -147,7 +147,7 @@ namespace companion::ui {
         // LVGL ne recopie pas les points : ces structures doivent vivre autant que l'écran.
         lv_image_dsc_t iconWifi = {};
         lv_image_dsc_t iconTiles[9] = {};     // dans l'ordre de l'énumération Icon
-        lv_image_dsc_t iconSettings[10] = {};  // les lignes des réglages
+        lv_image_dsc_t iconSettings[11] = {};  // les lignes des réglages
         lv_image_dsc_t iconChevron = {};      // la pointe des boutons de durée
         lv_image_dsc_t iconWeather[6] = {};   // le temps d'un jour : soleil, nuages, pluie, neige, orage, brouillard
         lv_image_dsc_t iconBarometer = {};
@@ -357,6 +357,7 @@ namespace companion::ui {
         DescribeIcon(iconSettings[7], icons::kQuote, icons::kQuoteSize);
         DescribeIcon(iconSettings[8], icons::kSmile, icons::kSmileSize);
         DescribeIcon(iconSettings[9], icons::kFlip, icons::kFlipSize);
+        DescribeIcon(iconSettings[10], icons::kBattery, icons::kBatterySize);
         DescribeIcon(iconThermometer, icons::kThermometer, icons::kThermometerSize);
         DescribeIcon(iconDroplet, icons::kDroplet, icons::kDropletSize);
         DescribeIcon(iconTail, icons::kTail, icons::kTailSize);
@@ -2907,9 +2908,10 @@ namespace companion::ui {
         constexpr int kSettingsControlHeight = 36;   // hauteur d'un bouton de durée
         constexpr int kSettingsDurationWidth = 84;   // sa largeur : de quoi écrire « Jamais » et la pointe
         constexpr int kSettingsKnob = 18;            // diamètre du bouton rond d'un curseur
-        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 8 * kSettingsValueRow + 9;   // + 9 filets
-        // Le haut de la ligne « Page web », la dernière : sous huit lignes et huit filets.
+        constexpr int kSettingsCardHeight = 2 * kSettingsSliderRow + 9 * kSettingsValueRow + 10;   // + 10 filets
+        // Le haut de la ligne « Page web », la dernière, et celui de la ligne « Batterie », juste au-dessus.
         constexpr int kSettingsWebRowY = kSettingsCardHeight - kSettingsValueRow;
+        constexpr int kSettingsPowerRowY = kSettingsWebRowY - 1 - kSettingsValueRow;
 
         // Le panneau « Page web » : le code QR dans un carré blanc, au milieu d'une carte.
         constexpr int kWebCardHeight = 300;
@@ -3098,7 +3100,7 @@ namespace companion::ui {
         lv_obj_set_style_radius(settingsList_, LV_RADIUS_CIRCLE, LV_PART_SCROLLBAR);
         lv_obj_set_style_pad_right(settingsList_, 3, LV_PART_SCROLLBAR);
 
-        // --- La carte : les neuf lignes. Tout ce qui suit se place par rapport à elle. ---
+        // --- La carte : les onze lignes. Tout ce qui suit se place par rapport à elle. ---
         lv_obj_t* card = CreateBox(settingsList_, kColorCard, 16);
         lv_obj_set_size(card, kContentWidth, kSettingsCardHeight);
         lv_obj_set_pos(card, kMargin, kSettingsCardY);
@@ -3187,7 +3189,14 @@ namespace companion::ui {
         y += kSettingsValueRow;
         CreateDivider(card, y++);
 
-        // Ligne 10 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
+        // Ligne 10 : la batterie, à lire seulement (rien à toucher).
+        CreateChip(card, y, kSettingsValueRow, iconSettings[10]);
+        CreateRowLabel(card, y, "Batterie");
+        powerValue_ = CreateLabel(card, fontSmall, kColorMuted, "");
+        y += kSettingsValueRow;
+        CreateDivider(card, y++);
+
+        // Ligne 11 : la page web de la carte. L'adresse à droite, puis une pointe ; toute la
         // ligne répond au doigt et ouvre le panneau du code QR.
         CreateChip(card, y, kSettingsValueRow, iconSettings[5]);
         CreateRowLabel(card, y, "Page web");
@@ -3265,6 +3274,10 @@ namespace companion::ui {
         lv_obj_set_state(quotesSwitch_, LV_STATE_CHECKED, settingQuotes_);
         lv_obj_set_state(greetingsSwitch_, LV_STATE_CHECKED, settingGreetings_);
         lv_obj_set_state(flipSwitch_, LV_STATE_CHECKED, settingFlipped_);
+
+        // La batterie, alignée à droite comme les autres valeurs.
+        lv_label_set_text(powerValue_, powerText_.empty() ? "Inconnue" : powerText_.c_str());
+        lv_obj_align(powerValue_, LV_ALIGN_TOP_RIGHT, -kSettingsPad, kSettingsPowerRowY + (kSettingsValueRow - 16) / 2);
 
         // La page web : son adresse, ou « Sans Wi-Fi » (la ligne ne répond alors plus au doigt).
         const bool online = !web_.address.empty();
@@ -3521,6 +3534,26 @@ namespace companion::ui {
         settings.greetings = settingGreetings_;
         settings.flipped = settingFlipped_;
         return settings;
+    }
+
+    void CompanionScreen::SetPowerText(const std::string& text)
+    {
+        if (!started_)
+        {
+            return;
+        }
+
+        DisplayLock lock;
+        if (text == powerText_)
+        {
+            return;
+        }
+
+        powerText_ = text;
+        if (settings_ != nullptr)
+        {
+            RefreshSettings();
+        }
     }
 
     void CompanionScreen::HideSettings()
