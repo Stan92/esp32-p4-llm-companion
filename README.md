@@ -240,6 +240,8 @@ idf.py build
 python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <modele-q8.bin>
 ```
 
+**Version du programme** : `PROJECT_VER` dans le `CMakeLists.txt` du projet (`1.0.0`). Elle s'affiche au démarrage (`App version`) et, si la carte est reliée à Kiwibi, sur sa fiche avec la version du composant kiwibi. L'augmenter à chaque version publiée : le dernier nombre pour une correction, celui du milieu pour une nouveauté.
+
 Le tokenizer et le modèle ont chacun leur partition (`partitions.csv`) : ils ne se reflashent que s'ils changent. Quand `partitions.csv` change (une partition ajoutée), la table des partitions se reflashe aussi : `0x8000 build/partition_table/partition-table.bin`.
 
 ## Défaut connu de l'ESP32-P4 et contournement
