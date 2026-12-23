@@ -3871,6 +3871,128 @@ static kiwibi::Result AfficherDessinKiwibi(const kiwibi::Fields& data)
                           : DeposerMessageKiwibi(ChampKiwibi(data, "caption"), dessin, "légende : 60 caractères au plus");
 }
 
+// Les textes décrits à Kiwibi, en anglais : il montre à chacun ceux de sa langue (SDK 0.8.0).
+// Une clé désigne chaque texte (kiwibi::Key) ; ce qui n'est pas traduit reste en français.
+// « reboot », « shutdown » et « unlink » sont traduits par Kiwibi lui-même.
+static void DeclarerAnglaisKiwibi()
+{
+    namespace Key = kiwibi::Key;
+    kiwibi::Texts textes;
+    // Un texte à la fois : une liste écrite d'un seul bloc ({…}) construit tous ses textes
+    // en même temps sur la pile de la tâche, et la fait déborder.
+    const auto ajouter = [&textes](std::string key, std::string text) { textes.emplace_back(std::move(key), std::move(text)); };
+    ajouter(Key::Name(), "Companion");
+    ajouter(Key::Group("Messages"), "Messages");
+    ajouter(Key::Group("Réglages"), "Settings");
+    ajouter(Key::Group("Réveils"), "Alarms");
+    ajouter(Key::Group("Rappels"), "Reminders");
+    ajouter(Key::Group("Poser une question"), "Ask a question");
+    // Mesures et événements
+    ajouter(Key::Signal("temperature"), "Temperature");
+    ajouter(Key::About("temperature"), "Temperature of the room where the companion stands.");
+    ajouter(Key::Signal("humidity"), "Humidity");
+    ajouter(Key::About("humidity"), "Relative humidity of the air in the room.");
+    ajouter(Key::Signal("pressure"), "Pressure");
+    ajouter(Key::About("pressure"), "Air pressure; a quick drop often means bad weather is coming.");
+    ajouter(Key::Signal("gas_resistance"), "Gas sensor resistance");
+    ajouter(Key::About("gas_resistance"), "The higher it is, the cleaner the air. Missing while the sensor warms up, at startup.");
+    ajouter(Key::Signal("motion"), "Motion");
+    ajouter(Key::About("motion"), "Someone moved in front of the companion.");
+    ajouter(Key::Signal("window_open"), "Window open");
+    ajouter(Key::About("window_open"), "The temperature dropped by at least 1 degree in 15 minutes: a window was probably just opened.");
+    ajouter(Key::Signal("air_poor"), "Air needs refreshing");
+    ajouter(Key::About("air_poor"), "The air in the room is stale, time to let fresh air in. Reported once an hour at most.");
+    ajouter(Key::Signal("battery"), "Battery");
+    ajouter(Key::About("battery"), "Charge level of the companion's battery, computed by its power chip.");
+    ajouter(Key::Signal("battery_voltage"), "Battery voltage");
+    ajouter(Key::About("battery_voltage"), "About 4.2 V when full and 3.3 V when empty.");
+    ajouter(Key::Signal("usb_on"), "Plugged into USB");
+    ajouter(Key::About("usb_on"), "The companion gets power from its USB port: computer, charger or power bank.");
+    ajouter(Key::Signal("usb_off"), "On battery");
+    ajouter(Key::About("usb_off"), "No more power from the USB port: the companion runs on its battery.");
+    ajouter(Key::Signal("charge_on"), "Charging started");
+    ajouter(Key::About("charge_on"), "The companion's battery is starting to charge.");
+    ajouter(Key::Signal("charge_done"), "Battery charged");
+    ajouter(Key::About("charge_done"), "The companion's battery has finished charging.");
+    // Messages
+    ajouter(Key::Order("notify"), "Message");
+    ajouter(Key::OrderAbout("notify"), "Shows a message on the screen; it waits an hour if the companion is offline.");
+    ajouter(Key::Parameter("notify", "title"), "Message title");
+    ajouter(Key::Parameter("notify", "text"), "Message to show");
+    ajouter(Key::Order("drawing"), "Drawing");
+    ajouter(Key::OrderAbout("drawing"), "Shows a drawing on the screen, with its caption if one is given.");
+    ajouter(Key::Parameter("drawing", "drawing"), "Drawing");
+    ajouter(Key::Parameter("drawing", "caption"), "Caption");
+    // Question
+    ajouter(Key::Order("ask"), "Ask a question");
+    ajouter(Key::OrderAbout("ask"), "The companion answers on its screen, from its sensors or the weather.");
+    ajouter(Key::Parameter("ask", "question"), "Question");
+    ajouter(Key::Choice("ask", "question", "air_etat"), "The air in the room");
+    ajouter(Key::Choice("ask", "question", "air_conseil"), "Advice about the air");
+    ajouter(Key::Choice("ask", "question", "aerer"), "Should I air the room?");
+    ajouter(Key::Choice("ask", "question", "meteo"), "The weather");
+    ajouter(Key::Choice("ask", "question", "sortie"), "What should I wear?");
+    ajouter(Key::Choice("ask", "question", "prevision"), "The forecast");
+    ajouter(Key::Choice("ask", "question", "parapluie"), "An umbrella?");
+    ajouter(Key::Choice("ask", "question", "barometre"), "The barometer");
+    // Réglages : nombres
+    ajouter(Key::Order("volume"), "Volume");
+    ajouter(Key::OrderAbout("volume"), "Volume of the companion's speaker, from 0 (muted) to 100%.");
+    ajouter(Key::Parameter("volume", "value"), "Volume");
+    ajouter(Key::Order("brightness"), "Screen brightness");
+    ajouter(Key::OrderAbout("brightness"), "Screen brightness, from 10 to 100%.");
+    ajouter(Key::Parameter("brightness", "value"), "Brightness");
+    ajouter(Key::Order("idle_clock"), "Standby clock after");
+    ajouter(Key::OrderAbout("idle_clock"), "Time without activity before the screen switches to the standby clock.");
+    ajouter(Key::Parameter("idle_clock", "value"), "Delay");
+    ajouter(Key::Choice("idle_clock", "value", "0"), "Never");
+    ajouter(Key::Order("screen_off"), "Screen off after");
+    ajouter(Key::OrderAbout("screen_off"), "Time without activity before the screen turns off.");
+    ajouter(Key::Parameter("screen_off", "value"), "Delay");
+    ajouter(Key::Choice("screen_off", "value", "0"), "Never");
+    // Réglages : bascules
+    ajouter(Key::Order("auto_standby"), "Automatic screen standby");
+    ajouter(Key::OrderAbout("auto_standby"), "Puts the screen on standby by itself, based on the two delays.");
+    ajouter(Key::Parameter("auto_standby", "value"), "Automatic standby");
+    ajouter(Key::Order("motion_wake"), "Wake the screen on motion");
+    ajouter(Key::OrderAbout("motion_wake"), "Turns the screen back on when someone moves in front of the companion.");
+    ajouter(Key::Parameter("motion_wake", "value"), "Wake on motion");
+    ajouter(Key::Order("flip_screen"), "Flipped screen");
+    ajouter(Key::OrderAbout("flip_screen"), "Turns the display upside down, for a companion placed the other way round.");
+    ajouter(Key::Parameter("flip_screen", "value"), "Flipped screen");
+    ajouter(Key::Order("greetings"), "Good morning and good evening");
+    ajouter(Key::OrderAbout("greetings"), "The companion says hello in the morning and evening, except during night hours.");
+    ajouter(Key::Parameter("greetings", "value"), "Good morning and good evening");
+    ajouter(Key::Order("quotes"), "Quote under the clock");
+    ajouter(Key::OrderAbout("quotes"), "Shows a quote under the standby clock.");
+    ajouter(Key::Parameter("quotes", "value"), "Quote");
+    ajouter(Key::Order("face_mood"), "Face mood");
+    ajouter(Key::OrderAbout("face_mood"), "The face reacts to the air, heat, cold and time of day, with a setting that depends on the date.");
+    ajouter(Key::Parameter("face_mood", "value"), "Face mood");
+    // Nuit et réveil
+    ajouter(Key::Order("night"), "Night hours");
+    ajouter(Key::OrderAbout("night"), "During these hours, messages arrive without sound and alerts stay quiet.");
+    ajouter(Key::Parameter("night", "enabled"), "On");
+    ajouter(Key::Parameter("night", "from"), "From");
+    ajouter(Key::Parameter("night", "to"), "To");
+    ajouter(Key::Order("alarm"), "Alarm");
+    ajouter(Key::OrderAbout("alarm"), "Makes the companion ring at the chosen time, on some days or just once.");
+    ajouter(Key::Parameter("alarm", "enabled"), "On");
+    ajouter(Key::Parameter("alarm", "time"), "Time");
+    ajouter(Key::Parameter("alarm", "days"), "Days");
+    for (int i = 0; i < companion::tools::ReminderList::kCount; i++)
+    {
+        const std::string rappel = "reminder_" + std::to_string(i + 1);
+        ajouter(Key::Order(rappel), "Reminder " + std::to_string(i + 1));
+        ajouter(Key::OrderAbout(rappel), "Shows this text at the chosen time, on some days or just once, and rings even at night.");
+        ajouter(Key::Parameter(rappel, "enabled"), "On");
+        ajouter(Key::Parameter(rappel, "time"), "Time");
+        ajouter(Key::Parameter(rappel, "days"), "Days");
+        ajouter(Key::Parameter(rappel, "text"), "Text");
+    }
+    liaison.Translate("en", std::move(textes));
+}
+
 static void DemarrerKiwibi()
 {
     static bool ordresDeclares = false;
@@ -3941,6 +4063,7 @@ static void DemarrerKiwibi()
             return sourceWeb.Ask(ChampKiwibi(data, "question")) ? kiwibi::Done() : kiwibi::Refused("la carte est occupée");
         });
         DeclarerReglagesKiwibi();
+        DeclarerAnglaisKiwibi();
 
         // Le code gardé en mémoire permanente, relu une seule fois.
         nvs_handle_t memoire;
