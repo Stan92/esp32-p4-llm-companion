@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.16)
 
 # Version du programme, montrée par Kiwibi : trois nombres, augmentés à chaque version publiée
 # (le dernier pour une correction, celui du milieu pour une nouveauté).
-set(PROJECT_VER "1.1.0")
+set(PROJECT_VER "1.1.1")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
