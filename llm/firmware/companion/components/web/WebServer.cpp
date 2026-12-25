@@ -828,9 +828,12 @@ namespace companion::web {
         {
             bool configured = false;
             bool connected = false;
-            source->Kiwibi(configured, connected);
+            std::string lastError;   // un code fixe du SDK : pas de caractère à échapper
+            unsigned errorCount = 0;
+            source->Kiwibi(configured, connected, lastError, errorCount);
             return SendJson(request, std::string("{\"regle\":") + (configured ? "true" : "false") +
-                                         ",\"relie\":" + (connected ? "true" : "false") + "}");
+                                         ",\"relie\":" + (connected ? "true" : "false") +
+                                         ",\"erreur\":\"" + lastError + "\",\"fois\":" + std::to_string(errorCount) + "}");
         }
 
         // « /api/kiwibi », en lecture : où en est la liaison. Le code n'est jamais rendu.

@@ -299,6 +299,10 @@ static void TacheWifi(void* /*parametre inutilise*/)
 {
     const bool pret = reseau.Init();
     wifiPret.store(pret);
+    if (pret)
+    {
+        kiwibi::WatchConnection();   // avant la connexion : Kiwibi saura pourquoi la carte n'a pas pu le joindre
+    }
     if (!pret)
     {
         ESP_LOGW(TAG, "Wi-Fi indisponible");
@@ -559,7 +563,7 @@ public:
     void Trace(companion::web::WebTrace& trace) override;
     bool Ask(const std::string& intent) override;
     void Board(companion::web::WebBoardAction action) override;
-    void Kiwibi(bool& configured, bool& connected) override;
+    void Kiwibi(bool& configured, bool& connected, std::string& lastError, unsigned& errorCount) override;
     bool ConnectKiwibi(const std::string& code) override;
     void Reminders(std::vector<companion::web::WebReminder>& reminders) override;
     bool SetReminder(int index, const companion::web::WebReminder& reminder) override;
@@ -4245,11 +4249,16 @@ static void EnvoyerMesures(const companion::sensors::Environment& mesure)
     liaison.Measure(valeurs);
 }
 
-void SourceWeb::Kiwibi(bool& configured, bool& connected)
+void SourceWeb::Kiwibi(bool& configured, bool& connected, std::string& lastError, unsigned& errorCount)
 {
     std::lock_guard<std::mutex> verrou(verrouKiwibi);
     configured = kiwibiRegle;
     connected = liaison.IsConnected();
+    if (const auto derniere = kiwibi::LastConnectionError(); derniere && !connected)
+    {
+        lastError = kiwibi::CodeOf(derniere->error);
+        errorCount = derniere->count;
+    }
 }
 
 bool SourceWeb::ConnectKiwibi(const std::string& code)

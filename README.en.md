@@ -70,7 +70,7 @@ A **night range** (11 pm to 7 am by default, adjustable from the web page) keeps
 
 The board also serves a **web page** to any browser on the same Wi-Fi network: current readings, charts of the last 24 hours, a note to leave on the screen, the readings log to download as CSV, the alarm, the settings and the board's memory usage. It updates by itself: the board pushes what changes over a permanent channel (websocket), within about a second. It answers at its IP address and at a name unique to each board (`http://compagnon-xxxx.local/`), which can be changed from the page ("bureau" gives `http://bureau.local/`); the last line of Settings shows a QR code to scan with a phone. The page has no password: any device on the network can read the measurements, change the settings and send a message.
 
-The board can also be connected to **Kiwibi**, a service to monitor and control your devices remotely (measurements, messages, drawings, settings), through the [kiwibi-esp-idf](https://github.com/Stan92/kiwibi-esp-idf) component. It is **optional**: without the connection code entered in the web page, the board does not contact this service and everything else works. The Kiwibi server is not public yet.
+The board can also be connected to **Kiwibi**, a service to monitor and control your devices remotely (measurements, messages, drawings, settings), through the [kiwibi-esp-idf](https://github.com/Stan92/kiwibi-esp-idf) component. It is **optional**: without the connection code entered in the web page, the board does not contact this service and everything else works. If the board cannot reach Kiwibi, its page says why under « Code enregistré, liaison en cours… » (network not found, Wi-Fi password refused, key refused…), and Kiwibi learns it at the next connection. The Kiwibi server is not public yet.
 
 You can **leave a note** on the board from that page (120 characters at most): two notes announce it, the screen wakes up and shows it in a speech bubble until someone touches "Vu" (seen). A program can do the same, to announce the end of a long job, with a green, red or blue badge depending on `etat` (`ok`, `echec`, `info`):
 
@@ -242,7 +242,7 @@ idf.py build
 python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <model-q8.bin>
 ```
 
-**Program version**: `PROJECT_VER` in the project's `CMakeLists.txt` (`1.0.0`). It is shown at startup (`App version`) and, if the board is connected to Kiwibi, on its page along with the kiwibi component's version. Raise it with each release: the last number for a fix, the middle one for a new feature.
+**Program version**: `PROJECT_VER` in the project's `CMakeLists.txt` (`1.2.0`). It is shown at startup (`App version`) and, if the board is connected to Kiwibi, on its page along with the kiwibi component's version. Raise it with each release: the last number for a fix, the middle one for a new feature.
 
 The tokenizer and the model each have their own partition (`partitions.csv`): they only need reflashing when they change. When `partitions.csv` changes (a partition was added), the partition table must be reflashed too: `0x8000 build/partition_table/partition-table.bin`.
 
