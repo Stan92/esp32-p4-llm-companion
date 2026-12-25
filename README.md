@@ -68,7 +68,7 @@ Une **plage de nuit** (de 23 h à 7 h par défaut, réglable depuis la page web)
 
 La carte sert aussi une **page web** à tout navigateur du même réseau Wi-Fi : les mesures du moment, les courbes des dernières 24 heures, un mot à laisser sur l'écran, le journal des mesures à télécharger en CSV, le réveil, les réglages et la mémoire vive de la carte. Elle se met à jour toute seule : la carte lui pousse ce qui change par un canal permanent (websocket), en une seconde environ. Elle répond à son adresse IP et à un nom propre à chaque carte (`http://compagnon-xxxx.local/`), que l'on peut changer depuis la page (« bureau » donne `http://bureau.local/`) ; la dernière ligne des Réglages affiche un code QR à scanner avec un téléphone. La page n'a pas de mot de passe : tout appareil du réseau peut lire les mesures, changer les réglages et envoyer un message.
 
-La carte peut aussi être reliée à **Kiwibi**, un service pour suivre et commander ses appareils à distance (mesures, messages, dessins, réglages), grâce au composant [kiwibi-esp-idf](https://github.com/Stan92/kiwibi-esp-idf). C'est **facultatif** : sans le code de connexion à saisir dans la page web, la carte ne contacte pas ce service et tout le reste marche. Le serveur Kiwibi n'est pas encore public.
+La carte peut aussi être reliée à **Kiwibi**, un service pour suivre et commander ses appareils à distance (mesures, messages, dessins, réglages), grâce au composant [kiwibi-esp-idf](https://github.com/Stan92/kiwibi-esp-idf). C'est **facultatif** : sans le code de connexion à saisir dans la page web, la carte ne contacte pas ce service et tout le reste marche. Si la carte n'arrive pas à joindre Kiwibi, sa page dit pourquoi sous « Code enregistré, liaison en cours… » (réseau introuvable, mot de passe Wi-Fi refusé, clé refusée…), et Kiwibi l'apprend à la liaison suivante. Le serveur Kiwibi n'est pas encore public.
 
 On peut **laisser un mot** sur la carte depuis cette page (120 caractères au plus) : deux notes l'annoncent, l'écran se rallume et le montre dans une bulle, jusqu'à ce qu'on touche « Vu ». Un programme peut faire de même, pour annoncer la fin d'un travail long, avec une pastille verte, rouge ou bleue selon `etat` (`ok`, `echec`, `info`) :
 
@@ -240,7 +240,7 @@ idf.py build
 python -m esptool --chip esp32p4 -p <PORT> -b 460800 write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m 0x10000 build/companion.bin 0x410000 <tok512.bin> 0x420000 <modele-q8.bin>
 ```
 
-**Version du programme** : `PROJECT_VER` dans le `CMakeLists.txt` du projet (`1.0.0`). Elle s'affiche au démarrage (`App version`) et, si la carte est reliée à Kiwibi, sur sa fiche avec la version du composant kiwibi. L'augmenter à chaque version publiée : le dernier nombre pour une correction, celui du milieu pour une nouveauté.
+**Version du programme** : `PROJECT_VER` dans le `CMakeLists.txt` du projet (`1.2.0`). Elle s'affiche au démarrage (`App version`) et, si la carte est reliée à Kiwibi, sur sa fiche avec la version du composant kiwibi. L'augmenter à chaque version publiée : le dernier nombre pour une correction, celui du milieu pour une nouveauté.
 
 Le tokenizer et le modèle ont chacun leur partition (`partitions.csv`) : ils ne se reflashent que s'ils changent. Quand `partitions.csv` change (une partition ajoutée), la table des partitions se reflashe aussi : `0x8000 build/partition_table/partition-table.bin`.
 

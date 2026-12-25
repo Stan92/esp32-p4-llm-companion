@@ -1049,9 +1049,25 @@ $("arreter").onclick = async () => {
 };
 
 // La liaison avec Kiwibi. Le code contient une clé : la carte ne le rend jamais.
+// Pourquoi la carte n'a pas pu joindre Kiwibi, d'après le SDK (« wifi_password »…).
+const erreursKiwibi = {
+  wifi_not_found: "réseau Wi-Fi introuvable",
+  wifi_password: "mot de passe Wi-Fi refusé",
+  no_ip: "pas d'adresse donnée par la box",
+  dns: "serveur introuvable",
+  tls: "liaison chiffrée refusée (heure de la carte ?)",
+  mqtt_refused: "clé refusée : recopier le code de connexion",
+  mqtt_unreachable: "serveur injoignable",
+};
+function kiwibiErreur(k) {
+  const nom = erreursKiwibi[k.erreur];
+  if (!nom) return "";
+  return " Dernière erreur : " + nom + (k.fois > 1 ? " (" + k.fois + " fois)." : ".");
+}
+
 function afficherKiwibi(k) {
   $("kiwibi-etat").textContent = !k.regle ? "Pour suivre la carte et lui écrire de partout : ajouter un appareil dans Kiwibi, puis coller ici son code."
-                               : k.relie ? "Reliée à Kiwibi." : "Code enregistré, liaison en cours…";
+                               : k.relie ? "Reliée à Kiwibi." : "Code enregistré, liaison en cours…" + kiwibiErreur(k);
   $("kiwibi-oublier").hidden = !k.regle;
 }
 async function lireKiwibi() {
